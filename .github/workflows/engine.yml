@@ -70,6 +70,8 @@ jobs:
             yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
           fi
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          # OpenSSL reads ANDROID_NDK_ROOT (preset on runners to another NDK).
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
       - name: Clone engine
         run: |
           git clone --filter=blob:none "$ENGINE_REPO" mkxp-z
