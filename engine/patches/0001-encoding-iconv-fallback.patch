@@ -1,0 +1,28 @@
+diff --git a/src/util/encoding.h b/src/util/encoding.h
+index 6d491cb..477d584 100644
+--- a/src/util/encoding.h
++++ b/src/util/encoding.h
+@@ -39,6 +39,23 @@ static std::string convertString(std::string &str, const char *charset) {
+     
+     iconv_t cd = iconv_open("UTF-8", charset);
+     
++    // Retrodex: iconv_open can fail on Android (unknown charset name from
++    // uchardet). Passing (iconv_t)-1 to iconv() crashes, so fall back to
++    // reading the bytes as Latin-1 / Windows-1252 instead.
++    if (cd == (iconv_t)-1) {
++        std::string out;
++        out.reserve(str.size() * 2);
++        for (unsigned char c : str) {
++            if (c < 0x80) {
++                out += (char)c;
++            } else {
++                out += (char)(0xC0 | (c >> 6));
++                out += (char)(0x80 | (c & 0x3F));
++            }
++        }
++        return out;
++    }
++    
+     size_t inLen = str.size();
+     size_t outLen = inLen * 4;
+     std::string buf(outLen, '\0');
