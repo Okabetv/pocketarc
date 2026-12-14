@@ -1,0 +1,40 @@
+# Compiles the Android app (debug) to catch native build errors before
+# spending an EAS build. The APK is not meant for installation.
+name: Android build check
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "modules/**"
+      - "app.json"
+      - "package.json"
+      - ".github/workflows/android-check.yml"
+
+concurrency:
+  group: android-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 17
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - name: Assemble debug (arm64 only)
+        working-directory: android
+        run: ./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a --no-daemon --stacktrace
+      - name: Check engine libraries in the APK
+        run: |
+          APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/lib(mkxp-z|ruby|SDL2|c\+\+_shared)\.so'
