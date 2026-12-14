@@ -12,12 +12,13 @@
     "play": "Play",
     "refresh": "Refresh list",
     "testTitle": "Engine test",
-    "testBody": "Copy a game folder (with Game.ini) or its .zip file into this phone folder, then tap “Refresh list”:",
+    "testBody": "Or copy a game folder (with Game.ini) or its .zip into this phone folder, then tap “Refresh list”:",
     "launchError": "Could not start the game: {{message}}",
     "extract": "Extract",
-    "extracting": "Extracting… {{done}} of {{total}} files",
+    "extracting": "Extracting… {{percent}}%",
     "archiveSize": "{{size}} GB · to extract",
-    "extractError": "Extraction failed: {{message}}"
+    "extractError": "Extraction failed: {{message}}",
+    "chooseZip": "Choose game .zip file"
   },
   "add": {
     "title": "Add game",

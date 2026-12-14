@@ -7,10 +7,12 @@ import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
 import {
   extractArchive,
   getGamesDirectory,
+  importZip,
   isEngineAvailable,
   launchGame,
   listArchives,
   listGames,
+  pickZip,
   type GameArchive,
   type InstalledGame,
 } from '../../modules/retrodex-engine';
@@ -23,9 +25,12 @@ export default function LibraryScreen() {
   const { t } = useTranslation();
   const [games, setGames] = useState<InstalledGame[]>([]);
   const [archives, setArchives] = useState<GameArchive[]>([]);
-  const [extracting, setExtracting] = useState<{ path: string; done: number; total: number } | null>(
-    null
-  );
+  const [extracting, setExtracting] = useState<{
+    path: string;
+    name?: string;
+    done: number;
+    total: number;
+  } | null>(null);
   const engine = isEngineAvailable();
 
   const refresh = useCallback(() => {
@@ -48,6 +53,22 @@ export default function LibraryScreen() {
   };
 
   useFocusEffect(refresh);
+
+  const chooseZip = async () => {
+    try {
+      const zip = await pickZip();
+      if (!zip) return;
+      setExtracting({ path: zip.uri, name: zip.name, done: 0, total: zip.size });
+      await importZip(zip, (done, total) =>
+        setExtracting({ path: zip.uri, name: zip.name, done, total })
+      );
+    } catch (e) {
+      Alert.alert(t('library.extractError', { message: (e as Error).message }));
+    } finally {
+      setExtracting(null);
+      refresh();
+    }
+  };
 
   const play = (game: InstalledGame) => {
     try {
@@ -76,7 +97,7 @@ export default function LibraryScreen() {
           <Text style={styles.gameTitle}>{archive.name}</Text>
           <Text style={styles.gameFolder}>
             {extracting?.path === archive.path
-              ? t('library.extracting', { done: extracting.done, total: extracting.total || '…' })
+              ? t('library.extracting', { percent: percent(extracting) })
               : t('library.archiveSize', { size: (archive.size / 1e9).toFixed(1) })}
           </Text>
           {extracting?.path === archive.path ? (
@@ -92,7 +113,17 @@ export default function LibraryScreen() {
         </Card>
       ))}
 
-      {games.length === 0 && archives.length === 0 && (
+      {extracting?.name && (
+        <Card>
+          <Text style={styles.gameTitle}>{extracting.name}</Text>
+          <Text style={styles.gameFolder}>
+            {t('library.extracting', { percent: percent(extracting) })}
+          </Text>
+          <ActivityIndicator color={Colors.accent} />
+        </Card>
+      )}
+
+      {games.length === 0 && archives.length === 0 && !extracting && (
         <View style={styles.empty}>
           <Image
             source={require('@/assets/images/logo-rounded.png')}
@@ -109,6 +140,11 @@ export default function LibraryScreen() {
       {engine && (
         <Card>
           <Text style={styles.testTitle}>{t('library.testTitle')}</Text>
+          <Button
+            label={t('library.chooseZip')}
+            disabled={extracting !== null}
+            onPress={chooseZip}
+          />
           <Text style={styles.testBody}>{t('library.testBody')}</Text>
           <Text style={styles.path} selectable>
             {getGamesDirectory()}
@@ -118,6 +154,10 @@ export default function LibraryScreen() {
       )}
     </Screen>
   );
+}
+
+function percent(p: { done: number; total: number }): number {
+  return p.total > 0 ? Math.min(100, Math.floor((p.done / p.total) * 100)) : 0;
 }
 
 const styles = StyleSheet.create({

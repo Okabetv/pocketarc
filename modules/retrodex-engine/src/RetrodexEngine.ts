@@ -21,6 +21,8 @@ export type GameArchive = {
 
 export type ExtractProgress = { path: string; done: number; total: number };
 
+export type PickedZip = { uri: string; name: string; size: number };
+
 type NativeEngine = {
   getGamesDirectory(): string;
   isEngineInstalled(): boolean;
@@ -28,6 +30,8 @@ type NativeEngine = {
   listArchives?(): GameArchive[];
   extractArchive?(path: string): Promise<string>;
   launchGame(path: string): void;
+  pickZip?(): Promise<PickedZip | null>;
+  importZip?(uri: string, name: string, size: number): Promise<string>;
   addListener(event: 'onExtractProgress', listener: (e: ExtractProgress) => void): EventSubscription;
 };
 
@@ -75,6 +79,33 @@ export async function extractArchive(
     : null;
   try {
     return await native.extractArchive(path);
+  } finally {
+    sub?.remove();
+  }
+}
+
+/** Opens the system file picker for a .zip. Resolves with null if cancelled. */
+export async function pickZip(): Promise<PickedZip | null> {
+  if (!native?.pickZip) throw new Error('Engine not available in this build');
+  return native.pickZip();
+}
+
+/**
+ * Extracts a zip chosen with pickZip() into the app's games folder.
+ * Progress is reported in bytes read. Resolves with the game folder path.
+ */
+export async function importZip(
+  zip: PickedZip,
+  onProgress?: (done: number, total: number) => void
+): Promise<string> {
+  if (!native?.importZip) throw new Error('Engine not available in this build');
+  const sub = onProgress
+    ? native.addListener('onExtractProgress', (e) => {
+        if (e.path === zip.uri) onProgress(e.done, e.total);
+      })
+    : null;
+  try {
+    return await native.importZip(zip.uri, zip.name, zip.size);
   } finally {
     sub?.remove();
   }
