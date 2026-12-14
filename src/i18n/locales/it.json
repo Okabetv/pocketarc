@@ -30,7 +30,9 @@
     "choose": "Scegli file",
     "import": "Importa",
     "comingSoon": "L'importazione arriva in una delle prossime versioni.",
-    "notice": "Retrodex non contiene giochi né patch: usa solo i file che scegli tu."
+    "notice": "Retrodex non contiene giochi né patch: usa solo i file che scegli tu.",
+    "gameZipHint": "Archivio .zip (per ora solo .zip, con la patch già dentro)",
+    "patchSoon": "La patch separata arriva nella prossima versione: per ora mettila dentro lo zip del gioco."
   },
   "settings": {
     "title": "Impostazioni",

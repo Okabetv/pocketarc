@@ -1,5 +1,9 @@
+import { router } from 'expo-router';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+
+import { importZip, isEngineAvailable, pickZip } from '../../modules/retrodex-engine';
 
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
@@ -7,27 +11,70 @@ import { Screen } from '@/components/screen';
 import { Colors, Spacing } from '@/constants/theme';
 
 /**
- * Placeholder for the import flow (roadmap phase 4). The file pickers are
- * disabled until the archive extraction is in place.
+ * Import flow (roadmap phase 4). First step: the game .zip is extracted right
+ * away; the patch slot and the compatibility fixes come next.
  */
 export default function AddGameScreen() {
   const { t } = useTranslation();
+  const [progress, setProgress] = useState<{ name: string; percent: number } | null>(null);
+  const engine = isEngineAvailable();
+
+  const chooseGame = async () => {
+    try {
+      const zip = await pickZip();
+      if (!zip) return;
+      setProgress({ name: zip.name, percent: 0 });
+      await importZip(zip, (done, total) =>
+        setProgress({
+          name: zip.name,
+          percent: total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0,
+        })
+      );
+      router.navigate('/');
+    } catch (e) {
+      Alert.alert(t('library.extractError', { message: (e as Error).message }));
+    } finally {
+      setProgress(null);
+    }
+  };
 
   return (
     <Screen title={t('add.title')}>
       <Text style={styles.intro}>{t('add.intro')}</Text>
 
-      <FileSlot step={1} label={t('add.gameLabel')} hint={t('add.gameHint')} />
+      <FileSlot
+        step={1}
+        label={t('add.gameLabel')}
+        hint={t('add.gameZipHint')}
+        onChoose={engine && !progress ? chooseGame : undefined}
+      />
+      {progress && (
+        <View style={styles.progress}>
+          <ActivityIndicator color={Colors.accent} />
+          <Text style={styles.progressText}>
+            {progress.name} · {t('library.extracting', { percent: progress.percent })}
+          </Text>
+        </View>
+      )}
       <FileSlot step={2} label={t('add.patchLabel')} hint={t('add.patchHint')} />
 
-      <Button label={t('add.import')} disabled />
-      <Text style={styles.comingSoon}>{t('add.comingSoon')}</Text>
+      <Text style={styles.comingSoon}>{t('add.patchSoon')}</Text>
       <Text style={styles.notice}>{t('add.notice')}</Text>
     </Screen>
   );
 }
 
-function FileSlot({ step, label, hint }: { step: number; label: string; hint: string }) {
+function FileSlot({
+  step,
+  label,
+  hint,
+  onChoose,
+}: {
+  step: number;
+  label: string;
+  hint: string;
+  onChoose?: () => void;
+}) {
   const { t } = useTranslation();
   return (
     <Card>
@@ -40,7 +87,7 @@ function FileSlot({ step, label, hint }: { step: number; label: string; hint: st
           <Text style={styles.slotHint}>{hint}</Text>
         </View>
       </View>
-      <Button label={t('add.choose')} variant="secondary" disabled />
+      <Button label={t('add.choose')} variant="secondary" disabled={!onChoose} onPress={onChoose} />
     </Card>
   );
 }
@@ -59,6 +106,8 @@ const styles = StyleSheet.create({
   badgeText: { color: Colors.accent, fontWeight: '800', fontSize: 16 },
   slotLabel: { color: Colors.text, fontSize: 17, fontWeight: '700' },
   slotHint: { color: Colors.textMuted, fontSize: 14, marginTop: 2 },
+  progress: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  progressText: { color: Colors.textSecondary, fontSize: 14, flex: 1 },
   comingSoon: { color: Colors.accent, fontSize: 14, textAlign: 'center' },
   notice: { color: Colors.textMuted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
 });

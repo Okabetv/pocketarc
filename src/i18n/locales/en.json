@@ -30,7 +30,9 @@
     "choose": "Choose file",
     "import": "Import",
     "comingSoon": "Importing will arrive in an upcoming version.",
-    "notice": "Retrodex ships no games or patches: it only uses the files you pick."
+    "notice": "Retrodex ships no games or patches: it only uses the files you pick.",
+    "gameZipHint": ".zip archive (only .zip for now, patch included)",
+    "patchSoon": "A separate patch file is coming next: for now put it inside the game zip."
   },
   "settings": {
     "title": "Settings",
