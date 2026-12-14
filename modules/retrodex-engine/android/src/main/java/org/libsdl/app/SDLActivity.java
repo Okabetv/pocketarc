@@ -544,6 +544,9 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             mHasFocus = hasFocus;
             if (hasFocus) {
+                // Retrodex: hide the status and navigation bars again after
+                // returning from Home or a notification.
+                setWindowStyle(true);
                 mNextNativeState = NativeState.RESUMED;
                 SDLActivity.getMotionListener().reclaimRelativeMouseModeIfNeeded();
                 SDLActivity.handleNativeState();

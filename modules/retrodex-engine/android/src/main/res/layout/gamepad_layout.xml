@@ -111,29 +111,28 @@
         />
     </RelativeLayout>
 
-    <LinearLayout
-        android:id="@+id/buttons_system"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_alignParentBottom="true"
-        android:layout_centerHorizontal="true"
-        android:layout_marginBottom="@dimen/_6sdp"
-        android:orientation="horizontal"
-    >
-        <com.mkxpz.gamepad.GamepadButton
-            android:id="@+id/button_SELECT"
-            android:layout_width="@dimen/_52sdp"
-            android:layout_height="@dimen/_22sdp"
-            android:layout_marginEnd="@dimen/_10sdp"
-            app:bgDrawable="@drawable/gamepad_button_square"
-            tools:ignore="ImageContrastCheck"
-        />
-        <com.mkxpz.gamepad.GamepadButton
-            android:id="@+id/button_START"
-            android:layout_width="@dimen/_52sdp"
-            android:layout_height="@dimen/_22sdp"
-            app:bgDrawable="@drawable/gamepad_button_square"
-            tools:ignore="ImageContrastCheck"
-        />
-    </LinearLayout>
+    <!-- SELECT and START sit at the screen edges, under L and R, so nothing
+         covers the game's text box at the bottom centre. -->
+    <com.mkxpz.gamepad.GamepadButton
+        android:id="@+id/button_SELECT"
+        android:layout_width="@dimen/_52sdp"
+        android:layout_height="@dimen/_22sdp"
+        android:layout_below="@id/buttons_shoulder_left"
+        android:layout_alignParentStart="true"
+        android:layout_marginStart="@dimen/_18sdp"
+        android:layout_marginTop="@dimen/_10sdp"
+        app:bgDrawable="@drawable/gamepad_button_square"
+        tools:ignore="ImageContrastCheck"
+    />
+    <com.mkxpz.gamepad.GamepadButton
+        android:id="@+id/button_START"
+        android:layout_width="@dimen/_52sdp"
+        android:layout_height="@dimen/_22sdp"
+        android:layout_below="@id/buttons_shoulder_right"
+        android:layout_alignParentEnd="true"
+        android:layout_marginEnd="@dimen/_18sdp"
+        android:layout_marginTop="@dimen/_10sdp"
+        app:bgDrawable="@drawable/gamepad_button_square"
+        tools:ignore="ImageContrastCheck"
+    />
 </RelativeLayout>
