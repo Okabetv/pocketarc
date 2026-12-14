@@ -46,7 +46,7 @@ class RetrodexEngineModule : Module() {
     }
 
     Function("listGames") {
-      gamesDir().listFiles()
+      val games: List<Map<String, String>> = gamesDir().listFiles()
         ?.filter { it.isDirectory && File(it, "Game.ini").isFile }
         ?.sortedBy { it.name.lowercase() }
         ?.map { dir ->
@@ -57,6 +57,7 @@ class RetrodexEngineModule : Module() {
           )
         }
         ?: emptyList()
+      games
     }
 
     Function("launchGame") { path: String ->
