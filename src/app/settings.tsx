@@ -1,0 +1,100 @@
+import Constants from 'expo-constants';
+import * as Linking from 'expo-linking';
+import { useTranslation } from 'react-i18next';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { Card } from '@/components/card';
+import { Screen } from '@/components/screen';
+import { Colors, Spacing } from '@/constants/theme';
+import { LANGUAGES, type LanguagePreference } from '@/i18n';
+import { useLanguage } from '@/i18n/language-context';
+
+const SOURCE_URL = 'https://github.com/nelloascioneweb/retrodex';
+
+export default function SettingsScreen() {
+  const { t } = useTranslation();
+  const { preference, setPreference } = useLanguage();
+
+  const options: { value: LanguagePreference; name: string }[] = [
+    { value: 'system', name: t('settings.languageSystem') },
+    ...LANGUAGES.map((l) => ({ value: l.code, name: l.name })),
+  ];
+
+  return (
+    <Screen title={t('settings.title')}>
+      <Text style={styles.section}>{t('settings.language')}</Text>
+      <Card style={styles.list}>
+        {options.map((option, i) => {
+          const selected = option.value === preference;
+          return (
+            <Pressable
+              key={option.value}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              onPress={() => setPreference(option.value)}
+              style={[styles.row, i > 0 && styles.rowDivider]}>
+              <Text style={styles.rowLabel}>{option.name}</Text>
+              <View style={[styles.radio, selected && styles.radioSelected]}>
+                {selected && <View style={styles.radioDot} />}
+              </View>
+            </Pressable>
+          );
+        })}
+      </Card>
+
+      <Text style={styles.section}>{t('settings.about')}</Text>
+      <Card style={styles.list}>
+        <InfoRow label={t('settings.version')} value={Constants.expoConfig?.version ?? '-'} />
+        <InfoRow label={t('settings.license')} value="GPL v3" divider />
+        <Pressable onPress={() => Linking.openURL(SOURCE_URL)} accessibilityRole="link">
+          <InfoRow label={t('settings.sourceCode')} value="GitHub ↗" divider link />
+        </Pressable>
+      </Card>
+      <Text style={styles.disclaimer}>{t('settings.disclaimer')}</Text>
+    </Screen>
+  );
+}
+
+function InfoRow(props: { label: string; value: string; divider?: boolean; link?: boolean }) {
+  return (
+    <View style={[styles.row, props.divider && styles.rowDivider]}>
+      <Text style={styles.rowLabel}>{props.label}</Text>
+      <Text style={[styles.rowValue, props.link && styles.link]}>{props.value}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  section: {
+    color: Colors.textMuted,
+    fontSize: 13,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+    marginTop: Spacing.sm,
+  },
+  list: { paddingVertical: 0, gap: 0 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: Spacing.md,
+    minHeight: 52,
+  },
+  rowDivider: { borderTopWidth: 1, borderTopColor: Colors.border },
+  rowLabel: { color: Colors.text, fontSize: 16 },
+  rowValue: { color: Colors.textSecondary, fontSize: 16 },
+  link: { color: Colors.accent },
+  radio: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: Colors.textMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioSelected: { borderColor: Colors.accent },
+  radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: Colors.accent },
+  disclaimer: { color: Colors.textMuted, fontSize: 13, lineHeight: 19, marginTop: Spacing.sm },
+});

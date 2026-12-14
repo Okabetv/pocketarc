@@ -1,0 +1,66 @@
+/* eslint-disable import/no-named-as-default-member -- i18next is used through its default instance */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getLocales } from 'expo-localization';
+import i18n from 'i18next';
+import { initReactI18next } from 'react-i18next';
+
+import en from './locales/en.json';
+import it from './locales/it.json';
+
+/**
+ * To add a language: create `locales/<code>.json` with the same keys as
+ * `it.json`, import it here and add it to `resources` and `LANGUAGES`.
+ */
+export const resources = {
+  it: { translation: it },
+  en: { translation: en },
+} as const;
+
+export type LanguageCode = keyof typeof resources;
+
+/** Languages shown in Settings, each written in its own language. */
+export const LANGUAGES: { code: LanguageCode; name: string }[] = [
+  { code: 'it', name: 'Italiano' },
+  { code: 'en', name: 'English' },
+];
+
+/** `system` means "follow the phone language". */
+export type LanguagePreference = LanguageCode | 'system';
+
+const STORAGE_KEY = 'retrodex.language';
+const FALLBACK: LanguageCode = 'en';
+
+function isSupported(code: string | null | undefined): code is LanguageCode {
+  return !!code && code in resources;
+}
+
+/** First phone language we have a translation for, otherwise English. */
+export function systemLanguage(): LanguageCode {
+  for (const locale of getLocales()) {
+    if (isSupported(locale.languageCode)) return locale.languageCode;
+  }
+  return FALLBACK;
+}
+
+i18n.use(initReactI18next).init({
+  resources,
+  lng: systemLanguage(),
+  fallbackLng: FALLBACK,
+  interpolation: { escapeValue: false },
+  returnNull: false,
+});
+
+export async function loadLanguagePreference(): Promise<LanguagePreference> {
+  const saved = await AsyncStorage.getItem(STORAGE_KEY);
+  const pref: LanguagePreference = isSupported(saved) ? saved : 'system';
+  await i18n.changeLanguage(pref === 'system' ? systemLanguage() : pref);
+  return pref;
+}
+
+export async function setLanguagePreference(pref: LanguagePreference) {
+  if (pref === 'system') await AsyncStorage.removeItem(STORAGE_KEY);
+  else await AsyncStorage.setItem(STORAGE_KEY, pref);
+  await i18n.changeLanguage(pref === 'system' ? systemLanguage() : pref);
+}
+
+export default i18n;

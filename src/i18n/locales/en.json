@@ -1,0 +1,35 @@
+{
+  "tabs": {
+    "library": "Library",
+    "add": "Add",
+    "settings": "Settings"
+  },
+  "library": {
+    "title": "Library",
+    "emptyTitle": "No games yet",
+    "emptyBody": "Add an RPG Maker XP fan game: pick the game file and, if you like, a translation patch. Retrodex takes care of the rest.",
+    "addFirst": "Add your first game"
+  },
+  "add": {
+    "title": "Add game",
+    "intro": "You only need two files, downloaded from the creators' official pages.",
+    "gameLabel": "Game file",
+    "gameHint": ".zip, .rar or .7z archive",
+    "patchLabel": "Translation patch",
+    "patchHint": "Optional · .zip, .rar or .7z",
+    "choose": "Choose file",
+    "import": "Import",
+    "comingSoon": "Importing will arrive in an upcoming version.",
+    "notice": "Retrodex ships no games or patches: it only uses the files you pick."
+  },
+  "settings": {
+    "title": "Settings",
+    "language": "App language",
+    "languageSystem": "Same as phone",
+    "about": "About",
+    "version": "Version",
+    "license": "License",
+    "sourceCode": "Source code",
+    "disclaimer": "Retrodex is a free, open-source hobby project. It is not affiliated with the game creators and does not distribute games or patches."
+  }
+}
