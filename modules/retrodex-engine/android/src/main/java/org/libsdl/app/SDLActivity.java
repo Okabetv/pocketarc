@@ -38,6 +38,8 @@ import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -415,6 +417,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         setContentView(mLayout);
 
+        retrodexHideSystemBars(getWindow());
         setWindowStyle(true);
 
         getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(this);
@@ -546,7 +549,9 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             if (hasFocus) {
                 // Retrodex: hide the status and navigation bars again after
                 // returning from Home or a notification.
+                retrodexHideSystemBars(getWindow());
                 setWindowStyle(true);
+                retrodexKickSurfaceOnce();
                 mNextNativeState = NativeState.RESUMED;
                 SDLActivity.getMotionListener().reclaimRelativeMouseModeIfNeeded();
                 SDLActivity.handleNativeState();
@@ -791,6 +796,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                                 window.getDecorView().setSystemUiVisibility(flags);
                                 window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
                                 window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+                                retrodexHideSystemBars(window);
                                 SDLActivity.mFullscreenModeActive = true;
                             } else {
                                 int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_VISIBLE;
@@ -947,6 +953,59 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     public static boolean setActivityTitle(String title) {
         // Called from SDLMain() thread and can't directly affect the view
         return mSingleton.sendCommand(COMMAND_CHANGE_TITLE, title);
+    }
+
+    // Retrodex: true immersive mode on recent Android versions, where the old
+    // fullscreen flags alone no longer hide the status bar. Also draws under
+    // the camera cutout so the game gets the whole screen.
+    static void retrodexHideSystemBars(Window window) {
+        if (window == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = window.getAttributes();
+                lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                        ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                        : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(lp);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false);
+                WindowInsetsController c = window.getInsetsController();
+                if (c != null) {
+                    c.hide(WindowInsets.Type.systemBars());
+                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "retrodexHideSystemBars failed", e);
+        }
+    }
+
+    // Retrodex: the engine can read the screen size before Android gives the
+    // surface its final size, so the game is drawn small in a corner until
+    // the surface is recreated (what Home and back does). Do that once,
+    // automatically, shortly after the game first gets focus.
+    private boolean mRetrodexSurfaceKicked = false;
+
+    private void retrodexKickSurfaceOnce() {
+        if (mRetrodexSurfaceKicked || mSurface == null) return;
+        mRetrodexSurfaceKicked = true;
+        final Handler h = new Handler();
+        h.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (mSurface == null || isFinishing()) return;
+                Log.v(TAG, "Retrodex: recreating surface to apply the real screen size");
+                mSurface.setVisibility(View.GONE);
+                h.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (mSurface != null && !isFinishing())
+                            mSurface.setVisibility(View.VISIBLE);
+                    }
+                }, 150);
+            }
+        }, 1500);
     }
 
     /**
