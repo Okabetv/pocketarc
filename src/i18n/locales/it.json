@@ -12,8 +12,12 @@
     "play": "Gioca",
     "refresh": "Aggiorna elenco",
     "testTitle": "Prova del motore",
-    "testBody": "Copia la cartella di un gioco (con Game.ini) dentro questa cartella del telefono, poi tocca «Aggiorna elenco»:",
-    "launchError": "Non riesco ad avviare il gioco: {{message}}"
+    "testBody": "Copia la cartella di un gioco (con Game.ini) oppure il suo file .zip in questa cartella del telefono, poi tocca «Aggiorna elenco»:",
+    "launchError": "Non riesco ad avviare il gioco: {{message}}",
+    "extract": "Estrai",
+    "extracting": "Estrazione… {{done}} di {{total}} file",
+    "archiveSize": "{{size}} GB · da estrarre",
+    "extractError": "Estrazione non riuscita: {{message}}"
   },
   "add": {
     "title": "Aggiungi gioco",

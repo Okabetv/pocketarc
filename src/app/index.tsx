@@ -2,13 +2,16 @@ import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
 
 import {
+  extractArchive,
   getGamesDirectory,
   isEngineAvailable,
   launchGame,
+  listArchives,
   listGames,
+  type GameArchive,
   type InstalledGame,
 } from '../../modules/retrodex-engine';
 import { Button } from '@/components/button';
@@ -19,11 +22,30 @@ import { Colors, Spacing } from '@/constants/theme';
 export default function LibraryScreen() {
   const { t } = useTranslation();
   const [games, setGames] = useState<InstalledGame[]>([]);
+  const [archives, setArchives] = useState<GameArchive[]>([]);
+  const [extracting, setExtracting] = useState<{ path: string; done: number; total: number } | null>(
+    null
+  );
   const engine = isEngineAvailable();
 
   const refresh = useCallback(() => {
     setGames(engine ? listGames() : []);
+    setArchives(engine ? listArchives() : []);
   }, [engine]);
+
+  const extract = async (archive: GameArchive) => {
+    setExtracting({ path: archive.path, done: 0, total: 0 });
+    try {
+      await extractArchive(archive.path, (done, total) =>
+        setExtracting({ path: archive.path, done, total })
+      );
+    } catch (e) {
+      Alert.alert(t('library.extractError', { message: (e as Error).message }));
+    } finally {
+      setExtracting(null);
+      refresh();
+    }
+  };
 
   useFocusEffect(refresh);
 
@@ -41,11 +63,36 @@ export default function LibraryScreen() {
         <Card key={game.path}>
           <Text style={styles.gameTitle}>{game.title}</Text>
           <Text style={styles.gameFolder}>{game.folder}</Text>
-          <Button label={t('library.play')} onPress={() => play(game)} />
+          <Button
+            label={t('library.play')}
+            disabled={extracting !== null}
+            onPress={() => play(game)}
+          />
         </Card>
       ))}
 
-      {games.length === 0 && (
+      {archives.map((archive) => (
+        <Card key={archive.path}>
+          <Text style={styles.gameTitle}>{archive.name}</Text>
+          <Text style={styles.gameFolder}>
+            {extracting?.path === archive.path
+              ? t('library.extracting', { done: extracting.done, total: extracting.total || '…' })
+              : t('library.archiveSize', { size: (archive.size / 1e9).toFixed(1) })}
+          </Text>
+          {extracting?.path === archive.path ? (
+            <ActivityIndicator color={Colors.accent} />
+          ) : (
+            <Button
+              label={t('library.extract')}
+              variant="secondary"
+              disabled={extracting !== null}
+              onPress={() => extract(archive)}
+            />
+          )}
+        </Card>
+      ))}
+
+      {games.length === 0 && archives.length === 0 && (
         <View style={styles.empty}>
           <Image
             source={require('@/assets/images/logo-rounded.png')}

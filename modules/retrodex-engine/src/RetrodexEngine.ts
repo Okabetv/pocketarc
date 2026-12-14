@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { requireOptionalNativeModule, type EventSubscription } from 'expo-modules-core';
 
 export type InstalledGame = {
   /** Folder name inside the games directory. */
@@ -10,11 +10,25 @@ export type InstalledGame = {
   title: string;
 };
 
+export type GameArchive = {
+  /** File name, e.g. "ReUnion.zip". */
+  name: string;
+  /** Absolute path of the archive. */
+  path: string;
+  /** Size in bytes. */
+  size: number;
+};
+
+export type ExtractProgress = { path: string; done: number; total: number };
+
 type NativeEngine = {
   getGamesDirectory(): string;
   isEngineInstalled(): boolean;
   listGames(): InstalledGame[];
+  listArchives?(): GameArchive[];
+  extractArchive?(path: string): Promise<string>;
   launchGame(path: string): void;
+  addListener(event: 'onExtractProgress', listener: (e: ExtractProgress) => void): EventSubscription;
 };
 
 // Optional: the module is missing on web and in builds made before phase 2.
@@ -38,6 +52,32 @@ export function getGamesDirectory(): string | null {
 /** Games found in the games folder (subfolders that contain Game.ini). */
 export function listGames(): InstalledGame[] {
   return native ? native.listGames() : [];
+}
+
+/** .zip files waiting in the games folder. */
+export function listArchives(): GameArchive[] {
+  return native?.listArchives ? native.listArchives() : [];
+}
+
+/**
+ * Extracts games/<name>.zip into games/<name>/ (deleting the zip when done).
+ * Resolves with the game folder path.
+ */
+export async function extractArchive(
+  path: string,
+  onProgress?: (done: number, total: number) => void
+): Promise<string> {
+  if (!native?.extractArchive) throw new Error('Engine not available in this build');
+  const sub = onProgress
+    ? native.addListener('onExtractProgress', (e) => {
+        if (e.path === path) onProgress(e.done, e.total);
+      })
+    : null;
+  try {
+    return await native.extractArchive(path);
+  } finally {
+    sub?.remove();
+  }
 }
 
 /** Starts the engine on the given game folder (opens a full-screen activity). */
