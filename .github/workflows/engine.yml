@@ -63,6 +63,8 @@ jobs:
           # SDL2_image's CMake files do not work with CMake 4.
           pipx install --force "cmake<4"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # Ruby's installer puts default gems in the host gem dir.
+          sudo mkdir -p /var/lib/gems/3.1.0 && sudo chmod -R a+rwX /var/lib/gems
       - name: Install NDK (same version as React Native)
         run: |
           NDK_DIR="$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
@@ -80,17 +82,31 @@ jobs:
         run: |
           shopt -s nullglob
           for p in engine/patches/*.patch; do echo "Applying $p"; git -C mkxp-z apply --verbose "$GITHUB_WORKSPACE/$p"; done
+      - name: Restore dependency cache
+        uses: actions/cache/restore@v4
+        with:
+          path: mkxp-z/android/deps
+          key: engine-deps-${{ env.NDK_VERSION }}-${{ github.run_id }}
+          restore-keys: engine-deps-${{ env.NDK_VERSION }}-
       - name: Build native library
         run: |
           echo "NDK: $ANDROID_NDK_HOME"; cmake --version | head -1
           cd mkxp-z/android
           ABIS=arm64-v8a ./build.sh 2>&1 | tee ../../build.log
           exit ${PIPESTATUS[0]}
+      - name: Save dependency cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: mkxp-z/android/deps
+          key: engine-deps-${{ env.NDK_VERSION }}-${{ github.run_id }}
       - name: Pack libraries
         if: always()
         run: |
           ls -la mkxp-z/android/app/src/main/jniLibs/arm64-v8a || true
           tar -czf engine-jnilibs-arm64-v8a.tar.gz -C mkxp-z/android/app/src/main jniLibs || true
+          # Pure-Ruby standard library (not linked into libruby).
+          tar -czf engine-ruby-stdlib.tar.gz -C mkxp-z/android/deps/build-arm64-v8a/lib/ruby 3.1.0 || true
           tail -c 3000000 build.log > build-tail.log || true
       - name: Upload to release
         if: always()
@@ -99,4 +115,5 @@ jobs:
         run: |
           files="build-tail.log"
           [ -s engine-jnilibs-arm64-v8a.tar.gz ] && files="$files engine-jnilibs-arm64-v8a.tar.gz"
+          [ -s engine-ruby-stdlib.tar.gz ] && files="$files engine-ruby-stdlib.tar.gz"
           gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber $files
