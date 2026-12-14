@@ -1,0 +1,49 @@
+diff --git a/src/eventthread.cpp b/src/eventthread.cpp
+index fa4d25b..2d833ff 100644
+--- a/src/eventthread.cpp
++++ b/src/eventthread.cpp
+@@ -258,13 +258,44 @@ void EventThread::process(RGSSThreadData &rtData)
+     void *sMenu = 0;
+ #endif
+     
++#ifdef __ANDROID__
++    // Retrodex: on Android the surface can get its real size after the
++    // engine already read the window size, leaving the game drawn small in a
++    // corner. Re-check the drawable size regularly and re-post it.
++    Vec2i androidLastDrawable(-1, -1);
++    int androidForcedPosts = 12; // also re-post during the first ~3 seconds
++#endif
++
+     while (true)
+     {
++#ifdef __ANDROID__
++        int androidGotEvent = SDL_WaitEventTimeout(&event, 250);
++        {
++            int curW, curH, curDW, curDH;
++            SDL_GetWindowSize(win, &curW, &curH);
++            SDL_GL_GetDrawableSize(win, &curDW, &curDH);
++            bool changed = curDW != androidLastDrawable.x || curDH != androidLastDrawable.y;
++            if (curDW > 0 && curDH > 0 && curW > 0 && curH > 0 &&
++                (changed || (!androidGotEvent && androidForcedPosts > 0)))
++            {
++                if (!androidGotEvent && androidForcedPosts > 0)
++                    androidForcedPosts--;
++                androidLastDrawable = Vec2i(curDW, curDH);
++                winW = curW;
++                winH = curH;
++                windowSizeMsg.post(Vec2i(curW, curH));
++                drawableSizeMsg.post(Vec2i(curDW, curDH));
++            }
++        }
++        if (!androidGotEvent)
++            continue;
++#else
+         if (!SDL_WaitEvent(&event))
+         {
+             Debug() << "EventThread: Event error";
+             break;
+         }
++#endif
+ #ifndef MKXPZ_BUILD_XCODE
+         if (sMenu && sMenu->onEvent(event))
+         {

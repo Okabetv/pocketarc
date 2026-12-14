@@ -1,0 +1,30 @@
+diff --git a/src/config.cpp b/src/config.cpp
+index 569d40f..fd0a724 100644
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -194,8 +194,14 @@ void Config::read(int argc, char *argv[]) {
+         {"fontScale", 0.0f},
+         {"fontKerning", true},
+         {"fontHinting", 3}, // TTF_HINTING_NONE
++#ifdef __ANDROID__
++        // Retrodex: on phones the RGSS-accurate defaults clip the text.
++        {"fontHeightReporting", 1},
++        {"fontOutlineCrop", false},
++#else
+         {"fontHeightReporting", 0},
+         {"fontOutlineCrop", true},
++#endif
+         {"rubyLoadpath", json::array({})},
+         {"JITEnable", false},
+         {"JITVerboseLevel", 0},
+@@ -277,6 +283,10 @@ try { exp } catch (...) {}
+     SET_OPT(displayFPS, boolean);
+     SET_OPT(printFPS, boolean);
+     SET_OPT(fullscreen, boolean);
++#ifdef __ANDROID__
++    // Retrodex: always fill the phone screen (the game keeps its aspect ratio).
++    fullscreen = true;
++#endif
+     SET_OPT(fixedAspectRatio, boolean);
+     SET_OPT(smoothScaling, integer);
+     SET_OPT(smoothScalingDown, integer);
