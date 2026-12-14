@@ -8,7 +8,12 @@
     "title": "Library",
     "emptyTitle": "No games yet",
     "emptyBody": "Add an RPG Maker XP fan game: pick the game file and, if you like, a translation patch. Retrodex takes care of the rest.",
-    "addFirst": "Add your first game"
+    "addFirst": "Add your first game",
+    "play": "Play",
+    "refresh": "Refresh list",
+    "testTitle": "Engine test",
+    "testBody": "Copy a game folder (with Game.ini) into this phone folder, then tap “Refresh list”:",
+    "launchError": "Could not start the game: {{message}}"
   },
   "add": {
     "title": "Add game",

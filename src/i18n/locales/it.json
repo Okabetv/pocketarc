@@ -8,7 +8,12 @@
     "title": "Libreria",
     "emptyTitle": "Nessun gioco, per ora",
     "emptyBody": "Aggiungi un fan game RPG Maker XP: scegli il file del gioco e, se vuoi, la patch di traduzione. Al resto pensa Retrodex.",
-    "addFirst": "Aggiungi il primo gioco"
+    "addFirst": "Aggiungi il primo gioco",
+    "play": "Gioca",
+    "refresh": "Aggiorna elenco",
+    "testTitle": "Prova del motore",
+    "testBody": "Copia la cartella di un gioco (con Game.ini) dentro questa cartella del telefono, poi tocca «Aggiorna elenco»:",
+    "launchError": "Non riesco ad avviare il gioco: {{message}}"
   },
   "add": {
     "title": "Aggiungi gioco",

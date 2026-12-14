@@ -1,0 +1,60 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'io.github.nelloascioneweb.retrodex'
+version = '0.1.0'
+
+// ---------------------------------------------------------------------------
+// Native mkxp-z engine libraries.
+//
+// They are compiled by .github/workflows/engine.yml and published as a GitHub
+// release asset, then downloaded here the first time the module is built.
+// To test a local build instead, put the .so files in
+// src/main/jniLibs/arm64-v8a/ (that folder wins when present).
+// ---------------------------------------------------------------------------
+def engineTag = 'engine-0.1.0'
+def engineAsset = 'engine-jnilibs-arm64-v8a.tar.gz'
+def engineUrl = "https://github.com/nelloascioneweb/retrodex/releases/download/${engineTag}/${engineAsset}"
+def localJniLibs = file('src/main/jniLibs')
+def engineLibsDir = new File(buildDir, "mkxp-z/${engineTag}")
+
+if (!localJniLibs.exists() && !new File(engineLibsDir, 'arm64-v8a/libmkxp-z.so').exists()) {
+  def archive = new File(buildDir, "mkxp-z/${engineAsset}")
+  archive.parentFile.mkdirs()
+  logger.lifecycle("Retrodex: downloading mkxp-z engine from ${engineUrl}")
+  ant.get(src: engineUrl, dest: archive, verbose: false)
+  copy {
+    from tarTree(resources.gzip(archive))
+    into engineLibsDir
+    // React Native already ships the C++ runtime (same NDK).
+    exclude '**/libc++_shared.so'
+    eachFile { details ->
+      // Strip the leading "jniLibs/" folder.
+      details.path = details.path.replaceFirst('^jniLibs/', '')
+    }
+    includeEmptyDirs = false
+  }
+}
+
+android {
+  namespace 'com.mkxpz'
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+  sourceSets {
+    main {
+      jniLibs.srcDirs = [localJniLibs.exists() ? localJniLibs : engineLibsDir]
+    }
+  }
+  lint {
+    abortOnError false
+  }
+}
+
+dependencies {
+  // Scalable dp units used by the on-screen gamepad layout.
+  implementation 'com.intuit.sdp:sdp-android:1.1.0'
+}

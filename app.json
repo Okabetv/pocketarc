@@ -36,6 +36,14 @@
           "image": "./assets/images/logo-rounded.png",
           "imageWidth": 160
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "useLegacyPackaging": true
+          }
+        }
       ]
     ],
     "experiments": {

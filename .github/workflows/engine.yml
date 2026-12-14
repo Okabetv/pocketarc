@@ -21,6 +21,12 @@ env:
   ENGINE_REPO: https://codeberg.org/warmwinter/mkxp-z.git
   ENGINE_REF: ${{ github.event.inputs.ref || 'main' }}
   RELEASE_TAG: engine-build
+  # Keep in sync with node_modules/react-native/gradle/libs.versions.toml
+  NDK_VERSION: 27.1.12297006
+
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   source:
@@ -53,7 +59,17 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y meson ninja-build cmake autoconf automake libtool pkg-config gperf bison ruby ruby-dev xxd nasm
+          sudo apt-get install -y meson ninja-build autoconf automake libtool pkg-config gperf bison ruby ruby-dev xxd nasm
+          # SDL2_image's CMake files do not work with CMake 4.
+          pipx install --force "cmake<4"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install NDK (same version as React Native)
+        run: |
+          NDK_DIR="$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
       - name: Clone engine
         run: |
           git clone --filter=blob:none "$ENGINE_REPO" mkxp-z
@@ -64,8 +80,7 @@ jobs:
           for p in engine/patches/*.patch; do echo "Applying $p"; git -C mkxp-z apply --verbose "$GITHUB_WORKSPACE/$p"; done
       - name: Build native library
         run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          echo "NDK: $ANDROID_NDK_HOME"
+          echo "NDK: $ANDROID_NDK_HOME"; cmake --version | head -1
           cd mkxp-z/android
           ABIS=arm64-v8a ./build.sh 2>&1 | tee ../../build.log
           exit ${PIPESTATUS[0]}
