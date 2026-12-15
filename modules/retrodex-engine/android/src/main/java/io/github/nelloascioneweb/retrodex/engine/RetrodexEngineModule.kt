@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import com.mkxpz.MainActivity
 import com.mkxpz.launcher.SaveTransfer
 import expo.modules.kotlin.Promise
@@ -246,8 +247,10 @@ class RetrodexEngineModule : Module() {
     val hasScripts = lower.any { it.endsWith("data/scripts.rxdata") || it.endsWith("data/scripts.rvdata") || it.endsWith("data/scripts.rvdata2") }
     val hasArchive = base.any { it in gameMarkers }
     if (hasIni && (hasScripts || hasArchive)) return "game"
-    // A Windows installer (e.g. "INSTALLA ITALIANO.bat" + a PowerShell
-    // script) instead of files to copy: it can't be run on the phone.
+    // An installer whose data Retrodex can apply itself (see AdaptivePatch).
+    if (AdaptivePatch.dataPrefix(names) != null) return "files"
+    // Any other Windows installer (e.g. a .bat + a PowerShell script)
+    // instead of files to copy: it can't be run on the phone.
     val hasInstaller = base.any { it.endsWith(".bat") || it.endsWith(".ps1") || it.endsWith(".cmd") || it.endsWith(".exe") }
     val top = setOf("data", "graphics", "audio", "fonts", "plugins")
     val hasGameFolders = lower.any { n -> n.split('/').dropLast(1).any { it in top } }
@@ -306,6 +309,82 @@ class RetrodexEngineModule : Module() {
       names.count { it.startsWith(prefix) && it.removePrefix(prefix).substringBefore('/').lowercase() in top } * 1000 -
         prefix.length
     } ?: ""
+  }
+
+  /**
+   * A patch shipped as a Windows installer that adapts the translation to the
+   * player's game version (see [AdaptivePatch]): extracts its data folder to
+   * the cache, runs the same steps as the installer, then removes the copy.
+   */
+  private fun applyAdaptivePatch(uri: Uri, uriString: String, name: String, size: Double, game: File, names: List<String>, prefix: String): Int {
+    val work = File(context.cacheDir, "adaptive-patch").canonicalFile
+    work.deleteRecursively()
+    work.mkdirs()
+    try {
+      for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+        try {
+          val raw = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
+          val counting = CountingStream(raw.buffered(1024 * 1024))
+          ZipInputStream(counting, charset).use { zip ->
+            val buffer = ByteArray(256 * 1024)
+            var lastReport = 0L
+            while (true) {
+              val entry = zip.nextEntry ?: break
+              val entryName = entry.name.replace('\\', '/')
+              if (entry.isDirectory || !entryName.startsWith(prefix)) continue
+              val out = File(work, entryName.removePrefix(prefix)).canonicalFile
+              if (!out.path.startsWith(work.path + File.separator)) throw IOException("Invalid path in archive: $entryName")
+              out.parentFile?.mkdirs()
+              out.outputStream().use { output ->
+                while (true) {
+                  val n = zip.read(buffer)
+                  if (n < 0) break
+                  output.write(buffer, 0, n)
+                }
+              }
+              if (counting.count - lastReport > 2L * 1024 * 1024) {
+                lastReport = counting.count
+                // the extraction is the first half of the bar, adapting the game the second
+                sendEvent("onExtractProgress", mapOf("path" to uriString, "done" to counting.count / 2.0, "total" to size, "files" to 0))
+              }
+            }
+          }
+          break
+        } catch (e: IllegalArgumentException) {
+          work.deleteRecursively()
+          work.mkdirs()
+          continue
+        } catch (e: java.util.zip.ZipException) {
+          throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Damaged zip", e)
+        } catch (e: java.io.EOFException) {
+          throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
+        }
+      }
+      val steps = listOf("scripts", "messages", "maps", "pictures", "writing")
+      val cache = mutableMapOf<File, Map<String, String>>()
+      val result = try {
+        AdaptivePatch(game, work, { resolveCaseInsensitive(game, it, cache) }) { step ->
+          val i = steps.indexOf(step)
+          if (i >= 0) {
+            sendEvent("onExtractProgress", mapOf("path" to uriString, "done" to size * (0.5 + 0.5 * (i + 1) / (steps.size + 1)), "total" to size, "files" to 0))
+          }
+        }.install()
+      } catch (e: AdaptivePatch.Stop) {
+        throw CodedException(e.code, e.message ?: e.code, e)
+      }
+      sendEvent("onExtractProgress", mapOf("path" to uriString, "done" to size, "total" to size, "files" to result.filesChanged))
+      prepareForAndroid(game)
+      writeMeta(game) { meta ->
+        meta.put("patchName", name).put("patchFiles", result.filesChanged).put("patchedAt", System.currentTimeMillis())
+          .put("patchUnknownSentences", result.unknownSentences).put("patchNotes", result.notes)
+        guessLanguage(name, names)?.let { meta.put("patchLanguage", it) } ?: meta.remove("patchLanguage")
+        guessAuthor(name)?.let { meta.put("patchAuthor", it) } ?: meta.remove("patchAuthor")
+      }
+      Log.i("Retrodex", "Adaptive patch $name: version=${result.version} ready=${result.readyFiles} files=${result.filesChanged} unknown=${result.unknownSentences} notes=${result.notes}")
+      return result.filesChanged
+    } finally {
+      work.deleteRecursively()
+    }
   }
 
   /** Resolves [relative] inside [root], reusing existing files/folders whatever their letter case. */
@@ -530,6 +609,9 @@ class RetrodexEngineModule : Module() {
       val game = File(gamePath).canonicalFile
       if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
       val names = zipErrors { zipEntries(uri) }.map { it.name }
+      AdaptivePatch.dataPrefix(names)?.let { prefix ->
+        return@AsyncFunction applyAdaptivePatch(uri, uriString, name, size, game, names, prefix)
+      }
       if (classify(names) == "installer") {
         throw CodedException("ERR_PATCH_INSTALLER", "The patch is a Windows installer", null)
       }
