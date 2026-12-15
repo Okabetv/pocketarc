@@ -32,9 +32,15 @@
     "deleteGame": "Elimina gioco",
     "cancel": "Annulla",
     "deleteTitle": "Eliminare {{title}}?",
-    "deleteBody": "Verranno cancellati il gioco e i suoi salvataggi. Se vuoi tenerli, esportali prima dal menu laterale durante il gioco.",
+    "deleteBody": "Verranno cancellati il gioco e i suoi salvataggi. Se vuoi tenerli, prima scegli «Esporta salvataggi» da questo menu.",
     "deleteError": "Non riesco a eliminare il gioco: {{message}}",
-    "patchBy": "Patch di {{author}}"
+    "patchBy": "Patch di {{author}}",
+    "exportSaves": "Esporta salvataggi",
+    "importSaves": "Importa salvataggi",
+    "exportDone": "Salvataggi esportati.",
+    "importDone_one": "{{count}} salvataggio importato.",
+    "importDone_other": "{{count}} salvataggi importati.",
+    "savesError": "Operazione sui salvataggi non riuscita: {{message}}"
   },
   "add": {
     "title": "Aggiungi gioco",

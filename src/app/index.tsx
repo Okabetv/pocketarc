@@ -6,8 +6,11 @@ import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native
 
 import {
   canDeleteGames,
+  canManageSaves,
   deleteGame,
+  exportSaves,
   extractArchive,
+  importSaves,
   isEngineAvailable,
   launchGame,
   listArchives,
@@ -17,6 +20,7 @@ import {
 } from '../../modules/retrodex-engine';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
+import { ActionSheet, type SheetAction } from '@/components/action-sheet';
 import { Badge } from '@/components/badge';
 import { Cartridge } from '@/components/cartridge';
 import { GameCover } from '@/components/game-cover';
@@ -96,12 +100,38 @@ export default function LibraryScreen() {
     }
   };
 
+  // Game whose options menu is open.
+  const [optionsFor, setOptionsFor] = useState<InstalledGame | null>(null);
+
   const showOptions = (game: InstalledGame) => {
-    if (!canDeleteGames()) return;
-    Alert.alert(game.title, undefined, [
-      { text: t('library.deleteGame'), style: 'destructive', onPress: () => confirmDelete(game) },
-      { text: t('library.cancel'), style: 'cancel' },
-    ]);
+    if (canDeleteGames()) setOptionsFor(game);
+  };
+
+  const optionActions = (game: InstalledGame): SheetAction[] => [
+    ...(canManageSaves()
+      ? [
+          { label: t('library.exportSaves'), onPress: () => saveExport(game) },
+          { label: t('library.importSaves'), onPress: () => saveImport(game) },
+        ]
+      : []),
+    { label: t('library.deleteGame'), destructive: true, onPress: () => confirmDelete(game) },
+  ];
+
+  const saveExport = async (game: InstalledGame) => {
+    try {
+      if (await exportSaves(game.path)) Alert.alert(t('library.exportDone'));
+    } catch (e) {
+      Alert.alert(t('library.savesError', { message: (e as Error).message }));
+    }
+  };
+
+  const saveImport = async (game: InstalledGame) => {
+    try {
+      const count = await importSaves(game.path);
+      if (count > 0) Alert.alert(t('library.importDone', { count }));
+    } catch (e) {
+      Alert.alert(t('library.savesError', { message: (e as Error).message }));
+    }
   };
 
   const confirmDelete = (game: InstalledGame) => {
@@ -265,6 +295,12 @@ export default function LibraryScreen() {
         </View>
       )}
 
+      <ActionSheet
+        title={optionsFor?.title ?? null}
+        actions={optionsFor ? optionActions(optionsFor) : []}
+        cancelLabel={t('library.cancel')}
+        onClose={() => setOptionsFor(null)}
+      />
     </Screen>
   );
 }
