@@ -125,8 +125,9 @@ class RetrodexEngineModule : Module() {
   }
 
   /**
-   * Picture to show as the game's cover: the title screen in Graphics/Titles
-   * (a file named like "title" if there is one, otherwise the largest image).
+   * Picture to show as the game's cover, from Graphics/Titles: a poster or
+   * cover illustration if the game ships one (e.g. Re:Union's poster.png),
+   * then the title screen (a file named like "title"), otherwise the largest image.
    * Null when the graphics are packed in an encrypted archive.
    */
   private fun findCover(game: File): String? {
@@ -137,7 +138,9 @@ class RetrodexEngineModule : Module() {
     val images = titles.listFiles()
       ?.filter { it.isFile && it.extension.lowercase() in setOf("png", "jpg", "jpeg", "bmp") }
       ?: return null
-    return (images.firstOrNull { it.nameWithoutExtension.equals("title", true) }
+    val art = listOf("poster", "cover", "keyart", "key_art", "artwork")
+    return (art.firstNotNullOfOrNull { a -> images.firstOrNull { it.nameWithoutExtension.equals(a, true) } }
+      ?: images.firstOrNull { it.nameWithoutExtension.equals("title", true) }
       ?: images.filter { it.nameWithoutExtension.contains("title", true) }.maxByOrNull { it.length() }
       ?: images.maxByOrNull { it.length() })?.absolutePath
   }
