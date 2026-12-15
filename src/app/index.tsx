@@ -2,17 +2,14 @@ import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   extractArchive,
-  getGamesDirectory,
-  importZip,
   isEngineAvailable,
   launchGame,
   listArchives,
   listGames,
-  pickZip,
   type GameArchive,
   type InstalledGame,
 } from '../../modules/retrodex-engine';
@@ -21,6 +18,7 @@ import { Card } from '@/components/card';
 import { Badge } from '@/components/badge';
 import { Cartridge } from '@/components/cartridge';
 import { GameCover } from '@/components/game-cover';
+import { ProgressBar } from '@/components/progress-bar';
 import { Screen } from '@/components/screen';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 import { guessLanguage } from '@/lib/game-language';
@@ -86,22 +84,6 @@ export default function LibraryScreen() {
 
   useFocusEffect(refresh);
 
-  const chooseZip = async () => {
-    try {
-      const zip = await pickZip();
-      if (!zip) return;
-      setExtracting({ path: zip.uri, name: zip.name, done: 0, total: zip.size });
-      await importZip(zip, (done, total) =>
-        setExtracting({ path: zip.uri, name: zip.name, done, total })
-      );
-    } catch (e) {
-      Alert.alert(t('library.extractError', { message: (e as Error).message }));
-    } finally {
-      setExtracting(null);
-      refresh();
-    }
-  };
-
   const play = (game: InstalledGame) => {
     try {
       launchGame(game.path);
@@ -134,24 +116,14 @@ export default function LibraryScreen() {
     return `${when} · ${total}`;
   };
 
-  const header = (
-    <View style={styles.header}>
-      <Image
-        source={require('@/assets/images/logo-rounded.png')}
-        style={styles.headerLogo}
-        accessibilityIgnoresInvertColors
-      />
-      <Text style={styles.headerTitle} accessibilityRole="header">
-        {t('library.title')}
-      </Text>
-      {games.length > 0 && (
-        <Text style={styles.counter}>{t('library.gameCount', { count: games.length })}</Text>
-      )}
-    </View>
-  );
-
   return (
-    <Screen title={t('library.title')} header={header}>
+    <Screen
+      title={t('library.title')}
+      headerRight={
+        games.length > 0 && (
+          <Text style={styles.counter}>{t('library.gameCount', { count: games.length })}</Text>
+        )
+      }>
       {featured && (
         <Pressable
           accessibilityRole="button"
@@ -208,7 +180,7 @@ export default function LibraryScreen() {
               : t('library.archiveSize', { size: (archive.size / 1e9).toFixed(1) })}
           </Text>
           {extracting?.path === archive.path ? (
-            <ActivityIndicator color={Colors.accent} />
+            <ProgressBar percent={percent(extracting)} />
           ) : (
             <Button
               label={t('library.extract')}
@@ -226,7 +198,7 @@ export default function LibraryScreen() {
           <Text style={styles.gameFolder}>
             {t('library.extracting', { percent: percent(extracting) })}
           </Text>
-          <ActivityIndicator color={Colors.accent} />
+          <ProgressBar percent={percent(extracting)} />
         </Card>
       )}
 
@@ -243,22 +215,6 @@ export default function LibraryScreen() {
         </View>
       )}
 
-      {/* Temporary (roadmap phases 2-3): games copied by hand until the import flow exists. */}
-      {engine && (
-        <Card>
-          <Text style={styles.testTitle}>{t('library.testTitle')}</Text>
-          <Button
-            label={t('library.chooseZip')}
-            disabled={extracting !== null}
-            onPress={chooseZip}
-          />
-          <Text style={styles.testBody}>{t('library.testBody')}</Text>
-          <Text style={styles.path} selectable>
-            {getGamesDirectory()}
-          </Text>
-          <Button label={t('library.refresh')} variant="secondary" onPress={refresh} />
-        </Card>
-      )}
     </Screen>
   );
 }
@@ -280,16 +236,7 @@ function percent(p: { done: number; total: number }): number {
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm + 2,
-    marginBottom: Spacing.lg,
-  },
-  headerLogo: { width: 40, height: 40, borderRadius: 10 },
-  headerTitle: { color: Colors.text, fontFamily: Fonts.title, fontSize: 18, flexShrink: 1 },
   counter: {
-    marginLeft: 'auto',
     color: Colors.textSecondary,
     fontFamily: Fonts.label,
     fontSize: 12,
@@ -330,7 +277,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
     borderBottomWidth: 4,
-    borderBottomColor: '#3FB98A',
+    borderBottomColor: Colors.accentShadow,
   },
   continueLabel: { color: Colors.silhouette, fontFamily: Fonts.title, fontSize: 13 },
   section: {
@@ -358,7 +305,4 @@ const styles = StyleSheet.create({
   },
   gameTitle: { color: Colors.text, fontSize: 20, fontWeight: '700' },
   gameFolder: { color: Colors.textMuted, fontSize: 13 },
-  testTitle: { color: Colors.accent, fontSize: 16, fontWeight: '700' },
-  testBody: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20 },
-  path: { color: Colors.text, fontSize: 13, fontFamily: 'monospace' },
 });

@@ -10,15 +10,11 @@
     "emptyBody": "Aggiungi un fan game RPG Maker XP: scegli il file del gioco e, se vuoi, la patch di traduzione. Al resto pensa Retrodex.",
     "addFirst": "Aggiungi il primo gioco",
     "play": "Gioca",
-    "refresh": "Aggiorna elenco",
-    "testTitle": "Prova del motore",
-    "testBody": "Oppure copia la cartella di un gioco (con Game.ini) o il suo .zip in questa cartella del telefono, poi tocca «Aggiorna elenco»:",
     "launchError": "Non riesco ad avviare il gioco: {{message}}",
     "extract": "Estrai",
     "extracting": "Estrazione… {{percent}}%",
     "archiveSize": "{{size}} GB · da estrarre",
     "extractError": "Estrazione non riuscita: {{message}}",
-    "chooseZip": "Scegli file .zip del gioco",
     "lastSession": "▶ ULTIMA PARTITA",
     "readyToPlay": "★ PRONTO DA GIOCARE",
     "continue": "CONTINUA",
@@ -55,6 +51,8 @@
     "version": "Versione",
     "license": "Licenza",
     "sourceCode": "Codice sorgente",
-    "disclaimer": "Retrodex è un progetto amatoriale gratuito e open source. Non è affiliato ai creatori dei giochi e non distribuisce giochi o patch."
+    "disclaimer": "Retrodex è un progetto amatoriale gratuito e open source. Non è affiliato ai creatori dei giochi e non distribuisce giochi o patch.",
+    "gamesFolder": "Cartella dei giochi",
+    "gamesFolderBody": "Per esperti: puoi anche copiare dal PC la cartella di un gioco (con Game.ini) o il suo .zip qui. La Libreria la trova da sola."
   }
 }

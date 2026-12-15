@@ -1,14 +1,15 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { importZip, isEngineAvailable, pickZip } from '../../modules/retrodex-engine';
 
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
+import { ProgressBar } from '@/components/progress-bar';
 import { Screen } from '@/components/screen';
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 
 /**
  * Import flow (roadmap phase 4). First step: the game .zip is extracted right
@@ -50,10 +51,10 @@ export default function AddGameScreen() {
       />
       {progress && (
         <View style={styles.progress}>
-          <ActivityIndicator color={Colors.accent} />
-          <Text style={styles.progressText}>
+          <Text style={styles.progressText} numberOfLines={1}>
             {progress.name} · {t('library.extracting', { percent: progress.percent })}
           </Text>
+          <ProgressBar percent={progress.percent} />
         </View>
       )}
       <FileSlot step={2} label={t('add.patchLabel')} hint={t('add.patchHint')} />
@@ -87,7 +88,12 @@ function FileSlot({
           <Text style={styles.slotHint}>{hint}</Text>
         </View>
       </View>
-      <Button label={t('add.choose')} variant="secondary" disabled={!onChoose} onPress={onChoose} />
+      <Button
+        label={t('add.choose')}
+        variant={step === 1 ? 'primary' : 'secondary'}
+        disabled={!onChoose}
+        onPress={onChoose}
+      />
     </Card>
   );
 }
@@ -96,18 +102,20 @@ const styles = StyleSheet.create({
   intro: { color: Colors.textSecondary, fontSize: 16, lineHeight: 23 },
   slotHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, marginBottom: Spacing.xs },
   badge: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: Colors.surfaceRaised,
+    width: 36,
+    height: 36,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.silhouette,
+    borderWidth: 2,
+    borderColor: Colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: { color: Colors.accent, fontWeight: '800', fontSize: 16 },
+  badgeText: { color: Colors.accent, fontFamily: Fonts.title, fontSize: 14, marginLeft: 2 },
   slotLabel: { color: Colors.text, fontSize: 17, fontWeight: '700' },
   slotHint: { color: Colors.textMuted, fontSize: 14, marginTop: 2 },
-  progress: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
-  progressText: { color: Colors.textSecondary, fontSize: 14, flex: 1 },
-  comingSoon: { color: Colors.accent, fontSize: 14, textAlign: 'center' },
+  progress: { gap: Spacing.sm },
+  progressText: { color: Colors.textSecondary, fontSize: 14 },
+  comingSoon: { color: Colors.accent, fontSize: 14, lineHeight: 20, textAlign: 'center' },
   notice: { color: Colors.textMuted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
 });

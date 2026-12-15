@@ -10,15 +10,11 @@
     "emptyBody": "Add an RPG Maker XP fan game: pick the game file and, if you like, a translation patch. Retrodex takes care of the rest.",
     "addFirst": "Add your first game",
     "play": "Play",
-    "refresh": "Refresh list",
-    "testTitle": "Engine test",
-    "testBody": "Or copy a game folder (with Game.ini) or its .zip into this phone folder, then tap “Refresh list”:",
     "launchError": "Could not start the game: {{message}}",
     "extract": "Extract",
     "extracting": "Extracting… {{percent}}%",
     "archiveSize": "{{size}} GB · to extract",
     "extractError": "Extraction failed: {{message}}",
-    "chooseZip": "Choose game .zip file",
     "lastSession": "▶ LAST SESSION",
     "readyToPlay": "★ READY TO PLAY",
     "continue": "CONTINUE",
@@ -55,6 +51,8 @@
     "version": "Version",
     "license": "License",
     "sourceCode": "Source code",
-    "disclaimer": "Retrodex is a free, open-source hobby project. It is not affiliated with the game creators and does not distribute games or patches."
+    "disclaimer": "Retrodex is a free, open-source hobby project. It is not affiliated with the game creators and does not distribute games or patches.",
+    "gamesFolder": "Games folder",
+    "gamesFolderBody": "For advanced users: you can also copy a game folder (with Game.ini) or its .zip here from a PC. The Library finds it by itself."
   }
 }

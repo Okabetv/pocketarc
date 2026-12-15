@@ -11,6 +11,7 @@ export const Colors = {
   primary: '#7A62F0',
   primaryStrong: '#5B3FD9',
   accent: '#7CFFC4',
+  accentShadow: '#3FB98A',
   silhouette: '#160B3A',
   text: '#FFFFFF',
   textSecondary: '#B9B0E0',

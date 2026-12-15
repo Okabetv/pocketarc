@@ -3,9 +3,11 @@ import * as Linking from 'expo-linking';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { getGamesDirectory, isEngineAvailable } from '../../modules/retrodex-engine';
+
 import { Card } from '@/components/card';
 import { Screen } from '@/components/screen';
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { LANGUAGES, type LanguagePreference } from '@/i18n';
 import { useLanguage } from '@/i18n/language-context';
 
@@ -42,6 +44,18 @@ export default function SettingsScreen() {
         })}
       </Card>
 
+      {isEngineAvailable() && (
+        <>
+          <Text style={styles.section}>{t('settings.gamesFolder')}</Text>
+          <Card>
+            <Text style={styles.folderBody}>{t('settings.gamesFolderBody')}</Text>
+            <Text style={styles.folderPath} selectable>
+              {getGamesDirectory()}
+            </Text>
+          </Card>
+        </>
+      )}
+
       <Text style={styles.section}>{t('settings.about')}</Text>
       <Card style={styles.list}>
         <InfoRow label={t('settings.version')} value={Constants.expoConfig?.version ?? '-'} />
@@ -66,9 +80,9 @@ function InfoRow(props: { label: string; value: string; divider?: boolean; link?
 
 const styles = StyleSheet.create({
   section: {
-    color: Colors.textMuted,
+    color: Colors.textSecondary,
+    fontFamily: Fonts.labelBold,
     fontSize: 13,
-    fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 1,
     marginTop: Spacing.sm,
@@ -88,13 +102,15 @@ const styles = StyleSheet.create({
   radio: {
     width: 22,
     height: 22,
-    borderRadius: 11,
+    borderRadius: 4,
     borderWidth: 2,
     borderColor: Colors.textMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
   radioSelected: { borderColor: Colors.accent },
-  radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: Colors.accent },
+  radioDot: { width: 10, height: 10, backgroundColor: Colors.accent },
+  folderBody: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20 },
+  folderPath: { color: Colors.text, fontSize: 13, fontFamily: 'monospace' },
   disclaimer: { color: Colors.textMuted, fontSize: 13, lineHeight: 19, marginTop: Spacing.sm },
 });
