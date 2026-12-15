@@ -247,6 +247,7 @@ public class MainActivity extends SDLActivity
         // Retrodex: Win32API emulation script, loaded by the engine before
         // every game (read from RETRODEX_PRELOAD, see engine patch 0003).
         installPreloadScript();
+        installSaveDir();
 
         // Restore the FPS overlay toggle.
         fpsOverlayEnabled = prefs.getBoolean(PREFS_FPS_OVERLAY, false);
@@ -592,12 +593,50 @@ public class MainActivity extends SDLActivity
     private File[] saveRoots()
     {
         File gameFolder = new File(GAME_PATH);
-        File dataDir = getFilesDir();
+        File dataDir = saveDirFor(this, GAME_PATH);
 
         if (gameFolder.equals(dataDir))
             return new File[] { gameFolder };
 
         return new File[] { gameFolder, dataDir };
+    }
+
+    /**
+     * Retrodex: each game keeps its saves in files/saves/<game folder name>/
+     * (the engine's System.data_directory). Without this every game would
+     * share the app's files folder and overwrite the others' saves.
+     */
+    public static File saveDirFor(Context context, String gamePath)
+    {
+        return new File(new File(context.getFilesDir(), "saves"), new File(gamePath).getName());
+    }
+
+    /**
+     * Retrodex: point the engine at this game's save folder. The first time,
+     * saves left in the shared files folder by older builds are moved there.
+     */
+    private void installSaveDir()
+    {
+        try {
+            File saves = saveDirFor(this, GAME_PATH);
+            if (!saves.isDirectory()) {
+                if (!saves.mkdirs())
+                    throw new IOException("cannot create " + saves);
+                File[] old = getFilesDir().listFiles();
+                if (old != null) {
+                    for (File f : old) {
+                        if (f.isFile() && SaveTransfer.isSaveFileName(f.getName())) {
+                            File dest = new File(saves, f.getName());
+                            if (!f.renameTo(dest))
+                                Log.w(TAG, "Could not move old save " + f);
+                        }
+                    }
+                }
+            }
+            android.system.Os.setenv("RETRODEX_SAVE_DIR", saves.getAbsolutePath(), true);
+        } catch (Exception e) {
+            Log.w(TAG, "Retrodex save folder not set", e);
+        }
     }
 
     /**
