@@ -176,12 +176,35 @@ module Graphics
 		def update
 			win32wrap_update
 			$win32KeyStates = nil
+			$retrodex_frames_without_input += 1
 		end
 	end
 end
 
+# Retrodex: on Windows, GetAsyncKeyState reads the keyboard whatever the game
+# does. Here the key states only change in the engine's Input.update, and
+# some games (e.g. Opalo) replace Input.update with their own, built on
+# GetAsyncKeyState, without calling the engine's: keys would never change.
+# When the engine's update has not run for a few frames, run it here.
+$retrodex_frames_without_input = 0
+module Input
+	class << self
+		alias_method(:retrodex_native_update, :update)
+		def update
+			$retrodex_frames_without_input = 0
+			$win32KeyStates = nil
+			retrodex_native_update
+		end
+	end
+end
+
+# The engine's own press?, kept for the mouse buttons below: games that
+# redefine Input.press? on top of GetAsyncKeyState would otherwise recurse.
+RETRODEX_NATIVE_PRESS = Input.method(:press?)
+
 def get_raw_keystates
 	if $win32KeyStates == nil
+		Input.retrodex_native_update if $retrodex_frames_without_input > 3
 		$win32KeyStates = Input.raw_key_states
 	end
 
@@ -195,11 +218,11 @@ def common_keystate(vkey)
 	pressed = false
 
 	if vkey_name == :LBUTTON
-		pressed = Input.press?(Input::MOUSELEFT)
+		pressed = RETRODEX_NATIVE_PRESS.call(Input::MOUSELEFT)
 	elsif vkey_name == :RBUTTON
-		pressed = Input.press?(Input::MOUSERIGHT)
+		pressed = RETRODEX_NATIVE_PRESS.call(Input::MOUSERIGHT)
 	elsif vkey_name == :MBUTTON
-		pressed = Input.press?(Input::MOUSEMIDDLE)
+		pressed = RETRODEX_NATIVE_PRESS.call(Input::MOUSEMIDDLE)
 	elsif vkey_name == :SHIFT
 		pressed = double_state(states, :LSHIFT, :RSHIFT)
 	elsif vkey_name == :MENU
@@ -375,6 +398,21 @@ module Win32API_Impl
 		end
 
 		class GetWindowRect < GetClientRect
+		end
+
+		# Essentials' pbSameThread: the game window belongs to the game thread.
+		class GetWindowThreadProcessId
+			def call(args)
+				return 1
+			end
+		end
+	end
+
+	module Kernel32
+		class GetCurrentThreadId
+			def call(args)
+				return 1
+			end
 		end
 	end
 end
@@ -614,6 +652,9 @@ module RetrodexFileOpen
 			mode = a.first.is_a?(Hash) ? k[:mode] : (a.first || k[:mode])
 			writing = mode.is_a?(Integer) ? (mode & (File::WRONLY | File::RDWR | File::CREAT)) != 0 : mode.to_s =~ /[wa+]/
 			p = writing ? RetrodexPath.real_for_write(p) : RetrodexPath.real(p)
+			# Windows refuses to open a folder (EACCES), Linux opens it and fails
+			# on read (EISDIR); Essentials' pbGetFileChar only rescues the former.
+			raise Errno::EACCES, p.to_s if !writing && File.retrodex_exact_directory?(p)
 		end
 		super(p, *a, **k, &b)
 	end
@@ -630,6 +671,20 @@ end
 
 RetrodexPath.log("[Retrodex] preload active: case-insensitive file names on")
 # <<< retrodex-path
+
+# Windows always has %TEMP%; Android has no TEMP/TMP (Essentials does
+# Dir.chdir(ENV["TEMP"]) and stops with a TypeError).
+begin
+	tmp = ENV['TMPDIR'].to_s
+	if tmp.empty? || !File.directory?(tmp)
+		base = ENV['RETRODEX_PRELOAD'].to_s
+		tmp = base.empty? ? Dir.pwd : File.join(File.dirname(base), 'tmp')
+		Dir.mkdir(tmp) unless File.directory?(tmp)
+	end
+	%w[TEMP TMP].each { |k| ENV[k] = tmp if ENV[k].to_s.empty? }
+rescue Exception => e
+	RetrodexPath.log("[Retrodex] temp folder not set: #{e.class}: #{e.message}")
+end
 
 # Ruby 1.8 names that old games still call (removed or deprecated in Ruby 3).
 class << File
@@ -773,8 +828,23 @@ module RetrodexRuby18
 	# game does to the class later.
 	STRING_POS = /@string\[@pos\](?!\s*(?:,|\.\.|=[^=]))/
 
+	# Some 1.8 games add Ruby 1.9 names to String for their own code
+	# ("alias getbyte []"): on current Ruby that breaks getbyte everywhere.
+	BYTE_ALIAS = /^([ \t]*)(alias[ \t]+(?:getbyte[ \t]+\[\]|setbyte[ \t]+\[\]=|bytesize[ \t]+size)[ \t]*\r?)$/
+
+	# Byte regexps for UTF-8 text (/\xC3[\x80-\x9E]/n: accented capitals) do
+	# not match UTF-8 strings any more: use the same characters.
+	BYTE_REGEXP = /\/\\x(C[23])\[\\x([89AB]\h)-\\x([89AB]\h)\]\/n\b/i
+
+	def self.utf8_range(lead, first, last)
+		base = (lead.hex & 0x1F) << 6
+		format('/[\\u%04X-\\u%04X]/', base | (first.hex & 0x3F), base | (last.hex & 0x3F))
+	end
+
 	def self.fix_bytes(src)
 		count = 0
+		src = src.gsub(BYTE_ALIAS) { count += 1; "#{$1}# #{$2}" }
+		src = src.gsub(BYTE_REGEXP) { count += 1; utf8_range($1, $2, $3) }
 		out = src.gsub(BYTE_READ) { count += 1; "#{$1}.getbyte(#{$2})" }
 		out = out.gsub(STRING_POS) { count += 1; '@string.getbyte(@pos)' }
 		count > 0 ? [out, count] : nil

@@ -303,6 +303,21 @@ public class MainActivity extends SDLActivity
         return super.messageboxShowMessageBox(flags, title, message, buttonFlags, buttonIds, buttonTexts, colors);
     }
 
+    /**
+     * Sets a variable for the engine. Os.setenv and SDL's nativeSetenv: on
+     * x86 emulators the arm64 engine runs translated, with its own libc and
+     * its own environment, so Os.setenv alone does not reach it.
+     */
+    private static void setEngineEnv(String name, String value) throws android.system.ErrnoException
+    {
+        android.system.Os.setenv(name, value, true);
+        try {
+            nativeSetenv(name, value);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w(TAG, "nativeSetenv not available", e);
+        }
+    }
+
     /** Name of the preload copy written by the app (see setPreload). */
     public static final String PRELOAD_OTA_NAME = "win32_wrap.ota.rb";
 
@@ -317,7 +332,7 @@ public class MainActivity extends SDLActivity
             File ota = new File(dir, PRELOAD_OTA_NAME);
             if (ota.isFile() && ota.length() > 0) {
                 Log.i(TAG, "Retrodex preload from app update: " + ota);
-                android.system.Os.setenv("RETRODEX_PRELOAD", ota.getAbsolutePath(), true);
+                setEngineEnv("RETRODEX_PRELOAD", ota.getAbsolutePath());
                 return;
             }
             File out = new File(dir, "win32_wrap.rb");
@@ -328,7 +343,7 @@ public class MainActivity extends SDLActivity
                 while ((n = in.read(buf)) > 0)
                     os.write(buf, 0, n);
             }
-            android.system.Os.setenv("RETRODEX_PRELOAD", out.getAbsolutePath(), true);
+            setEngineEnv("RETRODEX_PRELOAD", out.getAbsolutePath());
         } catch (Exception e) {
             Log.w(TAG, "Retrodex preload script not installed", e);
         }
@@ -640,7 +655,7 @@ public class MainActivity extends SDLActivity
                     }
                 }
             }
-            android.system.Os.setenv("RETRODEX_SAVE_DIR", saves.getAbsolutePath(), true);
+            setEngineEnv("RETRODEX_SAVE_DIR", saves.getAbsolutePath());
         } catch (Exception e) {
             Log.w(TAG, "Retrodex save folder not set", e);
         }

@@ -110,4 +110,24 @@ class RetrodexRuby18Test < Minitest::Test
     StringInput.new("a\nb\n").each { |l| lines << l }
     assert_equal ["a\n", "b\n"], lines
   end
+
+  # Opalo "Map - Klein": 1.9 names added to String for Ruby 1.8 break current Ruby.
+  def test_string_byte_aliases_disabled
+    src = "class String\n  alias getbyte  []\n  alias setbyte  []=\n  alias bytesize size\n  alias foo bar\nend\n"
+    out, n = RetrodexRuby18.fix_bytes(src)
+    assert_equal 3, n
+    assert_includes out, "  # alias getbyte  []\n"
+    assert_includes out, "  # alias bytesize size\n"
+    assert_includes out, "  alias foo bar\n"
+  end
+
+  # Opalo ITA patch "LetrasBien": byte regexp for accented capitals in UTF-8 text.
+  def test_utf8_byte_regexp
+    out, n = RetrodexRuby18.fix_bytes('x = t =~ /\xC3[\x80-\x9E]/n')
+    assert_equal 1, n
+    assert_equal 'x = t =~ /[\u00C0-\u00DE]/', out
+    re = eval(out[/\/.*\//])
+    assert_match re, "\u00C8VVIVA"
+    refute_match re, "evviva \u00E8"
+  end
 end
