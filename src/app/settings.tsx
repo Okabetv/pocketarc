@@ -21,6 +21,7 @@ export default function SettingsScreen() {
   const { t } = useTranslation();
   const { preference, setPreference } = useLanguage();
   const [reports, setReports] = useState<boolean | null>(null);
+  const [expertOpen, setExpertOpen] = useState(false);
 
   useEffect(() => {
     isReportingEnabled().then(setReports);
@@ -58,18 +59,6 @@ export default function SettingsScreen() {
         })}
       </Card>
 
-      {isEngineAvailable() && (
-        <>
-          <Text style={styles.section}>{t('settings.gamesFolder')}</Text>
-          <Card>
-            <Text style={styles.folderBody}>{t('settings.gamesFolderBody')}</Text>
-            <Text style={styles.folderPath} selectable>
-              {getGamesDirectory()}
-            </Text>
-          </Card>
-        </>
-      )}
-
       {canReportErrors() && reports !== null && (
         <>
           <Text style={styles.section}>{t('settings.reports')}</Text>
@@ -97,6 +86,28 @@ export default function SettingsScreen() {
           <InfoRow label={t('settings.sourceCode')} value="GitHub ↗" divider link />
         </Pressable>
       </Card>
+      {isEngineAvailable() && (
+        <Card style={styles.list}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: expertOpen }}
+            onPress={() => setExpertOpen((v) => !v)}
+            style={styles.row}>
+            <Text style={styles.rowLabel}>{t('settings.expert')}</Text>
+            <Text style={styles.rowValue}>{expertOpen ? '▲' : '▼'}</Text>
+          </Pressable>
+          {expertOpen && (
+            <View style={[styles.rowDivider, styles.expertBody]}>
+              <Text style={styles.expertTitle}>{t('settings.gamesFolder')}</Text>
+              <Text style={styles.folderBody}>{t('settings.gamesFolderBody')}</Text>
+              <Text style={styles.folderPath} selectable>
+                {getGamesDirectory()}
+              </Text>
+            </View>
+          )}
+        </Card>
+      )}
+
       <Text style={styles.disclaimer}>{t('settings.disclaimer')}</Text>
 
       <Credits />
@@ -220,6 +231,8 @@ const styles = StyleSheet.create({
   radioSelected: { borderColor: Colors.accent },
   radioDot: { width: 10, height: 10, backgroundColor: Colors.accent },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  expertBody: { paddingVertical: Spacing.md, gap: Spacing.sm },
+  expertTitle: { color: Colors.text, fontFamily: Fonts.labelBold, fontSize: 14 },
   folderBody: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20 },
   folderPath: { color: Colors.text, fontSize: 13, fontFamily: 'monospace' },
   creditsFrame: {

@@ -81,8 +81,11 @@ type NativeEngine = {
 };
 
 // Optional: the module is missing on web and in builds made before phase 2.
+// On web, a design preview page may provide a fake engine with sample games.
 const native =
-  Platform.OS === 'android' ? requireOptionalNativeModule<NativeEngine>('RetrodexEngine') : null;
+  Platform.OS === 'android'
+    ? requireOptionalNativeModule<NativeEngine>('RetrodexEngine')
+    : ((globalThis as { __RETRODEX_WEB_PREVIEW__?: NativeEngine }).__RETRODEX_WEB_PREVIEW__ ?? null);
 
 /** True when this build contains the mkxp-z engine. */
 export function isEngineAvailable(): boolean {

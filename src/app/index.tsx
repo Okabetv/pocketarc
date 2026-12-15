@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -323,11 +324,12 @@ export default function LibraryScreen() {
               {t('library.coverCredit', { credit: heroCredit(featured) })}
             </Text>
           )}
-          <View style={styles.heroShade} pointerEvents="none">
-            {SHADE.map((opacity, i) => (
-              <View key={i} style={[styles.heroShadeStep, { opacity }]} />
-            ))}
-          </View>
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(15,10,36,0)', 'rgba(15,10,36,0.55)', 'rgba(15,10,36,0.97)']}
+            locations={[0.25, 0.55, 1]}
+            style={styles.heroShade}
+          />
           <View style={styles.heroText}>
             <Text style={styles.heroKicker}>
               {history[featured.path]?.last ? t('library.lastSession') : t('library.readyToPlay')}
@@ -458,7 +460,6 @@ function startSession(path: string) {
 }
 
 /** Opacity of each band of the shade over the featured cover, top to bottom. */
-const SHADE = [0.3, 0.5, 0.65, 0.78, 0.86, 0.92, 0.95, 0.97];
 
 function percent(p: { done: number; total: number }): number {
   return p.total > 0 ? Math.min(100, Math.floor((p.done / p.total) * 100)) : 0;
@@ -499,9 +500,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   heroCover: { width: '100%', aspectRatio: 4 / 3 },
-  // Bands of growing opacity: a gradient that works on every Android version.
-  heroShade: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end' },
-  heroShadeStep: { height: '9%', backgroundColor: Colors.background },
+  heroShade: { ...StyleSheet.absoluteFill },
   heroText: { position: 'absolute', left: Spacing.md, right: Spacing.md, bottom: Spacing.md },
   heroKicker: {
     alignSelf: 'flex-start',
@@ -515,7 +514,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     overflow: 'hidden',
   },
-  heroTitle: { color: Colors.text, fontSize: 26, fontWeight: '800', marginTop: 4 },
+  heroTitle: { color: Colors.text, fontFamily: Fonts.labelBold, fontSize: 24, lineHeight: 30, marginTop: 6 },
   heroMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -544,7 +543,16 @@ const styles = StyleSheet.create({
     borderBottomWidth: 4,
     borderBottomColor: Colors.accentShadow,
   },
-  continueLabel: { color: Colors.silhouette, fontFamily: Fonts.title, fontSize: 13 },
+  // Press Start 2P sits high in its line box: fixed line height, no font padding.
+  continueLabel: {
+    color: Colors.silhouette,
+    fontFamily: Fonts.title,
+    fontSize: 13,
+    lineHeight: 16,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
+    paddingTop: 3,
+  },
   section: {
     color: Colors.textSecondary,
     fontFamily: Fonts.labelBold,

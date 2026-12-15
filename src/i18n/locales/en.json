@@ -18,7 +18,7 @@
     "lastSession": "▶ LAST SESSION",
     "readyToPlay": "★ READY TO PLAY",
     "continue": "CONTINUE",
-    "otherGames": "ALL GAMES",
+    "otherGames": "OTHER GAMES",
     "neverPlayed": "Never played",
     "playedToday": "Played today",
     "playedYesterday": "Played yesterday",
@@ -119,6 +119,7 @@
     "creditsEngine": "Game engine",
     "creditsCode": "Code written together with",
     "creditsThanks": "And thanks to you for playing",
-    "creditsEnd": "MORE COMING SOON"
+    "creditsEnd": "MORE COMING SOON",
+    "expert": "For experts"
   }
 }

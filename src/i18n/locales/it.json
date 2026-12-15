@@ -18,7 +18,7 @@
     "lastSession": "▶ ULTIMA PARTITA",
     "readyToPlay": "★ PRONTO DA GIOCARE",
     "continue": "CONTINUA",
-    "otherGames": "TUTTI I GIOCHI",
+    "otherGames": "ALTRI GIOCHI",
     "neverPlayed": "Mai giocato",
     "playedToday": "Giocato oggi",
     "playedYesterday": "Giocato ieri",
@@ -119,6 +119,7 @@
     "creditsEngine": "Motore di gioco",
     "creditsCode": "Codice scritto insieme a",
     "creditsThanks": "E grazie a te che giochi",
-    "creditsEnd": "NOVITÀ IN ARRIVO"
+    "creditsEnd": "NOVITÀ IN ARRIVO",
+    "expert": "Per esperti"
   }
 }
