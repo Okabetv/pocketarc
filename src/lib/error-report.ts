@@ -136,9 +136,15 @@ export async function flushErrorReports(): Promise<void> {
       const folder =
         game?.folder ??
         (typeof report.game_path === 'string' ? report.game_path.split('/').pop() : undefined);
+      // mkxp-z shows fatal Ruby errors ("Script 'X' line N: Y occurred.")
+      // in a plain dialog, so the native side cannot always tell them apart.
+      const kind =
+        report.kind === 'engine_message' && / occurred\./.test(String(report.message ?? ''))
+          ? 'ruby'
+          : report.kind;
       const body = {
         install_id: id,
-        kind: report.kind,
+        kind,
         occurred_at: report.occurred_at,
         message: report.message,
         backtrace: report.backtrace,
@@ -153,7 +159,7 @@ export async function flushErrorReports(): Promise<void> {
         patch_name: game?.patchLanguage
           ? [game.patchLanguage, game.patchAuthor].filter(Boolean).join(' · ')
           : undefined,
-        dedupe_key: `${report.kind}:${String(report.message ?? '').slice(0, 150)}`,
+        dedupe_key: `${kind}:${String(report.message ?? '').slice(0, 150)}`,
         extra: report.extra,
       };
       let res: Response;

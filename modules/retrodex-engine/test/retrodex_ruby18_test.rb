@@ -91,7 +91,7 @@ class RetrodexRuby18Test < Minitest::Test
     assert_equal 200, f.getc
     assert_equal 65, f.getc
     assert_nil f.getc
-    assert_includes System::LOG, "[Retrodex] StringInput#getc returns bytes (Ruby 1.8)"
+    assert System::LOG.any? { |l| l.start_with?("[Retrodex] StringInput#getc returns bytes (Ruby 1.8)") }
   end
 
   def test_byte_reads

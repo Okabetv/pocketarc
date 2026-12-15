@@ -459,6 +459,8 @@ begin
 		begin
 			e = tp.raised_exception
 			next if $retrodex_raise_count >= 200
+			# Syntax checks of the Ruby 1.8 fixer (RetrodexRuby18.error_at) are expected.
+			next if e.is_a?(SyntaxError) && (e.backtrace || []).any? { |l| l.include?('error_at') }
 			where = (e.backtrace || []).first(1).join
 			key = "#{e.class}|#{e.message.to_s[0, 200]}|#{where}"
 			next if $retrodex_raise_seen[key]
@@ -766,9 +768,15 @@ module RetrodexRuby18
 	# Only for games that needed the 1.8 syntax fixes (see run_bytes).
 	BYTE_READ = /(\.read\(\s*\d+\s*\))\[(\d+)\](?!\s*(?:=[^=]|,|\.\.))/
 
+	# Essentials' StringInput#getc ("ch = @string[@pos]", Ruby 1.8 idiom):
+	# read the byte, as 1.8 did. Fixed in the source so it holds whatever the
+	# game does to the class later.
+	STRING_POS = /@string\[@pos\](?!\s*(?:,|\.\.|=[^=]))/
+
 	def self.fix_bytes(src)
 		count = 0
 		out = src.gsub(BYTE_READ) { count += 1; "#{$1}.getbyte(#{$2})" }
+		out = out.gsub(STRING_POS) { count += 1; '@string.getbyte(@pos)' }
 		count > 0 ? [out, count] : nil
 	end
 
@@ -814,6 +822,11 @@ RetrodexRuby18.run
 module RetrodexStringInput18
 	def getc
 		c = super
+		unless RetrodexStringInput18.instance_variable_get(:@logged)
+			RetrodexStringInput18.instance_variable_set(:@logged, true)
+			System.puts("[Retrodex] StringInput#getc first value: #{c.inspect} (#{c.class}), " \
+				"ancestors #{self.class.ancestors.first(3).inspect}") rescue nil
+		end
 		c.is_a?(String) ? c.getbyte(0) : c
 	end
 
@@ -838,7 +851,8 @@ module RetrodexStringInput18
 			next unless klass.is_a?(Class) && klass.name == 'StringInput'
 			next unless klass.method_defined?(:getc)
 			klass.prepend(self) unless klass.ancestors.include?(self)
-			System.puts('[Retrodex] StringInput#getc returns bytes (Ruby 1.8)') rescue nil
+			System.puts("[Retrodex] StringInput#getc returns bytes (Ruby 1.8), getc from " \
+				"#{klass.instance_method(:getc).owner}") rescue nil
 			@tp.disable
 		end
 		@tp.enable
