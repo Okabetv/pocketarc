@@ -1,0 +1,110 @@
+# Tests for the case-insensitive file name support in the engine preload
+# (modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb,
+# section "retrodex-path"). Run: ruby modules/retrodex-engine/test/retrodex_path_test.rb
+# Needs a case-sensitive file system (Linux, as on Android).
+require "minitest/autorun"
+require "tmpdir"
+require "fileutils"
+
+module System
+  LOG = []
+  def self.puts(s) LOG << s.to_s end
+end
+
+PRELOAD = File.expand_path("../android/src/main/assets/retrodex/win32_wrap.rb", __dir__)
+src = File.read(PRELOAD)
+section = src[/^# >>> retrodex-path.*?^# <<< retrodex-path$/m] or raise "retrodex-path section not found"
+eval(section, TOPLEVEL_BINDING, PRELOAD)
+
+# Same logic as Pokémon Essentials v20/v21 (001_FileTests.rb): check, then
+# open and read one byte; any open error means "not there".
+def pbGetFileChar(file)
+  return nil unless FileTest.exist?(file)
+  begin
+    File.open(file, "rb") { |f| return f.read(1) }
+  rescue Errno::ENOENT, Errno::EINVAL, Errno::EACCES, Errno::EISDIR
+    return nil
+  end
+end
+def pbTryString(x) pbGetFileChar(x) ? x : nil end
+def pbResolveBitmap(x)
+  noext = x.sub(/\.(bmp|png|gif|jpg|jpeg)$/i, "")
+  pbTryString(noext + ".png") || pbTryString(noext + ".gif")
+end
+
+class RetrodexPathTest < Minitest::Test
+  def setup
+    @old = Dir.pwd
+    @dir = Dir.mktmpdir("retrodex-path")
+    Dir.chdir(@dir)
+    FileUtils.mkdir_p("Graphics/Pictures")
+    IO.binwrite("Graphics/Pictures/guitariste.png", "PNG-g")
+    IO.binwrite("Graphics/Pictures/PEPPER.png", "PNG-p")
+    IO.binwrite("Graphics/Pictures/Vincent.png", "PNG-v")
+    raise "case-insensitive file system: tests are meaningless" if File.retrodex_exact_exist?("graphics")
+  end
+
+  def teardown
+    Dir.chdir(@old)
+    FileUtils.rm_rf(@dir)
+  end
+
+  def test_portrait_resolves_with_different_case
+    # Re:Union: \ml[Guitariste] -> file guitariste.png
+    assert_equal "Graphics/Pictures/Guitariste.png", pbResolveBitmap("Graphics/Pictures/Guitariste")
+    assert_equal "Graphics/Pictures/Pepper.png", pbResolveBitmap("Graphics/Pictures/Pepper")
+    assert_equal "Graphics/Pictures/VINCENT.png", pbResolveBitmap("Graphics/Pictures/VINCENT")
+  end
+
+  def test_exist_and_open_agree
+    p = "Graphics/Pictures/Guitariste.png"
+    assert FileTest.exist?(p)
+    assert File.file?(p)
+    assert_equal "PNG-g", File.open(p, "rb") { |f| f.read }
+    assert_equal "PNG-g", File.binread(p)
+    assert_equal "PNG-g", File.read(p)
+    assert_equal 5, File.size(p)
+    assert File.new(p).close.nil?
+  end
+
+  def test_folder_case_differs_too
+    assert_equal "PNG-g", File.binread("graphics/PICTURES/GUITARISTE.PNG")
+    assert File.directory?("GRAPHICS/pictures")
+  end
+
+  def test_missing_file_still_missing
+    p = "Graphics/Pictures/Richie.png"
+    refute File.exist?(p)
+    refute FileTest.exist?(p)
+    assert_nil pbResolveBitmap("Graphics/Pictures/Richie")
+    assert_raises(Errno::ENOENT) { File.open(p, "rb") }
+    assert_raises(Errno::ENOENT) { File.binread(p) }
+    assert System::LOG.any? { |l| l.include?("missing file: Graphics/Pictures/Richie") }
+  end
+
+  def test_exact_name_untouched
+    assert_equal "PNG-p", File.binread("Graphics/Pictures/PEPPER.png")
+  end
+
+  def test_new_files_seen_after_listing_cached
+    refute File.exist?("Graphics/Pictures/Late.png") # caches the listing
+    sleep 0.01
+    IO.binwrite("Graphics/Pictures/late.png", "x")
+    assert File.exist?("Graphics/Pictures/Late.png")
+  end
+
+  def test_write_into_real_folder_keeps_name
+    File.open("graphics/pictures/Save1.rxdata", "wb") { |f| f.write("s") }
+    assert File.retrodex_exact_exist?("Graphics/Pictures/Save1.rxdata")
+    # writing to an existing file with other case updates that file (as on Windows)
+    File.open("Graphics/Pictures/SAVE1.rxdata", "wb") { |f| f.write("t") }
+    assert_equal "t", File.binread("Graphics/Pictures/Save1.rxdata")
+    refute File.retrodex_exact_exist?("Graphics/Pictures/SAVE1.rxdata")
+  end
+
+  def test_logs_resolution
+    File.exist?("Graphics/Pictures/Guitariste.png")
+    assert System::LOG.any? { |l| l == "[Retrodex] path case: Graphics/Pictures/Guitariste.png -> Graphics/Pictures/guitariste.png" }
+    assert System::LOG.include?("[Retrodex] preload active: case-insensitive file names on")
+  end
+end

@@ -441,37 +441,58 @@ begin
 rescue Exception
 end
 
+# >>> retrodex-path (tested by modules/retrodex-engine/test/retrodex_path_test.rb)
 # Retrodex: Windows does not distinguish upper and lower case in file names,
-# Android does. mkxp-z's pathCache already covers graphics and audio loaded
-# by the engine, but games also check files themselves with File.exist? /
-# FileTest.exist? (e.g. Essentials' pbResolveBitmap for portraits), which
-# then fail on Android when the case differs. Fall back to a case-insensitive
-# lookup there.
+# Android does. mkxp-z's pathCache already covers what the engine loads
+# itself (Bitmap.new, Audio, load_data), but games also check and open files
+# from Ruby. Essentials' pbResolveBitmap -> pbTryString -> pbGetFileChar first
+# asks FileTest.exist? and then reads one byte with File.open: both must agree
+# or the game gets nil (e.g. Re:Union portraits: tag "Guitariste", file
+# "guitariste.png" -> "Filename is nil (missing graphic)").
+# So every Ruby file call that takes a path uses the real name of the file
+# when the exact name does not exist, like Windows does.
 module RetrodexPath
 	@listings = {}
 
-	def self.listing(dir)
-		@listings[dir] ||= begin
-			h = {}
-			Dir.children(dir).each { |n| h[n.downcase] ||= n }
-			h
-		rescue Exception
-			{}
-		end
+	def self.log(msg)
+		System.puts(msg)
+	rescue Exception
 	end
 
-	# Logs (capped) game files that are missing even ignoring case, which
-	# helps spot files lost or renamed when the game was extracted.
+	# Directory listing (lowercase name -> real name), refreshed when the
+	# directory changes (files created, renamed or deleted).
+	def self.listing(dir)
+		stamp = File.retrodex_exact_mtime(dir) rescue nil
+		cached = @listings[dir]
+		return cached[1] if cached && cached[0] == stamp
+		h = {}
+		Dir.children(dir).each { |n| h[n.downcase] ||= n }
+		@listings[dir] = [stamp, h]
+		h
+	rescue Exception
+		{}
+	end
+
+	# Logs (capped) game files that are missing even ignoring case.
 	@misses = {}
 	def self.log_miss(path)
 		s = path.to_s
-		return unless s =~ /(^|\/)(graphics|audio|fonts)\//i
+		return unless s =~ /(^|\/)(graphics|audio|fonts|data)\//i
 		return if @misses.size >= 100 || @misses[s]
 		@misses[s] = true
-		System.puts("[Retrodex] missing file: #{s}") rescue nil
+		log("[Retrodex] missing file: #{s}")
 	end
 
-	# Real path of +path+ ignoring letter case, or nil.
+	# Logs (capped) each path that was found only by ignoring case, so the
+	# Android log shows that the fix is active and what it resolved.
+	@resolved = {}
+	def self.log_resolved(from, to)
+		return if @resolved.size >= 100 || @resolved[from]
+		@resolved[from] = true
+		log("[Retrodex] path case: #{from} -> #{to}")
+	end
+
+	# Real path of +path+ ignoring letter case, or nil if it does not exist.
 	def self.find(path)
 		return nil unless path.is_a?(String) && !path.empty?
 		p = path.tr("\\", "/")
@@ -481,13 +502,45 @@ module RetrodexPath
 		parts.each do |part|
 			candidate = (dir == "/" ? "/#{part}" : "#{dir}/#{part}")
 			unless File.retrodex_exact_exist?(candidate)
-				real = listing(dir)[part.downcase]
+				real = (part == ".." ? nil : listing(dir)[part.downcase])
 				return nil unless real
 				candidate = (dir == "/" ? "/#{real}" : "#{dir}/#{real}")
 			end
 			dir = candidate
 		end
-		dir
+		p.start_with?("/") ? dir : dir.sub(/\A\.\//, "")
+	end
+
+	# The path to use for +path+: itself if it exists exactly (or is not a
+	# plain path), otherwise the real file found ignoring case. If nothing
+	# matches, the original path is returned unchanged, so a missing file
+	# still raises Errno::ENOENT as before.
+	def self.real(path)
+		path = path.to_path if !path.is_a?(String) && path.respond_to?(:to_path)
+		return path unless path.is_a?(String) && !path.empty?
+		return path if File.retrodex_exact_exist?(path)
+		found = find(path)
+		if found.nil?
+			log_miss(path)
+			return path
+		end
+		log_resolved(path, found)
+		found
+	rescue Exception
+		path
+	end
+
+	# For files being written: if only the folder differs in case, write
+	# into the real folder (a new file keeps the name the game asked for).
+	def self.real_for_write(path)
+		r = real(path)
+		return r unless r.equal?(path) || r == path
+		return path unless path.is_a?(String) && path.include?("/")
+		dir, base = File.split(path)
+		rdir = real(dir)
+		rdir == dir ? path : File.join(rdir, base)
+	rescue Exception
+		path
 	end
 end
 
@@ -495,35 +548,55 @@ class << File
 	alias_method :retrodex_exact_exist?, :exist?
 	alias_method :retrodex_exact_file?, :file?
 	alias_method :retrodex_exact_directory?, :directory?
+	alias_method :retrodex_exact_mtime, :mtime
 	def exist?(p)
-		return true if retrodex_exact_exist?(p)
-		return true unless RetrodexPath.find(p.to_s).nil?
-		RetrodexPath.log_miss(p)
-		false
-	rescue Exception
-		retrodex_exact_exist?(p)
+		retrodex_exact_exist?(RetrodexPath.real(p))
 	end
 	def file?(p)
-		return true if retrodex_exact_file?(p)
-		real = RetrodexPath.find(p.to_s)
-		!real.nil? && retrodex_exact_file?(real)
-	rescue Exception
-		retrodex_exact_file?(p)
+		retrodex_exact_file?(RetrodexPath.real(p))
 	end
 	def directory?(p)
-		return true if retrodex_exact_directory?(p)
-		real = RetrodexPath.find(p.to_s)
-		!real.nil? && retrodex_exact_directory?(real)
-	rescue Exception
-		retrodex_exact_directory?(p)
+		retrodex_exact_directory?(RetrodexPath.real(p))
+	end
+	# Read-only queries that take a path.
+	[:size, :size?, :zero?, :empty?, :readable?, :mtime, :atime, :ctime,
+	 :stat, :lstat, :ftype].each do |m|
+		next unless File.respond_to?(m)
+		orig = "retrodex_exact_#{m.to_s.sub('?', '_q')}"
+		alias_method orig, m
+		define_method(m) { |p, *a, **k, &b| send(orig, RetrodexPath.real(p), *a, **k, &b) }
+	end
+	# Whole-file reads (IO class methods called on File).
+	[:read, :binread, :readlines, :foreach].each do |m|
+		orig = "retrodex_exact_#{m}"
+		alias_method orig, m
+		define_method(m) { |p, *a, **k, &b| send(orig, RetrodexPath.real(p), *a, **k, &b) }
 	end
 end
+
+# File.open and File.new both go through File#initialize.
+module RetrodexFileOpen
+	def initialize(p, *a, **k, &b)
+		if p.is_a?(String) || (!p.is_a?(Integer) && p.respond_to?(:to_path))
+			mode = a.first.is_a?(Hash) ? k[:mode] : (a.first || k[:mode])
+			writing = mode.is_a?(Integer) ? (mode & (File::WRONLY | File::RDWR | File::CREAT)) != 0 : mode.to_s =~ /[wa+]/
+			p = writing ? RetrodexPath.real_for_write(p) : RetrodexPath.real(p)
+		end
+		super(p, *a, **k, &b)
+	end
+end
+File.prepend(RetrodexFileOpen)
 
 class << FileTest
 	def exist?(p); File.exist?(p); end
 	def file?(p); File.file?(p); end
 	def directory?(p); File.directory?(p); end
+	def size?(p); File.size?(p); end
+	def zero?(p); File.zero?(p); end
 end
+
+RetrodexPath.log("[Retrodex] preload active: case-insensitive file names on")
+# <<< retrodex-path
 
 # Ruby 1.8 names that old games still call (removed or deprecated in Ruby 3).
 class << File
