@@ -62,10 +62,25 @@ export default function AddGameScreen() {
         else setPatch({ zip, info });
       }
     } catch (e) {
-      Alert.alert(t('add.readError', { message: (e as Error).message }));
+      showError(t('add.readErrorTitle'), e);
     } finally {
       setChecking(false);
     }
+  };
+
+  /** Short title + a message in plain words; the full error goes to the log. */
+  const showError = (title: string, e: unknown) => {
+    console.warn('[Retrodex] import error', e);
+    const code = (e as { code?: string }).code;
+    const message =
+      code === 'ERR_ZIP_INCOMPLETE'
+        ? t('add.errorIncomplete')
+        : code === 'ERR_NOT_A_GAME'
+          ? t('add.errorNotGame')
+          : code === 'ERR_PATCH_INSTALLER'
+            ? t('add.errorInstaller')
+            : ((e as Error).message ?? String(e));
+    Alert.alert(title, message);
   };
 
   const gameProblem =
@@ -74,7 +89,12 @@ export default function AddGameScreen() {
       : game?.info?.kind === 'files'
         ? t('add.errorNotGame')
         : null;
-  const patchProblem = patch?.info?.kind === 'mvmz' ? t('add.errorMvMz') : null;
+  const patchProblem =
+    patch?.info?.kind === 'mvmz'
+      ? t('add.errorMvMz')
+      : patch?.info?.kind === 'installer'
+        ? t('add.errorInstaller')
+        : null;
   const patchOnly = !game && !!patch;
   const canStart =
     !busy &&
@@ -107,7 +127,7 @@ export default function AddGameScreen() {
       setTarget(null);
       router.navigate('/');
     } catch (e) {
-      Alert.alert(t('library.extractError', { message: (e as Error).message }));
+      showError(t('add.importErrorTitle'), e);
     } finally {
       setBusy(null);
     }

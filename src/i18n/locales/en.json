@@ -71,7 +71,11 @@
     "stepGame": "Extracting the game",
     "stepPatch": "Applying the patch",
     "done": "Done",
-    "keepOpen": "Keep Retrodex open until it finishes."
+    "keepOpen": "Keep Retrodex open until it finishes.",
+    "readErrorTitle": "Can't read the file",
+    "importErrorTitle": "Import failed",
+    "errorIncomplete": "The file is incomplete or damaged. If it's still downloading, wait for the download to finish and choose it again.",
+    "errorInstaller": "This patch is a Windows installer (.bat, .ps1 or .exe files), not a set of files to copy: it can't be applied from the phone yet."
   },
   "settings": {
     "title": "Settings",

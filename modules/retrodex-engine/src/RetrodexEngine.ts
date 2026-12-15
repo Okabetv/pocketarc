@@ -31,8 +31,8 @@ export type PickedZip = { uri: string; name: string; size: number };
 
 /** What a picked archive contains, read from its index (nothing is extracted). */
 export type ZipInfo = {
-  /** "game": a complete RPG Maker XP/VX/VX Ace game; "mvmz": RPG Maker MV/MZ (not supported); "files": anything else (e.g. a patch). */
-  kind: 'game' | 'mvmz' | 'files';
+  /** "game": a complete RPG Maker XP/VX/VX Ace game; "mvmz": RPG Maker MV/MZ (not supported); "installer": a Windows installer (.bat/.ps1/.exe) instead of files; "files": anything else (e.g. a patch). */
+  kind: 'game' | 'mvmz' | 'installer' | 'files';
   files: number;
   /** Uncompressed size in bytes. */
   bytes: number;

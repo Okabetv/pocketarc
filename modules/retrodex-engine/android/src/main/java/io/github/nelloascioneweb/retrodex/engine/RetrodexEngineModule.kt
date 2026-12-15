@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import com.mkxpz.MainActivity
 import com.mkxpz.launcher.SaveTransfer
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -28,6 +29,19 @@ import org.json.JSONObject
  */
 class RetrodexEngineModule : Module() {
   private var pendingPick: Promise? = null
+
+  /**
+   * Charset for zips made on Windows without the UTF-8 flag. CP850 (Western
+   * Europe) matches CP437 for lower-case accents and also gets the upper-case
+   * ones right (e.g. "GUÍA"); CP437 if the phone lacks it.
+   */
+  private val legacyZipCharset: Charset by lazy {
+    try {
+      Charset.forName("IBM850")
+    } catch (e: Exception) {
+      Charset.forName("IBM437")
+    }
+  }
   private var pendingSaves: Pair<Promise, String>? = null
 
   private class CountingStream(input: InputStream) : FilterInputStream(input) {
@@ -137,7 +151,7 @@ class RetrodexEngineModule : Module() {
       extractZip(zip, dest, Charsets.UTF_8, onProgress)
     } catch (e: IllegalArgumentException) {
       // Old Windows zips store non-UTF-8 file names (code page 437).
-      extractZip(zip, dest, Charset.forName("IBM437"), onProgress)
+      extractZip(zip, dest, legacyZipCharset, onProgress)
     }
   }
 
@@ -189,7 +203,7 @@ class RetrodexEngineModule : Module() {
   /** Lists the entries of a picked zip, preferring the (fast) central directory. */
   private fun zipEntries(uri: Uri): List<ZipEntryInfo> {
     val resolver = context.contentResolver
-    for (charset in listOf(Charsets.UTF_8, Charset.forName("IBM437"))) {
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
       try {
         resolver.openFileDescriptor(uri, "r")?.use { pfd ->
           ZipFile(File("/proc/self/fd/${pfd.fd}"), charset).use { zf ->
@@ -203,7 +217,7 @@ class RetrodexEngineModule : Module() {
         break // not seekable: fall back to reading the stream
       }
     }
-    for (charset in listOf(Charsets.UTF_8, Charset.forName("IBM437"))) {
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
       try {
         val raw = resolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
         ZipInputStream(raw.buffered(1024 * 1024), charset).use { zip ->
@@ -231,7 +245,28 @@ class RetrodexEngineModule : Module() {
     val hasIni = base.any { it == "game.ini" }
     val hasScripts = lower.any { it.endsWith("data/scripts.rxdata") || it.endsWith("data/scripts.rvdata") || it.endsWith("data/scripts.rvdata2") }
     val hasArchive = base.any { it in gameMarkers }
-    return if (hasIni && (hasScripts || hasArchive)) "game" else "files"
+    if (hasIni && (hasScripts || hasArchive)) return "game"
+    // A Windows installer (e.g. "INSTALLA ITALIANO.bat" + a PowerShell
+    // script) instead of files to copy: it can't be run on the phone.
+    val hasInstaller = base.any { it.endsWith(".bat") || it.endsWith(".ps1") || it.endsWith(".cmd") || it.endsWith(".exe") }
+    val top = setOf("data", "graphics", "audio", "fonts", "plugins")
+    val hasGameFolders = lower.any { n -> n.split('/').dropLast(1).any { it in top } }
+    return if (hasInstaller && !hasGameFolders) "installer" else "files"
+  }
+
+  /**
+   * Runs [block], turning errors from a truncated or damaged zip (typically a
+   * file chosen while it was still downloading) into ERR_ZIP_INCOMPLETE, so
+   * the app can explain it in plain words.
+   */
+  private fun <T> zipErrors(block: () -> T): T = try {
+    block()
+  } catch (e: CodedException) {
+    throw e
+  } catch (e: java.util.zip.ZipException) {
+    throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Damaged zip", e)
+  } catch (e: java.io.EOFException) {
+    throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
   }
 
   /** Language of a translation patch from the archive and readme names (e.g. "ITA"). */
@@ -451,12 +486,24 @@ class RetrodexEngineModule : Module() {
       val uri = Uri.parse(uriString)
       val folderName = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 ._-]"), "_").trim().ifEmpty { "game" }
       val dest = File(importedGamesDir(), folderName)
+      val existed = dest.exists()
       try {
-        extractZipStream(uri, dest, Charsets.UTF_8, size.toLong(), uriString)
-      } catch (e: IllegalArgumentException) {
-        extractZipStream(uri, dest, Charset.forName("IBM437"), size.toLong(), uriString)
+        zipErrors {
+          try {
+            extractZipStream(uri, dest, Charsets.UTF_8, size.toLong(), uriString)
+          } catch (e: IllegalArgumentException) {
+            extractZipStream(uri, dest, legacyZipCharset, size.toLong(), uriString)
+          }
+        }
+      } catch (e: Exception) {
+        // Don't leave half a game behind (only if this import created it).
+        if (!existed) dest.deleteRecursively()
+        throw e
       }
-      val game = findGameFolder(dest) ?: throw IOException("Game.ini not found in the archive")
+      val game = findGameFolder(dest) ?: run {
+        if (!existed) dest.deleteRecursively()
+        throw CodedException("ERR_NOT_A_GAME", "Game.ini not found in the archive", null)
+      }
       prepareForAndroid(game)
       writeMeta(game) { it.put("source", name).put("importedAt", System.currentTimeMillis()) }
       game.absolutePath
@@ -464,7 +511,7 @@ class RetrodexEngineModule : Module() {
 
     // Reads only the archive index: what it contains, without extracting.
     AsyncFunction("inspectZip") { uriString: String, name: String ->
-      val names = zipEntries(Uri.parse(uriString))
+      val names = zipErrors { zipEntries(Uri.parse(uriString)) }
       val list = names.map { it.name }
       mapOf(
         "kind" to classify(list),
@@ -482,11 +529,14 @@ class RetrodexEngineModule : Module() {
       val uri = Uri.parse(uriString)
       val game = File(gamePath).canonicalFile
       if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
-      val names = zipEntries(uri).map { it.name }
+      val names = zipErrors { zipEntries(uri) }.map { it.name }
+      if (classify(names) == "installer") {
+        throw CodedException("ERR_PATCH_INSTALLER", "The patch is a Windows installer", null)
+      }
       val prefix = patchRoot(names, game)
       val cache = mutableMapOf<File, Map<String, String>>()
       var written = 0
-      for (charset in listOf(Charsets.UTF_8, Charset.forName("IBM437"))) {
+      for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
         try {
           val raw = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
           val counting = CountingStream(raw.buffered(1024 * 1024))
@@ -522,6 +572,10 @@ class RetrodexEngineModule : Module() {
           break
         } catch (e: IllegalArgumentException) {
           continue
+        } catch (e: java.util.zip.ZipException) {
+          throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Damaged zip", e)
+        } catch (e: java.io.EOFException) {
+          throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
         }
       }
       prepareForAndroid(game)

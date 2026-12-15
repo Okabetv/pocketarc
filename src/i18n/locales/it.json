@@ -71,7 +71,11 @@
     "stepGame": "Estraggo il gioco",
     "stepPatch": "Applico la patch",
     "done": "Fatto",
-    "keepOpen": "Tieni Retrodex aperto finché non finisce."
+    "keepOpen": "Tieni Retrodex aperto finché non finisce.",
+    "readErrorTitle": "Non riesco a leggere il file",
+    "importErrorTitle": "Importazione non riuscita",
+    "errorIncomplete": "Il file non è completo o è danneggiato. Se lo stai ancora scaricando, aspetta la fine del download e sceglilo di nuovo.",
+    "errorInstaller": "Questa patch è un programma di installazione per Windows (file .bat, .ps1 o .exe), non un insieme di file da copiare: per ora non si può applicare dal telefono."
   },
   "settings": {
     "title": "Impostazioni",
