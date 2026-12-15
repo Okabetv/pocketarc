@@ -803,6 +803,19 @@ class RetrodexEngineModule : Module() {
       if (!top.deleteRecursively()) throw IOException("Could not delete $top")
     }
 
+    // Records which translation patch a game already contains (language,
+    // author), without touching the game files: for games imported with the
+    // patch already inside.
+    AsyncFunction("setPatchInfo") { gamePath: String, patchName: String, language: String?, author: String? ->
+      val game = File(gamePath)
+      if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
+      writeMeta(game) { meta ->
+        meta.put("patchName", patchName)
+        if (language.isNullOrEmpty()) meta.remove("patchLanguage") else meta.put("patchLanguage", language)
+        if (author.isNullOrEmpty()) meta.remove("patchAuthor") else meta.put("patchAuthor", author)
+      }
+    }
+
     Function("canManageArt") { true }
 
     // Downloads a cover image (e.g. from SteamGridDB) for a game: kind "hero"

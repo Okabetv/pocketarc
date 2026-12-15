@@ -50,7 +50,10 @@
     "coverNone": "No other cover found online for this game.",
     "coverError": "Could not change the cover: {{message}}",
     "coverCredit": "Cover: {{credit}}",
-    "applyPatch": "Apply patch"
+    "applyPatch": "Apply patch",
+    "patchIncluded": "Patch already included: tell which",
+    "patchIncludedDone": "Patch recorded",
+    "patchIncludedError": "Could not read the patch: {{message}}"
   },
   "add": {
     "title": "Add game",

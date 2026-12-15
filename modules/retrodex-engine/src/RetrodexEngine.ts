@@ -66,6 +66,7 @@ type NativeEngine = {
   canManageSaves?(): boolean;
   exportSaves?(gamePath: string): Promise<SavesExport | null>;
   importSaves?(gamePath: string): Promise<SavesImport | null>;
+  setPatchInfo?(gamePath: string, patchName: string, language: string | null, author: string | null): Promise<void>;
   canManageArt?(): boolean;
   downloadArt?(gamePath: string, kind: 'hero' | 'grid', url: string, credit: string | null): Promise<string | null>;
   pickCover?(gamePath: string): Promise<string | null>;
@@ -259,4 +260,20 @@ export async function pickCover(gamePath: string): Promise<string | null> {
 export async function clearArt(gamePath: string, kind: 'custom' | 'hero' | 'grid' | 'all'): Promise<void> {
   if (!native?.clearArt) throw new Error('Engine not available in this build');
   return native.clearArt(gamePath, kind);
+}
+
+/** True when this build can record a patch that is already inside a game. */
+export function canSetPatchInfo(): boolean {
+  return !!native?.setPatchInfo && !!native?.inspectZip && !!native?.pickZip;
+}
+
+/** Records the language and author of a patch already inside the game (files untouched). */
+export async function setPatchInfo(
+  gamePath: string,
+  patchName: string,
+  language: string | null,
+  author: string | null
+): Promise<void> {
+  if (!native?.setPatchInfo) throw new Error('Engine not available in this build');
+  return native.setPatchInfo(gamePath, patchName, language, author);
 }

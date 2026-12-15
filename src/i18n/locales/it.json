@@ -50,7 +50,10 @@
     "coverNone": "Nessun'altra copertina trovata online per questo gioco.",
     "coverError": "Non riesco a cambiare la copertina: {{message}}",
     "coverCredit": "Copertina: {{credit}}",
-    "applyPatch": "Applica patch"
+    "applyPatch": "Applica patch",
+    "patchIncluded": "Patch già inclusa: indica quale",
+    "patchIncludedDone": "Patch registrata",
+    "patchIncludedError": "Non riesco a leggere la patch: {{message}}"
   },
   "add": {
     "title": "Aggiungi gioco",

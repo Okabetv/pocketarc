@@ -7,6 +7,7 @@ import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native
 import {
   canApplyPatches,
   canDeleteGames,
+  canSetPatchInfo,
   canManageArt,
   canManageSaves,
   clearArt,
@@ -17,8 +18,11 @@ import {
   isEngineAvailable,
   launchGame,
   listArchives,
+  inspectZip,
   listGames,
   pickCover,
+  pickZip,
+  setPatchInfo,
   type GameArchive,
   type InstalledGame,
 } from '../../modules/retrodex-engine';
@@ -139,6 +143,9 @@ export default function LibraryScreen() {
           },
         ]
       : []),
+    ...(canSetPatchInfo()
+      ? [{ label: t('library.patchIncluded'), onPress: () => markPatch(game) }]
+      : []),
     ...(canManageArt()
       ? [
           { label: t('library.coverPick'), onPress: () => changeCover(game, 'pick') },
@@ -152,6 +159,26 @@ export default function LibraryScreen() {
       : []),
     { label: t('library.deleteGame'), destructive: true, onPress: () => confirmDelete(game) },
   ];
+
+  // The game already contains the patch: read language and author from the
+  // patch zip, without copying its files (they could undo fixes in the game).
+  const markPatch = async (game: InstalledGame) => {
+    try {
+      const zip = await pickZip();
+      if (!zip) return;
+      const info = await inspectZip(zip);
+      await setPatchInfo(game.path, zip.name, info.language ?? null, info.author ?? null);
+      setGames(listGames());
+      Alert.alert(
+        t('library.patchIncludedDone'),
+        [info.language, info.author && t('library.patchBy', { author: info.author })]
+          .filter(Boolean)
+          .join(' · ') || undefined
+      );
+    } catch (e) {
+      Alert.alert(t('library.patchIncludedError', { message: (e as Error).message }));
+    }
+  };
 
   const changeCover = async (game: InstalledGame, how: 'pick' | 'next' | 'reset') => {
     try {
