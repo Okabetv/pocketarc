@@ -6,7 +6,9 @@ import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native
 
 import {
   canDeleteGames,
+  canManageArt,
   canManageSaves,
+  clearArt,
   deleteGame,
   exportSaves,
   extractArchive,
@@ -15,6 +17,7 @@ import {
   launchGame,
   listArchives,
   listGames,
+  pickCover,
   type GameArchive,
   type InstalledGame,
 } from '../../modules/retrodex-engine';
@@ -27,6 +30,14 @@ import { GameCover } from '@/components/game-cover';
 import { ProgressBar } from '@/components/progress-bar';
 import { Screen } from '@/components/screen';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
+import {
+  cartridgeCover,
+  fetchMissingArt,
+  heroCover,
+  heroCredit,
+  nextArt,
+  onlineArtAvailable,
+} from '@/lib/cover-art';
 import { guessLanguage } from '@/lib/game-language';
 import {
   addPlayTime,
@@ -70,8 +81,13 @@ export default function LibraryScreen() {
   }, []);
 
   const refresh = useCallback(() => {
-    setGames(engine ? listGames() : []);
+    const list = engine ? listGames() : [];
+    setGames(list);
     setArchives(engine ? listArchives() : []);
+    // Download covers for new games in the background, then show them.
+    fetchMissingArt(list)
+      .then((changed) => changed && setGames(listGames()))
+      .catch(() => {});
   }, [engine]);
 
   const extract = async (archive: GameArchive) => {
@@ -114,8 +130,34 @@ export default function LibraryScreen() {
           { label: t('library.importSaves'), onPress: () => saveImport(game) },
         ]
       : []),
+    ...(canManageArt()
+      ? [
+          { label: t('library.coverPick'), onPress: () => changeCover(game, 'pick') },
+          ...(onlineArtAvailable()
+            ? [{ label: t('library.coverNext'), onPress: () => changeCover(game, 'next') }]
+            : []),
+          ...(game.customArt
+            ? [{ label: t('library.coverReset'), onPress: () => changeCover(game, 'reset') }]
+            : []),
+        ]
+      : []),
     { label: t('library.deleteGame'), destructive: true, onPress: () => confirmDelete(game) },
   ];
+
+  const changeCover = async (game: InstalledGame, how: 'pick' | 'next' | 'reset') => {
+    try {
+      if (how === 'pick') await pickCover(game.path);
+      else if (how === 'reset') await clearArt(game.path, 'custom');
+      else {
+        // The online cover only shows if the user has not chosen their own.
+        if (game.customArt) await clearArt(game.path, 'custom');
+        if (!(await nextArt(game))) Alert.alert(t('library.coverNone'));
+      }
+    } catch (e) {
+      Alert.alert(t('library.coverError', { message: (e as Error).message }));
+    }
+    setGames(listGames());
+  };
 
   const saveExport = async (game: InstalledGame) => {
     try {
@@ -213,7 +255,12 @@ export default function LibraryScreen() {
           onPress={() => play(featured)}
           onLongPress={() => showOptions(featured)}
           style={({ pressed }) => [styles.hero, pressed && styles.heroPressed]}>
-          <GameCover uri={featured.cover} seed={featured.title} style={styles.heroCover} />
+          <GameCover uri={heroCover(featured)} seed={featured.title} style={styles.heroCover} />
+          {!!heroCredit(featured) && (
+            <Text style={styles.heroCredit} numberOfLines={1}>
+              {t('library.coverCredit', { credit: heroCredit(featured) })}
+            </Text>
+          )}
           <View style={styles.heroShade} pointerEvents="none">
             {SHADE.map((opacity, i) => (
               <View key={i} style={[styles.heroShadeStep, { opacity }]} />
@@ -259,7 +306,7 @@ export default function LibraryScreen() {
           title={game.title}
           subtitle={lastPlayedText(game)}
           playTime={playTimeText(game)}
-          cover={game.cover}
+          cover={cartridgeCover(game)}
           badge={languageOf(game)}
           playLabel={t('library.play')}
           disabled={extracting !== null}
@@ -364,6 +411,19 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.silhouette,
   },
   heroPressed: { opacity: 0.85 },
+  heroCredit: {
+    position: 'absolute',
+    top: Spacing.sm,
+    right: Spacing.sm,
+    maxWidth: '70%',
+    color: 'rgba(255,255,255,0.75)',
+    fontSize: 10,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
   heroCover: { width: '100%', aspectRatio: 4 / 3 },
   // Bands of growing opacity: a gradient that works on every Android version.
   heroShade: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end' },

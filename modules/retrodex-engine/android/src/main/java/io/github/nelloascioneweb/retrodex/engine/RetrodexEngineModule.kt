@@ -44,6 +44,7 @@ class RetrodexEngineModule : Module() {
     }
   }
   private var pendingSaves: Pair<Promise, String>? = null
+  private var pendingCover: Pair<Promise, String>? = null
 
   private class CountingStream(input: InputStream) : FilterInputStream(input) {
     var count = 0L
@@ -130,6 +131,42 @@ class RetrodexEngineModule : Module() {
    * then the title screen (a file named like "title"), otherwise the largest image.
    * Null when the graphics are packed in an encrypted archive.
    */
+  /** Folder with the cover art chosen or downloaded for a game (outside the game folder). */
+  private fun artDir(game: File): File = File(context.filesDir, "art/${game.name}")
+
+  private val artKinds = listOf("custom", "hero", "grid")
+
+  /** Newest art file of a kind ("custom", "hero", "grid"): names are <kind>-<time>.<ext>. */
+  private fun artFile(game: File, kind: String): File? =
+    artDir(game).listFiles()
+      ?.filter { it.isFile && it.name.startsWith("$kind-") && !it.name.endsWith(".part") }
+      ?.maxByOrNull { it.lastModified() }
+
+  private fun readArtInfo(game: File): JSONObject = try {
+    JSONObject(File(artDir(game), "art.json").readText(Charsets.UTF_8))
+  } catch (e: Exception) {
+    JSONObject()
+  }
+
+  /** Replaces the art of one kind with +source+ (copied), keeping a fresh name so image caches refresh. */
+  private fun storeArt(game: File, kind: String, ext: String, credit: String?, write: (File) -> Unit) {
+    val dir = artDir(game).apply { mkdirs() }
+    val safeExt = ext.lowercase().takeIf { it in setOf("png", "jpg", "jpeg", "webp", "gif") } ?: "png"
+    val tmp = File(dir, "$kind-${System.currentTimeMillis()}.$safeExt.part")
+    try {
+      write(tmp)
+      if (tmp.length() == 0L) throw IOException("Empty image")
+      dir.listFiles()?.filter { it.name.startsWith("$kind-") }?.forEach { it.delete() }
+      val dest = File(dir, tmp.name.removeSuffix(".part"))
+      if (!tmp.renameTo(dest)) throw IOException("Could not save $dest")
+      val info = readArtInfo(game)
+      if (credit.isNullOrEmpty()) info.remove("${kind}Credit") else info.put("${kind}Credit", credit)
+      File(dir, "art.json").writeText(info.toString(), Charsets.UTF_8)
+    } finally {
+      tmp.delete()
+    }
+  }
+
   private fun findCover(game: File): String? {
     val titles = File(game, "Graphics/Titles").takeIf { it.isDirectory }
       ?: game.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("Graphics", true) }
@@ -511,6 +548,28 @@ class RetrodexEngineModule : Module() {
     }
 
     OnActivityResult { _, payload ->
+      if (payload.requestCode == PICK_COVER_REQUEST) {
+        val (promise, gamePath) = pendingCover ?: return@OnActivityResult
+        pendingCover = null
+        val uri = payload.data?.data
+        if (payload.resultCode != Activity.RESULT_OK || uri == null) {
+          promise.resolve(null)
+          return@OnActivityResult
+        }
+        try {
+          val game = File(gamePath)
+          val type = context.contentResolver.getType(uri) ?: "image/png"
+          val ext = type.substringAfter('/').let { if (it == "jpeg") "jpg" else it }
+          storeArt(game, "custom", ext, null) { out ->
+            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read the picture")
+            input.use { i -> out.outputStream().use { i.copyTo(it) } }
+          }
+          promise.resolve(artFile(game, "custom")?.absolutePath)
+        } catch (e: Exception) {
+          promise.reject("ERR_COVER", e.message ?: "Could not save the picture", e)
+        }
+        return@OnActivityResult
+      }
       if (payload.requestCode == EXPORT_SAVES_REQUEST || payload.requestCode == IMPORT_SAVES_REQUEST) {
         val (promise, gamePath) = pendingSaves ?: return@OnActivityResult
         pendingSaves = null
@@ -718,6 +777,11 @@ class RetrodexEngineModule : Module() {
             "path" to dir.absolutePath,
             "title" to (readTitle(File(dir, "Game.ini")) ?: dir.name)
           ) + (findCover(dir)?.let { mapOf("cover" to it) } ?: emptyMap()) +
+            artKinds.mapNotNull { k -> artFile(dir, k)?.let { "${k}Art" to it.absolutePath } }.toMap() +
+            readArtInfo(dir).let { info ->
+              listOf("heroCredit", "gridCredit").filter { info.optString(it).isNotEmpty() }
+                .associateWith { info.optString(it) }
+            } +
             listOf("patchLanguage", "patchAuthor")
               .filter { meta.optString(it).isNotEmpty() }
               .associateWith { meta.optString(it) }
@@ -734,7 +798,59 @@ class RetrodexEngineModule : Module() {
           generateSequence(target) { it.parentFile }.firstOrNull { it.parentFile == root }
         } ?: throw IllegalArgumentException("Not an installed game: $path")
       MainActivity.saveDirFor(context, top.absolutePath).deleteRecursively()
+      artDir(top).deleteRecursively()
       if (!top.deleteRecursively()) throw IOException("Could not delete $top")
+    }
+
+    Function("canManageArt") { true }
+
+    // Downloads a cover image (e.g. from SteamGridDB) for a game: kind "hero"
+    // (wide, for the featured game) or "grid" (for the cartridges).
+    AsyncFunction("downloadArt") { gamePath: String, kind: String, url: String, credit: String? ->
+      if (kind != "hero" && kind != "grid") throw IllegalArgumentException("Unknown art kind: $kind")
+      if (!url.startsWith("https://")) throw IllegalArgumentException("Only https images")
+      val game = File(gamePath)
+      if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
+      val ext = url.substringBefore('?').substringAfterLast('.', "png")
+      storeArt(game, kind, ext, credit) { out ->
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.setRequestProperty("User-Agent", "Retrodex")
+        try {
+          if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+          conn.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+        } finally {
+          conn.disconnect()
+        }
+      }
+      artFile(game, kind)?.absolutePath
+    }
+
+    // Lets the user pick a picture from the phone as the game's cover.
+    AsyncFunction("pickCover") { gamePath: String, promise: Promise ->
+      if (!File(gamePath, "Game.ini").isFile) {
+        promise.reject("ERR_NO_GAME", "Game.ini not found in $gamePath", null)
+        return@AsyncFunction
+      }
+      if (pendingCover != null) {
+        promise.reject("ERR_PICK_PENDING", "A file picker is already open", null)
+        return@AsyncFunction
+      }
+      val activity = appContext.currentActivity ?: throw Exceptions.MissingActivity()
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("image/*")
+      pendingCover = promise to gamePath
+      activity.startActivityForResult(intent, PICK_COVER_REQUEST)
+    }
+
+    // Removes the art of one kind ("custom", "hero", "grid") or all of it ("all").
+    AsyncFunction("clearArt") { gamePath: String, kind: String ->
+      val dir = artDir(File(gamePath))
+      if (kind == "all") dir.deleteRecursively()
+      else dir.listFiles()?.filter { it.name.startsWith("$kind-") }?.forEach { it.delete() }
+      Unit
     }
 
     Function("launchGame") { path: String ->
@@ -767,5 +883,6 @@ class RetrodexEngineModule : Module() {
     private const val PICK_ZIP_REQUEST = 0x52444558 and 0xFFFF
     private const val EXPORT_SAVES_REQUEST = PICK_ZIP_REQUEST + 1
     private const val IMPORT_SAVES_REQUEST = PICK_ZIP_REQUEST + 2
+    private const val PICK_COVER_REQUEST = PICK_ZIP_REQUEST + 3
   }
 }

@@ -43,7 +43,13 @@
     "savesError": "Operazione sui salvataggi non riuscita: {{message}}",
     "exportNone": "Nessun salvataggio da esportare: non hai ancora salvato in questo gioco.",
     "importNone": "Nessun salvataggio importato: scegli file .rxdata esportati da Retrodex o dal PC.",
-    "importHint": "Se il gioco non trova la partita, controlla di aver scelto il tuo salvataggio (di solito Game.rxdata o A.rxdata), non i file inclusi nel gioco."
+    "importHint": "Se il gioco non trova la partita, controlla di aver scelto il tuo salvataggio (di solito Game.rxdata o A.rxdata), non i file inclusi nel gioco.",
+    "coverPick": "Scegli copertina dal telefono",
+    "coverNext": "Altra copertina online",
+    "coverReset": "Togli copertina scelta",
+    "coverNone": "Nessun'altra copertina trovata online per questo gioco.",
+    "coverError": "Non riesco a cambiare la copertina: {{message}}",
+    "coverCredit": "Copertina: {{credit}}"
   },
   "add": {
     "title": "Aggiungi gioco",

@@ -14,6 +14,15 @@ export type InstalledGame = {
   patchLanguage?: string;
   /** Who made the translation patch, when known. */
   patchAuthor?: string;
+  /** Cover picked by the user from the phone (absolute path). */
+  customArt?: string;
+  /** Wide cover for the featured game, downloaded (e.g. from SteamGridDB). */
+  heroArt?: string;
+  /** Cover for the cartridges, downloaded (e.g. from SteamGridDB). */
+  gridArt?: string;
+  /** Who made the downloaded covers. */
+  heroCredit?: string;
+  gridCredit?: string;
 };
 
 export type GameArchive = {
@@ -57,6 +66,10 @@ type NativeEngine = {
   canManageSaves?(): boolean;
   exportSaves?(gamePath: string): Promise<SavesExport | null>;
   importSaves?(gamePath: string): Promise<SavesImport | null>;
+  canManageArt?(): boolean;
+  downloadArt?(gamePath: string, kind: 'hero' | 'grid', url: string, credit: string | null): Promise<string | null>;
+  pickCover?(gamePath: string): Promise<string | null>;
+  clearArt?(gamePath: string, kind: 'custom' | 'hero' | 'grid' | 'all'): Promise<void>;
   addListener(event: 'onExtractProgress', listener: (e: ExtractProgress) => void): EventSubscription;
 };
 
@@ -214,4 +227,36 @@ export async function deleteGame(path: string): Promise<void> {
 export function launchGame(path: string): void {
   if (!native) throw new Error('Engine not available in this build');
   native.launchGame(path);
+}
+
+/** True when this build can store cover art for games. */
+export function canManageArt(): boolean {
+  try {
+    return !!native?.canManageArt && native.canManageArt();
+  } catch {
+    return false;
+  }
+}
+
+/** Downloads a cover image for a game. Resolves with the saved file path. */
+export async function downloadArt(
+  gamePath: string,
+  kind: 'hero' | 'grid',
+  url: string,
+  credit: string | null
+): Promise<string | null> {
+  if (!native?.downloadArt) throw new Error('Engine not available in this build');
+  return native.downloadArt(gamePath, kind, url, credit);
+}
+
+/** Lets the user pick a picture from the phone as the game's cover. Null if cancelled. */
+export async function pickCover(gamePath: string): Promise<string | null> {
+  if (!native?.pickCover) throw new Error('Engine not available in this build');
+  return native.pickCover(gamePath);
+}
+
+/** Removes stored cover art of one kind, or all of it. */
+export async function clearArt(gamePath: string, kind: 'custom' | 'hero' | 'grid' | 'all'): Promise<void> {
+  if (!native?.clearArt) throw new Error('Engine not available in this build');
+  return native.clearArt(gamePath, kind);
 }
