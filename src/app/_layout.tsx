@@ -23,8 +23,15 @@ const theme = {
 };
 
 export default function RootLayout() {
-  // If the fonts fail to load the app still works with the system font.
-  useFonts({ PressStart2P_400Regular, Silkscreen_400Regular, Silkscreen_700Bold });
+  // Wait for the pixel fonts before the first render: Android measures text
+  // once, so text drawn with the fallback font stays cut ("SCE" instead of
+  // "SCEGLI FILE"). If loading fails the app goes on with the system font.
+  const [loaded, error] = useFonts({
+    PressStart2P_400Regular,
+    Silkscreen_400Regular,
+    Silkscreen_700Bold,
+  });
+  if (!loaded && !error) return null;
 
   return (
     <LanguageProvider>

@@ -43,6 +43,8 @@ android {
   defaultConfig {
     versionCode 1
     versionName '0.1.0'
+    // Applied to the app when it is minified: see proguard-rules.pro.
+    consumerProguardFiles 'proguard-rules.pro'
   }
   sourceSets {
     main {
