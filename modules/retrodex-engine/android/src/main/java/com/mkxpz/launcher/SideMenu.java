@@ -162,8 +162,10 @@ public class SideMenu
         mGamePathView.setPadding(0, dp(12), 0, 0);
         mPanel.addView(mGamePathView);
 
+        // Retrodex: games are added from the app's Library, so this first
+        // button takes the player back there instead of loading an archive.
         Button loadArchive = new Button(mContext);
-        loadArchive.setText(R.string.load_archive);
+        loadArchive.setText(R.string.back_to_library);
         loadArchive.setAllCaps(true);
         LinearLayout.LayoutParams loadLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

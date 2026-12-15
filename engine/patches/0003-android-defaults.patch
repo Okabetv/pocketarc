@@ -1,8 +1,16 @@
 diff --git a/src/config.cpp b/src/config.cpp
-index 569d40f..fd0a724 100644
+index 569d40f..74cbf9c 100644
 --- a/src/config.cpp
 +++ b/src/config.cpp
-@@ -194,8 +194,14 @@ void Config::read(int argc, char *argv[]) {
+@@ -6,6 +6,7 @@
+ //
+ 
+ #include "config.h"
++#include <cstdlib>
+ #include <SDL_filesystem.h>
+ #include <assert.h>
+ 
+@@ -194,8 +195,14 @@ void Config::read(int argc, char *argv[]) {
          {"fontScale", 0.0f},
          {"fontKerning", true},
          {"fontHinting", 3}, // TTF_HINTING_NONE
@@ -17,7 +25,7 @@ index 569d40f..fd0a724 100644
          {"rubyLoadpath", json::array({})},
          {"JITEnable", false},
          {"JITVerboseLevel", 0},
-@@ -277,6 +283,10 @@ try { exp } catch (...) {}
+@@ -277,6 +284,10 @@ try { exp } catch (...) {}
      SET_OPT(displayFPS, boolean);
      SET_OPT(printFPS, boolean);
      SET_OPT(fullscreen, boolean);
@@ -28,3 +36,18 @@ index 569d40f..fd0a724 100644
      SET_OPT(fixedAspectRatio, boolean);
      SET_OPT(smoothScaling, integer);
      SET_OPT(smoothScalingDown, integer);
+@@ -322,6 +333,14 @@ try { exp } catch (...) {}
+     SET_OPT(dumpAtlas, boolean);
+     
+     fillStringVec(opts["preloadScript"], preloadScripts);
++#ifdef __ANDROID__
++    // Retrodex: the app's own preload script (Win32API emulation) runs first,
++    // for every game, without editing the game's mkxp.json.
++    if (const char *retrodexPreload = getenv("RETRODEX_PRELOAD")) {
++        if (*retrodexPreload)
++            preloadScripts.insert(preloadScripts.begin(), std::string(retrodexPreload));
++    }
++#endif
+     fillStringVec(opts["postloadScript"], postloadScripts);
+     fillStringVec(opts["RTP"], rtps);
+     fillStringVec(opts["patches"], patches);

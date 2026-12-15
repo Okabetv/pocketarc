@@ -5,7 +5,8 @@
 
     <!-- Slide-out launcher menu -->
     <string name="load_archive">Load game archive (.zip / .obb)</string>
-    <string name="import_saves">Import save data</string>
-    <string name="export_saves">Export save data</string>
+    <string name="back_to_library">Back to library</string>
+    <string name="import_saves">Import saves</string>
+    <string name="export_saves">Export saves</string>
     <string name="show_fps">Show FPS counter</string>
 </resources>

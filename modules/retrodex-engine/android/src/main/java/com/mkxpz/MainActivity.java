@@ -244,6 +244,10 @@ public class MainActivity extends SDLActivity
             persistGamePath(GAME_PATH);
         }
 
+        // Retrodex: Win32API emulation script, loaded by the engine before
+        // every game (read from RETRODEX_PRELOAD, see engine patch 0003).
+        installPreloadScript();
+
         // Restore the FPS overlay toggle.
         fpsOverlayEnabled = prefs.getBoolean(PREFS_FPS_OVERLAY, false);
 
@@ -252,12 +256,68 @@ public class MainActivity extends SDLActivity
         mSideMenu.setGamePath(GAME_PATH);
         mSideMenu.setFpsOverlayEnabled(fpsOverlayEnabled);
         mSideMenu.setOnFpsOverlayToggleListener(this::setFpsOverlayEnabled);
-        mSideMenu.setOnLoadArchiveListener(this::pickGameArchive);
+        mSideMenu.setOnLoadArchiveListener(this::backToLibrary);
         mSideMenu.setOnImportSavesListener(this::pickImportSaves);
         mSideMenu.setOnExportSavesListener(this::pickExportSaves);
 
         // Briefly hint at the grab handle on first launch.
         mSideMenu.revealHandle();
+
+        // Retrodex: the Back gesture/button opens and closes this menu. On
+        // Android 13+ with predictive back the key never reaches the app, so
+        // register a back callback there.
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                this::toggleSideMenu);
+        }
+    }
+
+    private void toggleSideMenu()
+    {
+        if (mSideMenu == null)
+            return;
+        if (mSideMenu.isOpen())
+            mSideMenu.close();
+        else
+            mSideMenu.open();
+    }
+
+    @Override
+    public void onBackPressed()
+    {
+        toggleSideMenu();
+    }
+
+    private void installPreloadScript()
+    {
+        try {
+            File dir = new File(getFilesDir(), "retrodex");
+            if (!dir.isDirectory() && !dir.mkdirs())
+                throw new IOException("cannot create " + dir);
+            File out = new File(dir, "win32_wrap.rb");
+            try (InputStream in = getAssets().open("retrodex/win32_wrap.rb");
+                 java.io.FileOutputStream os = new java.io.FileOutputStream(out)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0)
+                    os.write(buf, 0, n);
+            }
+            android.system.Os.setenv("RETRODEX_PRELOAD", out.getAbsolutePath(), true);
+        } catch (Exception e) {
+            Log.w(TAG, "Retrodex preload script not installed", e);
+        }
+    }
+
+    /** Retrodex: close the game and bring the app's Library back. */
+    private void backToLibrary()
+    {
+        Intent library = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (library != null) {
+            library.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(library);
+        }
+        finish();
     }
 
     @Override
@@ -303,6 +363,13 @@ public class MainActivity extends SDLActivity
     @Override
     public boolean dispatchKeyEvent(KeyEvent evt)
     {
+        // Retrodex: Back opens/closes the menu instead of reaching the game.
+        if (evt.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (evt.getAction() == KeyEvent.ACTION_UP)
+                toggleSideMenu();
+            return true;
+        }
+
         if (
             evt.getKeyCode() != KeyEvent.KEYCODE_BACK &&
             evt.getKeyCode() != KeyEvent.KEYCODE_VOLUME_UP &&

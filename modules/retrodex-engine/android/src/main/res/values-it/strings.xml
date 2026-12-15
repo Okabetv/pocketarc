@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="load_archive">Carica archivio del gioco (.zip / .obb)</string>
+    <string name="back_to_library">Torna alla libreria</string>
+    <string name="import_saves">Importa salvataggi</string>
+    <string name="export_saves">Esporta salvataggi</string>
+    <string name="show_fps">Mostra FPS</string>
+</resources>
