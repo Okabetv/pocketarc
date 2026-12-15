@@ -290,12 +290,23 @@ public class MainActivity extends SDLActivity
         toggleSideMenu();
     }
 
+    /** Name of the preload copy written by the app (see setPreload). */
+    public static final String PRELOAD_OTA_NAME = "win32_wrap.ota.rb";
+
     private void installPreloadScript()
     {
         try {
             File dir = new File(getFilesDir(), "retrodex");
             if (!dir.isDirectory() && !dir.mkdirs())
                 throw new IOException("cannot create " + dir);
+            // Copy written by the app's JS (setPreload): it comes with EAS
+            // Update, so preload fixes reach phones without a new APK.
+            File ota = new File(dir, PRELOAD_OTA_NAME);
+            if (ota.isFile() && ota.length() > 0) {
+                Log.i(TAG, "Retrodex preload from app update: " + ota);
+                android.system.Os.setenv("RETRODEX_PRELOAD", ota.getAbsolutePath(), true);
+                return;
+            }
             File out = new File(dir, "win32_wrap.rb");
             try (InputStream in = getAssets().open("retrodex/win32_wrap.rb");
                  java.io.FileOutputStream os = new java.io.FileOutputStream(out)) {

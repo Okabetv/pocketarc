@@ -867,6 +867,28 @@ class RetrodexEngineModule : Module() {
       Unit
     }
 
+    // Preload script shipped inside the JS bundle (and so updatable with EAS
+    // Update). Written atomically; MainActivity prefers it over the copy in
+    // the APK assets. An empty string removes it (back to the APK copy).
+    Function("setPreload") { source: String ->
+      val dir = File(context.filesDir, "retrodex").apply { mkdirs() }
+      val out = File(dir, MainActivity.PRELOAD_OTA_NAME)
+      if (source.isBlank()) {
+        out.delete()
+        return@Function
+      }
+      val bytes = source.toByteArray(Charsets.UTF_8)
+      if (out.isFile && out.length() == bytes.size.toLong() && out.readBytes().contentEquals(bytes)) {
+        return@Function
+      }
+      val part = File(dir, MainActivity.PRELOAD_OTA_NAME + ".part")
+      part.writeBytes(bytes)
+      if (!part.renameTo(out)) {
+        part.delete()
+        throw java.io.IOException("cannot write $out")
+      }
+    }
+
     Function("launchGame") { path: String ->
       val dir = File(path)
       if (!File(dir, "Game.ini").isFile) {

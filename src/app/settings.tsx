@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
+import * as Updates from 'expo-updates';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -59,6 +60,7 @@ export default function SettingsScreen() {
       <Text style={styles.section}>{t('settings.about')}</Text>
       <Card style={styles.list}>
         <InfoRow label={t('settings.version')} value={Constants.expoConfig?.version ?? '-'} />
+        <InfoRow label={t('settings.update')} value={updateLabel(t('settings.updateEmbedded'))} divider />
         <InfoRow label={t('settings.license')} value="GPL v3" divider />
         <Pressable onPress={() => Linking.openURL(SOURCE_URL)} accessibilityRole="link">
           <InfoRow label={t('settings.sourceCode')} value="GitHub ↗" divider link />
@@ -67,6 +69,16 @@ export default function SettingsScreen() {
       <Text style={styles.disclaimer}>{t('settings.disclaimer')}</Text>
     </Screen>
   );
+}
+
+/** Which JS bundle is running: the one inside the APK or an EAS Update. */
+function updateLabel(embedded: string): string {
+  if (Updates.isEmbeddedLaunch || !Updates.updateId) return embedded;
+  const date = Updates.createdAt;
+  const when = date
+    ? `${date.getDate()}/${date.getMonth() + 1} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+    : '';
+  return `${when} · ${Updates.updateId.slice(0, 8)}`.trim();
 }
 
 function InfoRow(props: { label: string; value: string; divider?: boolean; link?: boolean }) {

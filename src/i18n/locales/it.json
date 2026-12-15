@@ -107,6 +107,8 @@
     "sourceCode": "Codice sorgente",
     "disclaimer": "Retrodex è un progetto amatoriale gratuito e open source. Non è affiliato ai creatori dei giochi e non distribuisce giochi o patch.",
     "gamesFolder": "Cartella dei giochi",
-    "gamesFolderBody": "Per esperti: puoi anche copiare dal PC la cartella di un gioco (con Game.ini) o il suo .zip qui. La Libreria la trova da sola."
+    "gamesFolderBody": "Per esperti: puoi anche copiare dal PC la cartella di un gioco (con Game.ini) o il suo .zip qui. La Libreria la trova da sola.",
+    "update": "Aggiornamento",
+    "updateEmbedded": "Inclusa nell'app"
   }
 }

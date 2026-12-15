@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule, type EventSubscription } from 'expo-modules-core';
+import { PRELOAD_SOURCE } from './preload.generated';
 
 export type InstalledGame = {
   /** Folder name inside the games directory. */
@@ -58,6 +59,7 @@ type NativeEngine = {
   listArchives?(): GameArchive[];
   extractArchive?(path: string): Promise<string>;
   launchGame(path: string): void;
+  setPreload?(source: string): void;
   deleteGame?(path: string): Promise<void>;
   pickZip?(): Promise<PickedZip | null>;
   importZip?(uri: string, name: string, size: number): Promise<string>;
@@ -227,6 +229,9 @@ export async function deleteGame(path: string): Promise<void> {
 /** Starts the engine on the given game folder (opens a full-screen activity). */
 export function launchGame(path: string): void {
   if (!native) throw new Error('Engine not available in this build');
+  // Hand the engine the preload script from this JS bundle, so fixes to it
+  // arrive with EAS Update. Older APKs without setPreload use their own copy.
+  native.setPreload?.(PRELOAD_SOURCE);
   native.launchGame(path);
 }
 

@@ -107,6 +107,8 @@
     "sourceCode": "Source code",
     "disclaimer": "Retrodex is a free, open-source hobby project. It is not affiliated with the game creators and does not distribute games or patches.",
     "gamesFolder": "Games folder",
-    "gamesFolderBody": "For advanced users: you can also copy a game folder (with Game.ini) or its .zip here from a PC. The Library finds it by itself."
+    "gamesFolderBody": "For advanced users: you can also copy a game folder (with Game.ini) or its .zip here from a PC. The Library finds it by itself.",
+    "update": "Update",
+    "updateEmbedded": "Built into the app"
   }
 }

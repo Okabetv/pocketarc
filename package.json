@@ -19,6 +19,7 @@
     "expo-status-bar": "~58.0.6",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
+    "expo-updates": "~58.0.23",
     "i18next": "^27.2.12",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -43,7 +44,9 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
-    "build:dev": "eas build --profile development --platform android"
+    "build:dev": "eas build --profile development --platform android",
+    "gen:preload": "node scripts/gen-preload.mjs",
+    "update:preview": "eas update --channel preview --environment preview"
   },
   "private": true,
   "license": "GPL-3.0-or-later"
