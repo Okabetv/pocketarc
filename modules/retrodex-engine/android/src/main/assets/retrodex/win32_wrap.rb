@@ -1170,7 +1170,7 @@ module RetrodexOpalo
 			else
 				button(b, 42, y + 4, label)
 			end
-			text(b, 96, y + 3, 380, 48, desc, WHITE, 0)
+			text(b, 96, y + 5, 380, 48, desc, WHITE, 0)
 		end
 	end
 
@@ -1207,7 +1207,7 @@ module RetrodexOpalo
 		b.font.bold = true rescue nil
 		b.font.size = 24
 		b.font.color = ink
-		b.draw_text(x, y, 40, 40, label, 1)
+		b.draw_text(x, y + 4, 40, 40, label, 1)
 		b.font.bold = false rescue nil
 		b.font.size = 24
 	end
