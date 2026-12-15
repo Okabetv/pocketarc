@@ -440,3 +440,87 @@ begin
 	end.enable
 rescue Exception
 end
+
+# Retrodex: Windows does not distinguish upper and lower case in file names,
+# Android does. mkxp-z's pathCache already covers graphics and audio loaded
+# by the engine, but games also check files themselves with File.exist? /
+# FileTest.exist? (e.g. Essentials' pbResolveBitmap for portraits), which
+# then fail on Android when the case differs. Fall back to a case-insensitive
+# lookup there.
+module RetrodexPath
+	@listings = {}
+
+	def self.listing(dir)
+		@listings[dir] ||= begin
+			h = {}
+			Dir.children(dir).each { |n| h[n.downcase] ||= n }
+			h
+		rescue Exception
+			{}
+		end
+	end
+
+	# Logs (capped) game files that are missing even ignoring case, which
+	# helps spot files lost or renamed when the game was extracted.
+	@misses = {}
+	def self.log_miss(path)
+		s = path.to_s
+		return unless s =~ /(^|\/)(graphics|audio|fonts)\//i
+		return if @misses.size >= 100 || @misses[s]
+		@misses[s] = true
+		System.puts("[Retrodex] missing file: #{s}") rescue nil
+	end
+
+	# Real path of +path+ ignoring letter case, or nil.
+	def self.find(path)
+		return nil unless path.is_a?(String) && !path.empty?
+		p = path.tr("\\", "/")
+		dir = p.start_with?("/") ? "/" : "."
+		parts = p.split("/").reject { |s| s.empty? || s == "." }
+		return nil if parts.empty?
+		parts.each do |part|
+			candidate = (dir == "/" ? "/#{part}" : "#{dir}/#{part}")
+			unless File.retrodex_exact_exist?(candidate)
+				real = listing(dir)[part.downcase]
+				return nil unless real
+				candidate = (dir == "/" ? "/#{real}" : "#{dir}/#{real}")
+			end
+			dir = candidate
+		end
+		dir
+	end
+end
+
+class << File
+	alias_method :retrodex_exact_exist?, :exist?
+	alias_method :retrodex_exact_file?, :file?
+	alias_method :retrodex_exact_directory?, :directory?
+	def exist?(p)
+		return true if retrodex_exact_exist?(p)
+		return true unless RetrodexPath.find(p.to_s).nil?
+		RetrodexPath.log_miss(p)
+		false
+	rescue Exception
+		retrodex_exact_exist?(p)
+	end
+	def file?(p)
+		return true if retrodex_exact_file?(p)
+		real = RetrodexPath.find(p.to_s)
+		!real.nil? && retrodex_exact_file?(real)
+	rescue Exception
+		retrodex_exact_file?(p)
+	end
+	def directory?(p)
+		return true if retrodex_exact_directory?(p)
+		real = RetrodexPath.find(p.to_s)
+		!real.nil? && retrodex_exact_directory?(real)
+	rescue Exception
+		retrodex_exact_directory?(p)
+	end
+end
+
+class << FileTest
+	def exist?(p); File.exist?(p); end
+	def file?(p); File.file?(p); end
+	def directory?(p); File.directory?(p); end
+end
