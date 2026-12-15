@@ -49,7 +49,8 @@
     "coverReset": "Togli copertina scelta",
     "coverNone": "Nessun'altra copertina trovata online per questo gioco.",
     "coverError": "Non riesco a cambiare la copertina: {{message}}",
-    "coverCredit": "Copertina: {{credit}}"
+    "coverCredit": "Copertina: {{credit}}",
+    "applyPatch": "Applica patch"
   },
   "add": {
     "title": "Aggiungi gioco",

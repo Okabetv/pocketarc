@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -38,6 +38,8 @@ export default function AddGameScreen() {
   const [game, setGame] = useState<Picked | null>(null);
   const [patch, setPatch] = useState<Picked | null>(null);
   const [target, setTarget] = useState<string | null>(null);
+  // Opened from the Library's "Apply patch": that game is preselected.
+  const params = useLocalSearchParams<{ target?: string }>();
   const [installed, setInstalled] = useState<InstalledGame[]>([]);
   const [busy, setBusy] = useState<{ label: string; percent: number } | null>(null);
   const [checking, setChecking] = useState(false);
@@ -45,7 +47,11 @@ export default function AddGameScreen() {
   useFocusEffect(
     useCallback(() => {
       setInstalled(listGames());
-    }, [])
+      if (params.target) {
+        setGame(null);
+        setTarget(params.target);
+      }
+    }, [params.target])
   );
 
   const pick = async (which: 'game' | 'patch') => {

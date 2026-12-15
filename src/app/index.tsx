@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
+  canApplyPatches,
   canDeleteGames,
   canManageArt,
   canManageSaves,
@@ -128,6 +129,14 @@ export default function LibraryScreen() {
       ? [
           { label: t('library.exportSaves'), onPress: () => saveExport(game) },
           { label: t('library.importSaves'), onPress: () => saveImport(game) },
+        ]
+      : []),
+    ...(canApplyPatches()
+      ? [
+          {
+            label: t('library.applyPatch'),
+            onPress: () => router.navigate({ pathname: '/add', params: { target: game.path } }),
+          },
         ]
       : []),
     ...(canManageArt()
