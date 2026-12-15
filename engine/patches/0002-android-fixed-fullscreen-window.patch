@@ -1,0 +1,32 @@
+diff --git a/src/eventthread.cpp b/src/eventthread.cpp
+index fa4d25b..71dfc16 100644
+--- a/src/eventthread.cpp
++++ b/src/eventthread.cpp
+@@ -548,7 +548,14 @@ void EventThread::process(RGSSThreadData &rtData)
+                         break;
+                         
+                     case REQUEST_WINRESIZE :
++#ifndef __ANDROID__
+                         SDL_SetWindowSize(win, event.window.data1, event.window.data2);
++#endif
++                        // Retrodex: on Android the single window always fills the
++                        // screen. SDL_SetWindowSize would only change SDL's idea of
++                        // the window size (e.g. to 1024x768 when a game picks a
++                        // "x2" screen size), and the game would then be drawn small
++                        // in a corner. Ignore window resizes there.
+                         rtData.rqWindowAdjust.clear();
+                         break;
+                         
+@@ -760,6 +767,12 @@ void EventThread::resetInputStates()
+ 
+ void EventThread::setFullscreen(SDL_Window *win, bool mode)
+ {
++#ifdef __ANDROID__
++    // Retrodex: games (e.g. Essentials' screen size option) may turn
++    // fullscreen off, which on Android shows the status bar and shrinks the
++    // game. There is no windowed mode on a phone, so always stay fullscreen.
++    mode = true;
++#endif
+     SDL_SetWindowFullscreen
+     (win, mode ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+     fullscreen = mode;

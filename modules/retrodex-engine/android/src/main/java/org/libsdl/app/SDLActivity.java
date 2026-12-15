@@ -551,7 +551,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                 // returning from Home or a notification.
                 retrodexHideSystemBars(getWindow());
                 setWindowStyle(true);
-                retrodexHideSystemBarsLater();
                 mNextNativeState = NativeState.RESUMED;
                 SDLActivity.getMotionListener().reclaimRelativeMouseModeIfNeeded();
                 SDLActivity.handleNativeState();
@@ -979,22 +978,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         } catch (Exception e) {
             Log.w(TAG, "retrodexHideSystemBars failed", e);
         }
-    }
-
-    // Retrodex: some Android skins show the status bar again right after the
-    // window gets focus, so hide the bars once more a moment later.
-    private void retrodexHideSystemBarsLater() {
-        final Window w = getWindow();
-        if (w == null) return;
-        View decor = w.getDecorView();
-        decor.postDelayed(new Runnable() {
-            @Override
-            public void run() { retrodexHideSystemBars(w); }
-        }, 300);
-        decor.postDelayed(new Runnable() {
-            @Override
-            public void run() { retrodexHideSystemBars(w); }
-        }, 1500);
     }
 
     /**
