@@ -416,3 +416,27 @@ end
 class Win32API
 	alias_method :Call, :call
 end
+
+# Retrodex: write every Ruby exception raised by the game to the Android log
+# (logcat, tag "mkxp"), so errors that the game only saves to a file in the
+# app's private storage (e.g. traceback.log) can still be read over USB.
+# Capped so games that use exceptions for flow control don't flood the log.
+begin
+	$retrodex_raise_seen = {}
+	$retrodex_raise_count = 0
+	TracePoint.new(:raise) do |tp|
+		begin
+			e = tp.raised_exception
+			next if $retrodex_raise_count >= 200
+			where = (e.backtrace || []).first(1).join
+			key = "#{e.class}|#{e.message.to_s[0, 200]}|#{where}"
+			next if $retrodex_raise_seen[key]
+			$retrodex_raise_seen[key] = true
+			$retrodex_raise_count += 1
+			lines = (e.backtrace || []).first(15).join("\n  ")
+			System.puts("[Retrodex] #{e.class}: #{e.message.to_s[0, 500]}\n  #{lines}")
+		rescue Exception
+		end
+	end.enable
+rescue Exception
+end
