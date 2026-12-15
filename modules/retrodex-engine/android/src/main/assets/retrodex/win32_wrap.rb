@@ -524,3 +524,144 @@ class << FileTest
 	def file?(p); File.file?(p); end
 	def directory?(p); File.directory?(p); end
 end
+
+# Ruby 1.8 names that old games still call (removed or deprecated in Ruby 3).
+class << File
+	def exists?(p); exist?(p); end
+end
+class << Dir
+	def exists?(p); File.directory?(p); end
+end
+class << FileTest
+	def exists?(p); File.exist?(p); end
+end
+class Thread
+	class << self
+		def critical; false; end unless method_defined?(:critical)
+		def critical=(v); v; end unless method_defined?(:critical=)
+	end
+end
+
+# Retrodex: very old Essentials games were written for the Ruby 1.8 that ships
+# with RPG Maker XP. Ruby 1.8 accepted "when 0: foo" (colon instead of "then"),
+# which current Ruby rejects, so the whole game would stop with a SyntaxError.
+# Before the game scripts run, fix only the lines that the parser rejects, and
+# only when the fix is the 1.8 colon. Scripts that already parse are untouched.
+module RetrodexRuby18
+	KEYWORD = /\A(\s*(?:when|if|elsif|unless)\s)/
+
+	# Returns the line with the Ruby 1.8 colon replaced by "then", or nil.
+	def self.fix_line(line)
+		m = KEYWORD.match(line)
+		return nil unless m
+		i = m[1].length
+		ternary = 0
+		while i < line.length
+			c = line[i]
+			case c
+			when '"', "'", '`'
+				i += 1
+				i += (line[i] == '\\' ? 2 : 1) while i < line.length && line[i] != c
+			when '#'
+				return nil
+			when '?'
+				nxt = line[i + 1]
+				if nxt && nxt =~ /\S/ && (line[i + 2].nil? || line[i + 2] !~ /\w/) && line[i - 1] =~ /[\s(,]/
+					i += 1 # character literal such as ?a
+				else
+					ternary += 1
+				end
+			when ':'
+				if line[i + 1] == ':'
+					i += 1
+				elsif ternary > 0
+					ternary -= 1
+				elsif line[i + 1] =~ /[\w"'@$]/ && (i == 0 || line[i - 1] =~ /[\s(,\[{|=!<>+\-*\/&]/)
+					# a symbol such as :foo
+				else
+					return line[0...i].rstrip + ' then' + line[(i + 1)..-1].sub(/\A(?=\S)/, ' ')
+				end
+			end
+			i += 1
+		end
+		nil
+	end
+
+	def self.error_line(src, name)
+		RubyVM::InstructionSequence.compile(src, name)
+		nil
+	rescue SyntaxError => e
+		e.message[/:(\d+):/, 1].to_i
+	end
+
+	SUSPECT = /^\s*(?:when|if|elsif|unless)\s[^\n#]*[^:\s]\s*:(?!:)(?=\s|$)/
+
+	def self.fix_script(src, name)
+		return nil unless src =~ SUSPECT
+		line_no = error_line(src, name)
+		return nil if line_no.nil?
+		lines = src.split("\n", -1)
+		fixed = 0
+		300.times do
+			break if line_no.nil? || line_no < 1
+			done = false
+			[line_no, line_no - 1].each do |n|
+				new_line = n >= 1 && lines[n - 1] && fix_line(lines[n - 1])
+				next unless new_line
+				lines[n - 1] = new_line
+				fixed += 1
+				done = true
+				break
+			end
+			break unless done
+			line_no = error_line(lines.join("\n"), name)
+		end
+		return nil if fixed == 0
+		[lines.join("\n"), fixed, line_no]
+	end
+
+	def self.run
+		scripts = $RGSS_SCRIPTS
+		return unless scripts.is_a?(Array)
+		scripts.each_with_index do |s, idx|
+			next unless s.is_a?(Array) && s[3].is_a?(String)
+			name = format('%03d:%s', idx, s[1].to_s)
+			result = fix_script(s[3], name)
+			next unless result
+			s[3] = result[0]
+			$RETRODEX_RUBY18 = true
+			msg = "[Retrodex] #{name}: #{result[1]} Ruby 1.8 lines fixed"
+			msg += ", syntax error still at line #{result[2]}" if result[2]
+			System.puts(msg) rescue nil
+		end
+	rescue Exception => e
+		System.puts("[Retrodex] Ruby 1.8 fix skipped: #{e.class}: #{e.message}") rescue nil
+	end
+end
+
+RetrodexRuby18.run
+
+# Methods that Ruby 1.8 had and current Ruby removed. Added only for games that
+# needed the 1.8 syntax fix above, so newer games see standard Ruby.
+if $RETRODEX_RUBY18
+	class Hash
+		alias_method :index, :key unless method_defined?(:index)
+	end
+	class Object
+		TRUE = true unless const_defined?(:TRUE)
+		FALSE = false unless const_defined?(:FALSE)
+		NIL = nil unless const_defined?(:NIL)
+		alias_method :id, :object_id unless method_defined?(:id)
+		alias_method :type, :class unless method_defined?(:type)
+	end
+	class Array
+		def nitems; count { |x| !x.nil? }; end unless method_defined?(:nitems)
+		alias_method :choice, :sample unless method_defined?(:choice)
+		alias_method :indexes, :values_at unless method_defined?(:indexes)
+		alias_method :indices, :values_at unless method_defined?(:indices)
+	end
+	class Hash
+		alias_method :indexes, :values_at unless method_defined?(:indexes)
+		alias_method :indices, :values_at unless method_defined?(:indices)
+	end
+end
