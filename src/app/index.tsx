@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
+  canDeleteGames,
+  deleteGame,
   extractArchive,
   isEngineAvailable,
   launchGame,
@@ -94,6 +96,32 @@ export default function LibraryScreen() {
     }
   };
 
+  const showOptions = (game: InstalledGame) => {
+    if (!canDeleteGames()) return;
+    Alert.alert(game.title, undefined, [
+      { text: t('library.deleteGame'), style: 'destructive', onPress: () => confirmDelete(game) },
+      { text: t('library.cancel'), style: 'cancel' },
+    ]);
+  };
+
+  const confirmDelete = (game: InstalledGame) => {
+    Alert.alert(t('library.deleteTitle', { title: game.title }), t('library.deleteBody'), [
+      { text: t('library.cancel'), style: 'cancel' },
+      {
+        text: t('library.deleteGame'),
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteGame(game.path);
+          } catch (e) {
+            Alert.alert(t('library.deleteError', { message: (e as Error).message }));
+          }
+          refresh();
+        },
+      },
+    ]);
+  };
+
   // Most recently played first; games never played keep alphabetical order.
   const sorted = [...games].sort((a, b) => (history[b.path]?.last ?? 0) - (history[a.path]?.last ?? 0));
   const [featured, ...others] = sorted;
@@ -130,6 +158,7 @@ export default function LibraryScreen() {
           accessibilityLabel={`${t('library.continue')} ${featured.title}`}
           disabled={extracting !== null}
           onPress={() => play(featured)}
+          onLongPress={() => showOptions(featured)}
           style={({ pressed }) => [styles.hero, pressed && styles.heroPressed]}>
           <GameCover uri={featured.cover} seed={featured.title} style={styles.heroCover} />
           <View style={styles.heroShade} pointerEvents="none">
@@ -148,10 +177,21 @@ export default function LibraryScreen() {
               <LanguageBadge game={featured} />
               <Text style={styles.heroMeta}>{lastPlayedText(featured)}</Text>
             </View>
-            <View style={styles.continueButton}>
-              <Text style={styles.continueLabel}>
-                ▶ {history[featured.path]?.last ? t('library.continue') : t('library.play').toUpperCase()}
-              </Text>
+            <View style={styles.heroActions}>
+              <View style={styles.continueButton}>
+                <Text style={styles.continueLabel}>
+                  ▶ {history[featured.path]?.last ? t('library.continue') : t('library.play').toUpperCase()}
+                </Text>
+              </View>
+              {canDeleteGames() && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('library.options')}
+                  onPress={() => showOptions(featured)}
+                  style={styles.moreButton}>
+                  <Text style={styles.moreLabel}>⋯</Text>
+                </Pressable>
+              )}
             </View>
           </View>
         </Pressable>
@@ -168,6 +208,7 @@ export default function LibraryScreen() {
           playLabel={t('library.play')}
           disabled={extracting !== null}
           onPress={() => play(game)}
+          onLongPress={() => showOptions(game)}
         />
       ))}
 
@@ -271,7 +312,19 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.md,
   },
   heroMeta: { color: Colors.textSecondary, fontSize: 13, flexShrink: 1 },
+  heroActions: { flexDirection: 'row', gap: Spacing.sm },
+  moreButton: {
+    width: 52,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moreLabel: { color: Colors.text, fontSize: 22, fontWeight: '700' },
   continueButton: {
+    flex: 1,
     backgroundColor: Colors.accent,
     borderRadius: Radius.md,
     paddingVertical: 14,

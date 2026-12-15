@@ -13,16 +13,28 @@ type Props = {
   playLabel: string;
   disabled?: boolean;
   onPress: () => void;
+  /** Opens the game's options (e.g. delete). */
+  onLongPress?: () => void;
 };
 
 /** A game shown as a pixel-art cartridge: notched shell, ridges, cover label. */
-export function Cartridge({ title, subtitle, cover, badge, playLabel, disabled, onPress }: Props) {
+export function Cartridge({
+  title,
+  subtitle,
+  cover,
+  badge,
+  playLabel,
+  disabled,
+  onPress,
+  onLongPress,
+}: Props) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${playLabel} ${title}`}
       disabled={disabled}
       onPress={onPress}
+      onLongPress={onLongPress}
       style={({ pressed }) => [styles.shell, pressed && styles.pressed, disabled && styles.disabled]}>
       {({ pressed }) => (
         <>

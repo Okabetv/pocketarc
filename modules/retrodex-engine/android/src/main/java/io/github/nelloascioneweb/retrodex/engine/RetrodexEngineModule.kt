@@ -284,6 +284,17 @@ class RetrodexEngineModule : Module() {
       games
     }
 
+    // Deletes an installed game: its top folder inside one of the games folders.
+    // Refuses any path outside them.
+    AsyncFunction("deleteGame") { path: String ->
+      val target = File(path).canonicalFile
+      val top = listOf(importedGamesDir(), gamesDir()).map { it.canonicalFile }
+        .firstNotNullOfOrNull { root ->
+          generateSequence(target) { it.parentFile }.firstOrNull { it.parentFile == root }
+        } ?: throw IllegalArgumentException("Not an installed game: $path")
+      if (!top.deleteRecursively()) throw IOException("Could not delete $top")
+    }
+
     Function("launchGame") { path: String ->
       val dir = File(path)
       if (!File(dir, "Game.ini").isFile) {

@@ -27,7 +27,13 @@
     "gameCount_one": "{{count}} game",
     "gameCount_other": "{{count}} games",
     "playTimeHours": "{{hours}} h {{minutes}} min",
-    "playTimeMinutes": "{{minutes}} min"
+    "playTimeMinutes": "{{minutes}} min",
+    "options": "Options",
+    "deleteGame": "Delete game",
+    "cancel": "Cancel",
+    "deleteTitle": "Delete {{title}}?",
+    "deleteBody": "The game and its saves will be deleted. To keep your saves, export them first from the side menu while playing.",
+    "deleteError": "Could not delete the game: {{message}}"
   },
   "add": {
     "title": "Add game",

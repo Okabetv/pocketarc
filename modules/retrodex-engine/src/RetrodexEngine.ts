@@ -32,6 +32,7 @@ type NativeEngine = {
   listArchives?(): GameArchive[];
   extractArchive?(path: string): Promise<string>;
   launchGame(path: string): void;
+  deleteGame?(path: string): Promise<void>;
   pickZip?(): Promise<PickedZip | null>;
   importZip?(uri: string, name: string, size: number): Promise<string>;
   addListener(event: 'onExtractProgress', listener: (e: ExtractProgress) => void): EventSubscription;
@@ -111,6 +112,17 @@ export async function importZip(
   } finally {
     sub?.remove();
   }
+}
+
+/** True when this build can delete games (0.2 and later). */
+export function canDeleteGames(): boolean {
+  return !!native?.deleteGame;
+}
+
+/** Deletes an installed game folder, saves included. */
+export async function deleteGame(path: string): Promise<void> {
+  if (!native?.deleteGame) throw new Error('Engine not available in this build');
+  await native.deleteGame(path);
 }
 
 /** Starts the engine on the given game folder (opens a full-screen activity). */
