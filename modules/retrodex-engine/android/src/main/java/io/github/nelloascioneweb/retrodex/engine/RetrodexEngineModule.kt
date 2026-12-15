@@ -194,7 +194,7 @@ class RetrodexEngineModule : Module() {
         resolver.openFileDescriptor(uri, "r")?.use { pfd ->
           ZipFile(File("/proc/self/fd/${pfd.fd}"), charset).use { zf ->
             return zf.entries().toList().filter { !it.isDirectory }
-              .map { ZipEntryInfo(it.name.replace('\\', '/'), it.size) }
+              .map { ZipEntryInfo(it.name.replace('\\', '/'), maxOf(it.size, 0L)) }
           }
         }
       } catch (e: IllegalArgumentException) {
@@ -210,7 +210,7 @@ class RetrodexEngineModule : Module() {
           val list = mutableListOf<ZipEntryInfo>()
           while (true) {
             val entry = zip.nextEntry ?: break
-            if (!entry.isDirectory) list.add(ZipEntryInfo(entry.name.replace('\\', '/'), maxOf(entry.size, 0)))
+            if (!entry.isDirectory) list.add(ZipEntryInfo(entry.name.replace('\\', '/'), maxOf(entry.size, 0L)))
           }
           return list
         }
