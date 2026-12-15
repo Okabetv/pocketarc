@@ -1,9 +1,10 @@
 import Constants from 'expo-constants';
+import { Image } from 'expo-image';
 import * as Linking from 'expo-linking';
 import * as Updates from 'expo-updates';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { canReportErrors, getGamesDirectory, isEngineAvailable } from '../../modules/retrodex-engine';
 
@@ -97,7 +98,73 @@ export default function SettingsScreen() {
         </Pressable>
       </Card>
       <Text style={styles.disclaimer}>{t('settings.disclaimer')}</Text>
+
+      <Credits />
     </Screen>
+  );
+}
+
+/** End-of-game style credits roll at the bottom of Settings. */
+const CREDITS: { role: string; names: string[] }[] = [
+  { role: 'settings.creditsIdea', names: ['niohammer'] },
+  { role: 'settings.creditsPatches', names: ['itsDEEZ'] },
+  { role: 'settings.creditsEngine', names: ['mkxp-z', 'Ancurio · Struma · warmwinter'] },
+  { role: 'settings.creditsCode', names: ['Claude'] },
+];
+
+function Credits() {
+  const { t } = useTranslation();
+  const [blink] = useState(() => new Animated.Value(1));
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(blink, { toValue: 0, duration: 0, delay: 600, useNativeDriver: true }),
+        Animated.timing(blink, { toValue: 1, duration: 0, delay: 400, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [blink]);
+
+  return (
+    <View style={styles.creditsFrame}>
+      <View style={styles.creditsInner}>
+        {(['tl', 'tr', 'bl', 'br'] as const).map((c) => (
+          <View key={c} style={[styles.corner, styles[c]]} />
+        ))}
+        <Image source={require('@/assets/images/logo-rounded.png')} style={styles.creditsLogo} />
+        <Text style={styles.creditsTitle}>★ {t('settings.credits').toUpperCase()} ★</Text>
+        <PixelDivider />
+        {CREDITS.map((c) => (
+          <View key={c.role} style={styles.creditBlock}>
+            <Text style={styles.creditRole}>{t(c.role)}</Text>
+            {c.names.map((n, i) => (
+              <Text key={n} style={i === 0 ? styles.creditName : styles.creditSub}>
+                {n}
+              </Text>
+            ))}
+          </View>
+        ))}
+        <PixelDivider />
+        <Text style={styles.creditRole}>{t('settings.creditsThanks')}</Text>
+        <Text style={styles.creditHeart}>♥</Text>
+        <View style={styles.creditsEndRow}>
+          <Animated.Text style={[styles.creditsCursor, { opacity: blink }]}>▶</Animated.Text>
+          <Text style={styles.creditsEnd}>{t('settings.creditsEnd')}</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function PixelDivider() {
+  return (
+    <View style={styles.divider}>
+      {Array.from({ length: 9 }, (_, i) => (
+        <View key={i} style={[styles.dividerDot, i % 2 === 1 && styles.dividerDotAlt]} />
+      ))}
+    </View>
   );
 }
 
@@ -155,5 +222,55 @@ const styles = StyleSheet.create({
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   folderBody: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20 },
   folderPath: { color: Colors.text, fontSize: 13, fontFamily: 'monospace' },
+  creditsFrame: {
+    marginTop: Spacing.lg,
+    marginBottom: Spacing.lg,
+    borderWidth: 3,
+    borderColor: Colors.primaryStrong,
+    backgroundColor: Colors.silhouette,
+    padding: 3,
+  },
+  creditsInner: {
+    alignItems: 'center',
+    gap: Spacing.lg,
+    borderWidth: 2,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+    paddingVertical: Spacing.lg,
+    paddingHorizontal: Spacing.md,
+  },
+  corner: { position: 'absolute', width: 6, height: 6, backgroundColor: Colors.accent },
+  tl: { top: 4, left: 4 },
+  tr: { top: 4, right: 4 },
+  bl: { bottom: 4, left: 4 },
+  br: { bottom: 4, right: 4 },
+  creditsLogo: { width: 64, height: 64 },
+  creditsTitle: { color: Colors.accent, fontFamily: Fonts.title, fontSize: 12, textAlign: 'center' },
+  divider: { flexDirection: 'row', gap: 6 },
+  dividerDot: { width: 6, height: 6, backgroundColor: Colors.primary },
+  dividerDotAlt: { backgroundColor: Colors.border },
+  creditBlock: { alignItems: 'center', gap: 6 },
+  creditRole: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.label,
+    fontSize: 13,
+    textAlign: 'center',
+    textTransform: 'uppercase',
+  },
+  creditName: {
+    color: Colors.text,
+    fontFamily: Fonts.title,
+    fontSize: 13,
+    lineHeight: 20,
+    textAlign: 'center',
+    textShadowColor: Colors.primaryStrong,
+    textShadowOffset: { width: 2, height: 2 },
+    textShadowRadius: 0,
+  },
+  creditSub: { color: Colors.textMuted, fontFamily: Fonts.label, fontSize: 12, textAlign: 'center' },
+  creditHeart: { color: Colors.primary, fontFamily: Fonts.title, fontSize: 18 },
+  creditsEndRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  creditsCursor: { color: Colors.accent, fontFamily: Fonts.title, fontSize: 10 },
+  creditsEnd: { color: Colors.accent, fontFamily: Fonts.labelBold, fontSize: 15 },
   disclaimer: { color: Colors.textMuted, fontSize: 13, lineHeight: 19, marginTop: Spacing.sm },
 });
