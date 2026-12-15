@@ -1,8 +1,8 @@
 diff --git a/src/eventthread.cpp b/src/eventthread.cpp
-index fa4d25b..2d833ff 100644
+index fa4d25b..031393c 100644
 --- a/src/eventthread.cpp
 +++ b/src/eventthread.cpp
-@@ -258,13 +258,44 @@ void EventThread::process(RGSSThreadData &rtData)
+@@ -258,13 +258,56 @@ void EventThread::process(RGSSThreadData &rtData)
      void *sMenu = 0;
  #endif
      
@@ -22,6 +22,18 @@ index fa4d25b..2d833ff 100644
 +            int curW, curH, curDW, curDH;
 +            SDL_GetWindowSize(win, &curW, &curH);
 +            SDL_GL_GetDrawableSize(win, &curDW, &curDH);
++            // The SDL window size can stay at the size from mkxp.json even
++            // though the surface is the whole screen; the display mode is
++            // updated by Android with the real surface size, so prefer it.
++            SDL_DisplayMode androidMode;
++            int androidDisplay = SDL_GetWindowDisplayIndex(win);
++            if (SDL_GetCurrentDisplayMode(androidDisplay < 0 ? 0 : androidDisplay, &androidMode) == 0 &&
++                androidMode.w > 0 && androidMode.h > 0 &&
++                (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN))
++            {
++                curW = curDW = androidMode.w;
++                curH = curDH = androidMode.h;
++            }
 +            bool changed = curDW != androidLastDrawable.x || curDH != androidLastDrawable.y;
 +            if (curDW > 0 && curDH > 0 && curW > 0 && curH > 0 &&
 +                (changed || (!androidGotEvent && androidForcedPosts > 0)))
