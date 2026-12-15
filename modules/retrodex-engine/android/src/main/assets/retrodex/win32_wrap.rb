@@ -170,10 +170,38 @@ end
 
 $win32KeyStates = nil
 
+# Retrodex: old Essentials (e.g. Opalo) draws a 512x384 game scaled by
+# $ResizeFactor and on Windows resizes the window to match. Here the window
+# is the phone screen and the engine keeps 640x480, so the picture sat in the
+# top-left corner. Make the game's own screen size match what it draws.
+module RetrodexScreen
+	WIDTH = Graphics.method(:width)
+	HEIGHT = Graphics.method(:height)
+	RESIZE = Graphics.method(:resize_screen)
+	@last = nil
+
+	def self.fit
+		return if @off
+		return unless $ResizeFactor.is_a?(Numeric) && Object.const_defined?(:DEFAULTSCREENWIDTH)
+		key = [$ResizeFactor, $ResizeOffsetX, $ResizeOffsetY]
+		return if key == @last
+		@last = key
+		w = ((DEFAULTSCREENWIDTH + 2 * $ResizeOffsetX.to_f) * $ResizeFactor).round
+		h = ((DEFAULTSCREENHEIGHT + 2 * $ResizeOffsetY.to_f) * $ResizeFactor).round
+		return if w < 160 || h < 120 || (w == WIDTH.call && h == HEIGHT.call)
+		RESIZE.call(w, h)
+		System.puts("[Retrodex] screen size #{w}x#{h}") rescue nil
+	rescue Exception => e
+		@off = true
+		System.puts("[Retrodex] screen size not set: #{e.class}: #{e.message}") rescue nil
+	end
+end
+
 module Graphics
 	class << self
 		alias_method(:win32wrap_update, :update)
 		def update
+			RetrodexScreen.fit
 			win32wrap_update
 			$win32KeyStates = nil
 			$retrodex_frames_without_input += 1
@@ -850,6 +878,83 @@ module RetrodexRuby18
 		count > 0 ? [out, count] : nil
 	end
 
+	# In Ruby 1.8 "proc { }" was a lambda: "return" inside it ended the block.
+	# Now it raises LocalJumpError (Opalo: PField_RoamingPokemon and 73 more,
+	# e.g. Cut, Surf, Fly, items in battle). Turn the ones that use return
+	# into lambdas, still accepting any number of arguments as 1.8 did.
+	PROC_OPEN = /(?<![\w.:@$])proc(\s*\{\s*)\|\s*(\w+(?:\s*,\s*\w+)*)\s*\|/
+
+	def self.block_end(src, i)
+		depth = 1
+		while i < src.length
+			case src[i]
+			when '"', "'", '`'
+				q = src[i]
+				i += 1
+				i += (src[i] == '\\' ? 2 : 1) while i < src.length && src[i] != q
+			when '#'
+				i += 1 while i < src.length && src[i] != "\n"
+			when '{'
+				depth += 1
+			when '}'
+				depth -= 1
+				return i + 1 if depth == 0
+			end
+			i += 1
+		end
+		nil
+	end
+
+	def self.fix_procs(src)
+		count = 0
+		out = +''
+		pos = 0
+		while (m = PROC_OPEN.match(src, pos))
+			out << src[pos...m.begin(0)]
+			stop = block_end(src, m.end(0))
+			if stop && src[m.end(0)...stop] =~ /^[^#\n]*\breturn\b/
+				args = m[2].split(',').map { |x| "#{x.strip}=nil" }.join(',')
+				out << "lambda#{m[1]}|#{args},*|"
+				count += 1
+			else
+				out << m[0]
+			end
+			pos = m.end(0)
+		end
+		count > 0 ? [out << src[pos..-1], count] : nil
+	end
+
+	def self.run_procs
+		$RGSS_SCRIPTS.each_with_index do |s, idx|
+			next unless s.is_a?(Array) && s[3].is_a?(String)
+			result = fix_procs(s[3])
+			next unless result
+			name = format('%03d:%s', idx, s[1].to_s)
+			if (err = error_at(result[0], name))
+				System.puts("[Retrodex] #{name}: proc fix skipped (line #{err[0]})") rescue nil
+				next
+			end
+			s[3] = result[0]
+			System.puts("[Retrodex] #{name}: #{result[1]} procs with return fixed (Ruby 1.8)") rescue nil
+		end
+	rescue Exception => e
+		System.puts("[Retrodex] Ruby 1.8 proc fix skipped: #{e.class}: #{e.message}") rescue nil
+	end
+
+	# No PC keyboard on a phone (Opalo confirms names only with Enter): use
+	# Essentials' on-screen grid of letters, driven by the d-pad.
+	KEYBOARD_ENTRY = /^([ \t]*USEKEYBOARDTEXTENTRY[ \t]*=[ \t]*)true\b/
+
+	def self.run_text_entry
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[3].is_a?(String) && s[3] =~ KEYBOARD_ENTRY
+			s[3] = s[3].sub(KEYBOARD_ENTRY) { "#{$1}false" }
+			System.puts("[Retrodex] names are entered with the letter grid") rescue nil
+		end
+	rescue Exception => e
+		System.puts("[Retrodex] letter grid not set: #{e.class}: #{e.message}") rescue nil
+	end
+
 	def self.run_bytes
 		$RGSS_SCRIPTS.each_with_index do |s, idx|
 			next unless s.is_a?(Array) && s[3].is_a?(String)
@@ -933,6 +1038,8 @@ end
 # needed the 1.8 syntax fix above, so newer games see standard Ruby.
 if $RETRODEX_RUBY18
 	RetrodexRuby18.run_bytes
+	RetrodexRuby18.run_procs
+	RetrodexRuby18.run_text_entry
 	RetrodexStringInput18.watch
 	class Hash
 		alias_method :index, :key unless method_defined?(:index)

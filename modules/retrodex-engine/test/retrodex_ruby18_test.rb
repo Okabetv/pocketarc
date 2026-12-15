@@ -130,4 +130,26 @@ class RetrodexRuby18Test < Minitest::Test
     assert_match re, "\u00C8VVIVA"
     refute_match re, "evviva \u00E8"
   end
+
+  # Ruby 1.8: proc { |x| return 1 } behaved like a lambda (Opalo PField_RoamingPokemon).
+  def test_procs_with_return_become_lambdas
+    src = "H = proc { |a, b|\n  next 0 if a.nil?\n  return a + 1\n}\nG = proc { |x| x * 2 }\nS = proc { |x| \"}\" ; return x }\n"
+    out, n = RetrodexRuby18.fix_procs(src)
+    assert_equal 2, n
+    assert_includes out, "H = lambda { |a=nil,b=nil,*|"
+    assert_includes out, "G = proc { |x| x * 2 }"
+    h = eval(out.lines.first(4).join, binding)
+    assert_equal 2, h.call(1)
+    assert_equal 2, h.call(1, 2, 3)
+    assert_equal 0, h.call
+  end
+
+  def test_keyboard_text_entry_off
+    s = [[0, "Settings", nil, "X = 1\nUSEKEYBOARDTEXTENTRY = true\n"]]
+    $RGSS_SCRIPTS = s
+    RetrodexRuby18.run_text_entry
+    assert_includes s[0][3], "USEKEYBOARDTEXTENTRY = false"
+  ensure
+    $RGSS_SCRIPTS = nil
+  end
 end
