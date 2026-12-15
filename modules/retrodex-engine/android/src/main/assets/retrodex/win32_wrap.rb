@@ -1170,7 +1170,7 @@ module RetrodexOpalo
 			else
 				button(b, 42, y + 4, label)
 			end
-			text(b, 96, y, 380, 48, desc, WHITE, 0)
+			text(b, 96, y + 3, 380, 48, desc, WHITE, 0)
 		end
 	end
 
