@@ -16,7 +16,12 @@ type Props = {
 export function Screen({ title, headerRight, children }: Props) {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <ScrollView contentContainerStyle={styles.content}>
+      {/* Scrolls only when the content is taller than the screen, with no bounce or glow. */}
+      <ScrollView
+        contentContainerStyle={styles.content}
+        bounces={false}
+        overScrollMode="never"
+        showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
           <Image
             source={require('@/assets/images/logo-rounded.png')}
@@ -36,7 +41,7 @@ export function Screen({ title, headerRight, children }: Props) {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: Colors.background },
-  content: { flexGrow: 1, padding: Spacing.lg, paddingBottom: 120 },
+  content: { flexGrow: 1, padding: Spacing.lg },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
