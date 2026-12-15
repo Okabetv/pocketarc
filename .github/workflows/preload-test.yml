@@ -1,0 +1,22 @@
+# Runs the Ruby tests of the engine preload script (win32_wrap.rb).
+name: Engine preload tests
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "modules/retrodex-engine/android/src/main/assets/retrodex/**"
+      - "modules/retrodex-engine/test/**"
+      - ".github/workflows/preload-test.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.1"
+      - run: ruby -c modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb
+      - run: ruby modules/retrodex-engine/test/retrodex_path_test.rb

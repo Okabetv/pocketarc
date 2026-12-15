@@ -11,6 +11,7 @@ export const Colors = {
   primary: '#7A62F0',
   primaryStrong: '#5B3FD9',
   accent: '#7CFFC4',
+  accentShadow: '#3FB98A',
   silhouette: '#160B3A',
   text: '#FFFFFF',
   textSecondary: '#B9B0E0',
@@ -29,4 +30,15 @@ export const Radius = {
   sm: 8,
   md: 14,
   lg: 20,
+} as const;
+
+/**
+ * Pixel fonts (SIL Open Font License), loaded in the root layout.
+ * `title` is chunky and for short headings only; `label` stays readable for
+ * game names and badges.
+ */
+export const Fonts = {
+  title: 'PressStart2P_400Regular',
+  label: 'Silkscreen_400Regular',
+  labelBold: 'Silkscreen_700Bold',
 } as const;

@@ -1,0 +1,262 @@
+import { Platform } from 'react-native';
+import { requireOptionalNativeModule, type EventSubscription } from 'expo-modules-core';
+
+export type InstalledGame = {
+  /** Folder name inside the games directory. */
+  folder: string;
+  /** Absolute path of the game folder (contains Game.ini). */
+  path: string;
+  /** Title read from Game.ini, or the folder name. */
+  title: string;
+  /** Title-screen image (absolute path), when the game has one. Missing in builds before 0.2. */
+  cover?: string;
+  /** Language of the translation patch (e.g. "ITA"), when it was imported separately. */
+  patchLanguage?: string;
+  /** Who made the translation patch, when known. */
+  patchAuthor?: string;
+  /** Cover picked by the user from the phone (absolute path). */
+  customArt?: string;
+  /** Wide cover for the featured game, downloaded (e.g. from SteamGridDB). */
+  heroArt?: string;
+  /** Cover for the cartridges, downloaded (e.g. from SteamGridDB). */
+  gridArt?: string;
+  /** Who made the downloaded covers. */
+  heroCredit?: string;
+  gridCredit?: string;
+};
+
+export type GameArchive = {
+  /** File name, e.g. "ReUnion.zip". */
+  name: string;
+  /** Absolute path of the archive. */
+  path: string;
+  /** Size in bytes. */
+  size: number;
+};
+
+export type ExtractProgress = { path: string; done: number; total: number };
+
+export type PickedZip = { uri: string; name: string; size: number };
+
+/** What a picked archive contains, read from its index (nothing is extracted). */
+export type ZipInfo = {
+  /** "game": a complete RPG Maker XP/VX/VX Ace game; "mvmz": RPG Maker MV/MZ (not supported); "installer": a Windows installer (.bat/.ps1/.exe) instead of files; "files": anything else (e.g. a patch). */
+  kind: 'game' | 'mvmz' | 'installer' | 'files';
+  files: number;
+  /** Uncompressed size in bytes. */
+  bytes: number;
+  /** Translation language guessed from the file names (e.g. "ITA"). */
+  language?: string | null;
+  /** Patch author guessed from the archive name ("… by Name"). */
+  author?: string | null;
+};
+
+type NativeEngine = {
+  getGamesDirectory(): string;
+  isEngineInstalled(): boolean;
+  listGames(): InstalledGame[];
+  listArchives?(): GameArchive[];
+  extractArchive?(path: string): Promise<string>;
+  launchGame(path: string): void;
+  deleteGame?(path: string): Promise<void>;
+  pickZip?(): Promise<PickedZip | null>;
+  importZip?(uri: string, name: string, size: number): Promise<string>;
+  inspectZip?(uri: string, name: string): Promise<ZipInfo>;
+  applyPatch?(uri: string, name: string, size: number, gamePath: string): Promise<number>;
+  canManageSaves?(): boolean;
+  exportSaves?(gamePath: string): Promise<SavesExport | null>;
+  importSaves?(gamePath: string): Promise<SavesImport | null>;
+  canManageArt?(): boolean;
+  downloadArt?(gamePath: string, kind: 'hero' | 'grid', url: string, credit: string | null): Promise<string | null>;
+  pickCover?(gamePath: string): Promise<string | null>;
+  clearArt?(gamePath: string, kind: 'custom' | 'hero' | 'grid' | 'all'): Promise<void>;
+  addListener(event: 'onExtractProgress', listener: (e: ExtractProgress) => void): EventSubscription;
+};
+
+// Optional: the module is missing on web and in builds made before phase 2.
+const native =
+  Platform.OS === 'android' ? requireOptionalNativeModule<NativeEngine>('RetrodexEngine') : null;
+
+/** True when this build contains the mkxp-z engine. */
+export function isEngineAvailable(): boolean {
+  try {
+    return !!native && native.isEngineInstalled();
+  } catch {
+    return false;
+  }
+}
+
+/** Absolute path of the folder where games are copied (one subfolder per game). */
+export function getGamesDirectory(): string | null {
+  return native ? native.getGamesDirectory() : null;
+}
+
+/** Games found in the games folder (subfolders that contain Game.ini). */
+export function listGames(): InstalledGame[] {
+  return native ? native.listGames() : [];
+}
+
+/** .zip files waiting in the games folder. */
+export function listArchives(): GameArchive[] {
+  return native?.listArchives ? native.listArchives() : [];
+}
+
+/**
+ * Extracts games/<name>.zip into games/<name>/ (deleting the zip when done).
+ * Resolves with the game folder path.
+ */
+export async function extractArchive(
+  path: string,
+  onProgress?: (done: number, total: number) => void
+): Promise<string> {
+  if (!native?.extractArchive) throw new Error('Engine not available in this build');
+  const sub = onProgress
+    ? native.addListener('onExtractProgress', (e) => {
+        if (e.path === path) onProgress(e.done, e.total);
+      })
+    : null;
+  try {
+    return await native.extractArchive(path);
+  } finally {
+    sub?.remove();
+  }
+}
+
+/** Opens the system file picker for a .zip. Resolves with null if cancelled. */
+export async function pickZip(): Promise<PickedZip | null> {
+  if (!native?.pickZip) throw new Error('Engine not available in this build');
+  return native.pickZip();
+}
+
+/**
+ * Extracts a zip chosen with pickZip() into the app's games folder.
+ * Progress is reported in bytes read. Resolves with the game folder path.
+ */
+export async function importZip(
+  zip: PickedZip,
+  onProgress?: (done: number, total: number) => void
+): Promise<string> {
+  if (!native?.importZip) throw new Error('Engine not available in this build');
+  const sub = onProgress
+    ? native.addListener('onExtractProgress', (e) => {
+        if (e.path === zip.uri) onProgress(e.done, e.total);
+      })
+    : null;
+  try {
+    return await native.importZip(zip.uri, zip.name, zip.size);
+  } finally {
+    sub?.remove();
+  }
+}
+
+/** True when this build can import a translation patch separately. */
+export function canApplyPatches(): boolean {
+  return !!native?.applyPatch && !!native?.inspectZip;
+}
+
+/** Reads what a picked zip contains (game, MV/MZ game, or other files such as a patch). */
+export async function inspectZip(zip: PickedZip): Promise<ZipInfo> {
+  if (!native?.inspectZip) throw new Error('Engine not available in this build');
+  return native.inspectZip(zip.uri, zip.name);
+}
+
+/**
+ * Extracts a translation patch over an installed game, replacing files with
+ * the same path (whatever their letter case). Resolves with the files written.
+ */
+export async function applyPatch(
+  zip: PickedZip,
+  gamePath: string,
+  onProgress?: (done: number, total: number) => void
+): Promise<number> {
+  if (!native?.applyPatch) throw new Error('Engine not available in this build');
+  const sub = onProgress
+    ? native.addListener('onExtractProgress', (e) => {
+        if (e.path === zip.uri) onProgress(e.done, e.total);
+      })
+    : null;
+  try {
+    return await native.applyPatch(zip.uri, zip.name, zip.size, gamePath);
+  } finally {
+    sub?.remove();
+  }
+}
+
+/** True when this build can export and import save files from the Library. */
+export function canManageSaves(): boolean {
+  try {
+    return !!native?.canManageSaves && native.canManageSaves();
+  } catch {
+    return false;
+  }
+}
+
+/** Save files written by exportSaves. */
+export type SavesExport = { exported: string[] };
+
+/** Save files copied by importSaves, and the ones left out (not save files). */
+export type SavesImport = { imported: string[]; skipped: string[] };
+
+/**
+ * Lets the user pick a folder and copies the player's saves there (not the
+ * save files that ship inside the game). Null if cancelled.
+ */
+export async function exportSaves(gamePath: string): Promise<SavesExport | null> {
+  if (!native?.exportSaves) throw new Error('Engine not available in this build');
+  return native.exportSaves(gamePath);
+}
+
+/** Lets the user pick save files (e.g. from a PC) and copies them into the game. Null if cancelled. */
+export async function importSaves(gamePath: string): Promise<SavesImport | null> {
+  if (!native?.importSaves) throw new Error('Engine not available in this build');
+  return native.importSaves(gamePath);
+}
+
+/** True when this build can delete games (0.2 and later). */
+export function canDeleteGames(): boolean {
+  return !!native?.deleteGame;
+}
+
+/** Deletes an installed game folder and its saves. */
+export async function deleteGame(path: string): Promise<void> {
+  if (!native?.deleteGame) throw new Error('Engine not available in this build');
+  await native.deleteGame(path);
+}
+
+/** Starts the engine on the given game folder (opens a full-screen activity). */
+export function launchGame(path: string): void {
+  if (!native) throw new Error('Engine not available in this build');
+  native.launchGame(path);
+}
+
+/** True when this build can store cover art for games. */
+export function canManageArt(): boolean {
+  try {
+    return !!native?.canManageArt && native.canManageArt();
+  } catch {
+    return false;
+  }
+}
+
+/** Downloads a cover image for a game. Resolves with the saved file path. */
+export async function downloadArt(
+  gamePath: string,
+  kind: 'hero' | 'grid',
+  url: string,
+  credit: string | null
+): Promise<string | null> {
+  if (!native?.downloadArt) throw new Error('Engine not available in this build');
+  return native.downloadArt(gamePath, kind, url, credit);
+}
+
+/** Lets the user pick a picture from the phone as the game's cover. Null if cancelled. */
+export async function pickCover(gamePath: string): Promise<string | null> {
+  if (!native?.pickCover) throw new Error('Engine not available in this build');
+  return native.pickCover(gamePath);
+}
+
+/** Removes stored cover art of one kind, or all of it. */
+export async function clearArt(gamePath: string, kind: 'custom' | 'hero' | 'grid' | 'all'): Promise<void> {
+  if (!native?.clearArt) throw new Error('Engine not available in this build');
+  return native.clearArt(gamePath, kind);
+}

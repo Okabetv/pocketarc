@@ -1,0 +1,888 @@
+package io.github.nelloascioneweb.retrodex.engine
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Log
+import com.mkxpz.MainActivity
+import com.mkxpz.launcher.SaveTransfer
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+import java.io.IOException
+import java.nio.charset.Charset
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import org.json.JSONObject
+
+/**
+ * Bridge between the Expo app and the mkxp-z engine activity.
+ *
+ * Games live in the app's external files folder, under "games/<name>/"
+ * (on the phone: Android/data/io.github.nelloascioneweb.retrodex/files/games),
+ * which can be filled from a PC over USB without extra permissions.
+ */
+class RetrodexEngineModule : Module() {
+  private var pendingPick: Promise? = null
+
+  /**
+   * Charset for zips made on Windows without the UTF-8 flag. CP850 (Western
+   * Europe) matches CP437 for lower-case accents and also gets the upper-case
+   * ones right (e.g. "GUÍA"); CP437 if the phone lacks it.
+   */
+  private val legacyZipCharset: Charset by lazy {
+    try {
+      Charset.forName("IBM850")
+    } catch (e: Exception) {
+      Charset.forName("IBM437")
+    }
+  }
+  private var pendingSaves: Pair<Promise, String>? = null
+  private var pendingCover: Pair<Promise, String>? = null
+
+  private class CountingStream(input: InputStream) : FilterInputStream(input) {
+    var count = 0L
+    override fun read(): Int = super.read().also { if (it >= 0) count++ }
+    override fun read(b: ByteArray, off: Int, len: Int): Int =
+      super.read(b, off, len).also { if (it > 0) count += it }
+  }
+
+  /** Folder that contains Game.ini: [dir] itself or a subfolder (max 3 levels). */
+  private fun findGameFolder(dir: File, depth: Int = 0): File? {
+    if (File(dir, "Game.ini").isFile) return dir
+    if (depth >= 3) return null
+    return dir.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }
+      ?.firstNotNullOfOrNull { findGameFolder(it, depth + 1) }
+  }
+
+  /** Streams a zip (from the system file picker) into [dest]. */
+  private fun extractZipStream(uri: Uri, dest: File, charset: java.nio.charset.Charset, size: Long, key: String) {
+    val resolver = context.contentResolver
+    val root = dest.canonicalFile
+    root.mkdirs()
+    val raw = resolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
+    val counting = CountingStream(raw.buffered(1024 * 1024))
+    ZipInputStream(counting, charset).use { zip ->
+      val buffer = ByteArray(256 * 1024)
+      var files = 0
+      var lastReport = 0L
+      while (true) {
+        val entry = zip.nextEntry ?: break
+        val name = entry.name.replace('\\', '/')
+        val out = File(root, name).canonicalFile
+        if (!out.path.startsWith(root.path + File.separator)) {
+          throw IOException("Invalid path in archive: $name")
+        }
+        if (entry.isDirectory) {
+          out.mkdirs()
+        } else {
+          out.parentFile?.mkdirs()
+          out.outputStream().use { output ->
+            while (true) {
+              val n = zip.read(buffer)
+              if (n < 0) break
+              output.write(buffer, 0, n)
+            }
+          }
+          files++
+        }
+        if (counting.count - lastReport > 8L * 1024 * 1024) {
+          lastReport = counting.count
+          sendEvent("onExtractProgress", mapOf("path" to key, "done" to counting.count.toDouble(), "total" to size.toDouble(), "files" to files))
+        }
+      }
+    }
+  }
+  private val context
+    get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  /** Folder for games copied by hand over USB (Android/data/<package>/files/games). */
+  private fun gamesDir(): File {
+    val base = context.getExternalFilesDir(null) ?: context.filesDir
+    return File(base, "games").apply { mkdirs() }
+  }
+
+  /**
+   * Folder for games imported by the app. Internal storage: always owned by the
+   * app (folders created from a PC inside Android/data can be unreadable).
+   */
+  private fun importedGamesDir(): File = File(context.filesDir, "games").apply { mkdirs() }
+
+  private fun readTitle(ini: File): String? = try {
+    ini.readLines(Charsets.UTF_8)
+      .map { it.trim().trimStart('﻿') }
+      .firstOrNull { it.startsWith("Title=", ignoreCase = true) }
+      ?.substringAfter('=')
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+  } catch (e: Exception) {
+    null
+  }
+
+  /**
+   * Picture to show as the game's cover, from Graphics/Titles: a poster or
+   * cover illustration if the game ships one (e.g. Re:Union's poster.png),
+   * then the title screen (a file named like "title"), otherwise the largest image.
+   * Null when the graphics are packed in an encrypted archive.
+   */
+  /** Folder with the cover art chosen or downloaded for a game (outside the game folder). */
+  private fun artDir(game: File): File = File(context.filesDir, "art/${game.name}")
+
+  private val artKinds = listOf("custom", "hero", "grid")
+
+  /** Newest art file of a kind ("custom", "hero", "grid"): names are <kind>-<time>.<ext>. */
+  private fun artFile(game: File, kind: String): File? =
+    artDir(game).listFiles()
+      ?.filter { it.isFile && it.name.startsWith("$kind-") && !it.name.endsWith(".part") }
+      ?.maxByOrNull { it.lastModified() }
+
+  private fun readArtInfo(game: File): JSONObject = try {
+    JSONObject(File(artDir(game), "art.json").readText(Charsets.UTF_8))
+  } catch (e: Exception) {
+    JSONObject()
+  }
+
+  /** Replaces the art of one kind with +source+ (copied), keeping a fresh name so image caches refresh. */
+  private fun storeArt(game: File, kind: String, ext: String, credit: String?, write: (File) -> Unit) {
+    val dir = artDir(game).apply { mkdirs() }
+    val safeExt = ext.lowercase().takeIf { it in setOf("png", "jpg", "jpeg", "webp", "gif") } ?: "png"
+    val tmp = File(dir, "$kind-${System.currentTimeMillis()}.$safeExt.part")
+    try {
+      write(tmp)
+      if (tmp.length() == 0L) throw IOException("Empty image")
+      dir.listFiles()?.filter { it.name.startsWith("$kind-") }?.forEach { it.delete() }
+      val dest = File(dir, tmp.name.removeSuffix(".part"))
+      if (!tmp.renameTo(dest)) throw IOException("Could not save $dest")
+      val info = readArtInfo(game)
+      if (credit.isNullOrEmpty()) info.remove("${kind}Credit") else info.put("${kind}Credit", credit)
+      File(dir, "art.json").writeText(info.toString(), Charsets.UTF_8)
+    } finally {
+      tmp.delete()
+    }
+  }
+
+  private fun findCover(game: File): String? {
+    val titles = File(game, "Graphics/Titles").takeIf { it.isDirectory }
+      ?: game.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("Graphics", true) }
+        ?.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("Titles", true) }
+      ?: return null
+    val images = titles.listFiles()
+      ?.filter { it.isFile && it.extension.lowercase() in setOf("png", "jpg", "jpeg", "bmp") }
+      ?: return null
+    val art = listOf("poster", "cover", "keyart", "key_art", "artwork")
+    return (art.firstNotNullOfOrNull { a -> images.firstOrNull { it.nameWithoutExtension.equals(a, true) } }
+      ?: images.firstOrNull { it.nameWithoutExtension.equals("title", true) }
+      ?: images.filter { it.nameWithoutExtension.contains("title", true) }.maxByOrNull { it.length() }
+      ?: images.maxByOrNull { it.length() })?.absolutePath
+  }
+
+  /**
+   * Extracts [zip] into [dest]. If the archive keeps the game inside a folder,
+   * that folder level is removed, so Game.ini always ends up in [dest].
+   * Existing files are overwritten (a half-finished copy gets completed).
+   */
+  private fun extractZip(zip: File, dest: File, onProgress: (Int, Int) -> Unit) {
+    try {
+      extractZip(zip, dest, Charsets.UTF_8, onProgress)
+    } catch (e: IllegalArgumentException) {
+      // Old Windows zips store non-UTF-8 file names (code page 437).
+      extractZip(zip, dest, legacyZipCharset, onProgress)
+    }
+  }
+
+  private fun extractZip(zip: File, dest: File, charset: Charset, onProgress: (Int, Int) -> Unit) {
+    ZipFile(zip, charset).use { zf ->
+      val entries = zf.entries().toList().filter { !it.isDirectory }
+      val names = entries.map { it.name.replace('\\', '/') }
+      val prefix = if (names.any { it.equals("Game.ini", ignoreCase = true) }) {
+        ""
+      } else {
+        names.filter { it.substringAfterLast('/').equals("Game.ini", ignoreCase = true) }
+          .minByOrNull { it.length }
+          ?.substringBeforeLast('/')
+          ?.plus("/")
+          ?: ""
+      }
+      val root = dest.canonicalFile
+      root.mkdirs()
+      val buffer = ByteArray(256 * 1024)
+      entries.forEachIndexed { index, entry ->
+        val name = names[index]
+        if (name.startsWith(prefix)) {
+          val out = File(root, name.removePrefix(prefix)).canonicalFile
+          if (!out.path.startsWith(root.path + File.separator)) {
+            throw IOException("Invalid path in archive: $name")
+          }
+          out.parentFile?.mkdirs()
+          zf.getInputStream(entry).use { input ->
+            out.outputStream().use { output ->
+              while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                output.write(buffer, 0, n)
+              }
+            }
+          }
+        }
+        if (index % 50 == 0 || index == entries.size - 1) onProgress(index + 1, entries.size)
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Archive inspection, patches and Android fixes (import flow, roadmap phase 4)
+  // ---------------------------------------------------------------------------
+
+  private data class ZipEntryInfo(val name: String, val size: Long)
+
+  /** Lists the entries of a picked zip, preferring the (fast) central directory. */
+  private fun zipEntries(uri: Uri): List<ZipEntryInfo> {
+    val resolver = context.contentResolver
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+      try {
+        resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+          ZipFile(File("/proc/self/fd/${pfd.fd}"), charset).use { zf ->
+            return zf.entries().toList().filter { !it.isDirectory }
+              .map { ZipEntryInfo(it.name.replace('\\', '/'), maxOf(it.size, 0L)) }
+          }
+        }
+      } catch (e: IllegalArgumentException) {
+        continue // file names not in this charset: try the next one
+      } catch (e: Exception) {
+        break // not seekable: fall back to reading the stream
+      }
+    }
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+      try {
+        val raw = resolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
+        ZipInputStream(raw.buffered(1024 * 1024), charset).use { zip ->
+          val list = mutableListOf<ZipEntryInfo>()
+          while (true) {
+            val entry = zip.nextEntry ?: break
+            if (!entry.isDirectory) list.add(ZipEntryInfo(entry.name.replace('\\', '/'), maxOf(entry.size, 0L)))
+          }
+          return list
+        }
+      } catch (e: IllegalArgumentException) {
+        continue
+      }
+    }
+    throw IOException("Cannot read the archive")
+  }
+
+  private val gameMarkers = setOf("game.rgssad", "game.rgss2a", "game.rgss3a")
+
+  /** "game", "mvmz" (RPG Maker MV/MZ, not supported) or "files" (anything else, e.g. a patch). */
+  private fun classify(names: List<String>): String {
+    val lower = names.map { it.lowercase() }
+    val base = lower.map { it.substringAfterLast('/') }
+    if (lower.any { it.endsWith("js/rmmz_core.js") || it.endsWith("js/rpg_core.js") || it.startsWith("www/") || it.contains("/www/js/") }) return "mvmz"
+    val hasIni = base.any { it == "game.ini" }
+    val hasScripts = lower.any { it.endsWith("data/scripts.rxdata") || it.endsWith("data/scripts.rvdata") || it.endsWith("data/scripts.rvdata2") }
+    val hasArchive = base.any { it in gameMarkers }
+    if (hasIni && (hasScripts || hasArchive)) return "game"
+    // An installer whose data Retrodex can apply itself (see AdaptivePatch).
+    if (AdaptivePatch.dataPrefix(names) != null) return "files"
+    // Any other Windows installer (e.g. a .bat + a PowerShell script)
+    // instead of files to copy: it can't be run on the phone.
+    val hasInstaller = base.any { it.endsWith(".bat") || it.endsWith(".ps1") || it.endsWith(".cmd") || it.endsWith(".exe") }
+    val top = setOf("data", "graphics", "audio", "fonts", "plugins")
+    val hasGameFolders = lower.any { n -> n.split('/').dropLast(1).any { it in top } }
+    return if (hasInstaller && !hasGameFolders) "installer" else "files"
+  }
+
+  /**
+   * Runs [block], turning errors from a truncated or damaged zip (typically a
+   * file chosen while it was still downloading) into ERR_ZIP_INCOMPLETE, so
+   * the app can explain it in plain words.
+   */
+  private fun <T> zipErrors(block: () -> T): T = try {
+    block()
+  } catch (e: CodedException) {
+    throw e
+  } catch (e: java.util.zip.ZipException) {
+    throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Damaged zip", e)
+  } catch (e: java.io.EOFException) {
+    throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
+  }
+
+  /** Language of a translation patch from the archive and readme names (e.g. "ITA"). */
+  private fun guessLanguage(archiveName: String, names: List<String>): String? {
+    val words = (listOf(archiveName) + names.map { it.substringAfterLast('/') })
+      .joinToString(" ").lowercase()
+    val rules = listOf(
+      "ITA" to listOf("ita", "italian", "italiano", "leggimi", "traduzione"),
+      "ESP" to listOf("esp", "spa", "spanish", "espanol", "español", "leeme", "léeme", "traduccion", "traducción"),
+      "FRA" to listOf("fra", "fre", "french", "francais", "français", "lisezmoi", "lisez-moi"),
+      "DEU" to listOf("deu", "ger", "german", "deutsch", "liesmich"),
+      "POR" to listOf("por", "ptbr", "pt-br", "portuguese", "portugues", "português", "leia-me", "leiame"),
+    )
+    for ((code, keys) in rules) {
+      if (keys.any { k -> Regex("(^|[^a-zà-ü])" + Regex.escape(k) + "($|[^a-zà-ü])").containsMatchIn(words) }) return code
+    }
+    return null
+  }
+
+  /** Patch author from names like "Re Union ITA by itsDEEZ.zip". */
+  private fun guessAuthor(archiveName: String): String? =
+    Regex("(?i)(?:^|[ _.-])(?:by|di|por|par|von)[ _]+([A-Za-z0-9][A-Za-z0-9_.-]{1,30})")
+      .find(archiveName.substringBeforeLast('.'))?.groupValues?.get(1)?.trimEnd('.', '_', '-')
+
+  /**
+   * Folder inside the patch that corresponds to the game folder: the prefix
+   * whose files best match the game's top-level entries (Data, Graphics…).
+   */
+  private fun patchRoot(names: List<String>, game: File): String {
+    val top = (game.list() ?: emptyArray()).map { it.lowercase() }.toSet() +
+      setOf("data", "graphics", "audio", "fonts", "plugins", "game.ini")
+    val prefixes = names.flatMap { n ->
+      val parts = n.split('/').dropLast(1)
+      (0..parts.size).map { i -> parts.take(i).joinToString("") { "$it/" } }
+    }.toSet()
+    return prefixes.maxByOrNull { prefix ->
+      names.count { it.startsWith(prefix) && it.removePrefix(prefix).substringBefore('/').lowercase() in top } * 1000 -
+        prefix.length
+    } ?: ""
+  }
+
+  /**
+   * A patch shipped as a Windows installer that adapts the translation to the
+   * player's game version (see [AdaptivePatch]): extracts its data folder to
+   * the cache, runs the same steps as the installer, then removes the copy.
+   */
+  private fun applyAdaptivePatch(uri: Uri, uriString: String, name: String, size: Double, game: File, names: List<String>, prefix: String): Int {
+    val work = File(context.cacheDir, "adaptive-patch").canonicalFile
+    work.deleteRecursively()
+    work.mkdirs()
+    try {
+      for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+        try {
+          val raw = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
+          val counting = CountingStream(raw.buffered(1024 * 1024))
+          ZipInputStream(counting, charset).use { zip ->
+            val buffer = ByteArray(256 * 1024)
+            var lastReport = 0L
+            while (true) {
+              val entry = zip.nextEntry ?: break
+              val entryName = entry.name.replace('\\', '/')
+              if (entry.isDirectory || !entryName.startsWith(prefix)) continue
+              val out = File(work, entryName.removePrefix(prefix)).canonicalFile
+              if (!out.path.startsWith(work.path + File.separator)) throw IOException("Invalid path in archive: $entryName")
+              out.parentFile?.mkdirs()
+              out.outputStream().use { output ->
+                while (true) {
+                  val n = zip.read(buffer)
+                  if (n < 0) break
+                  output.write(buffer, 0, n)
+                }
+              }
+              if (counting.count - lastReport > 2L * 1024 * 1024) {
+                lastReport = counting.count
+                // the extraction is the first half of the bar, adapting the game the second
+                sendEvent("onExtractProgress", mapOf("path" to uriString, "done" to counting.count / 2.0, "total" to size, "files" to 0))
+              }
+            }
+          }
+          break
+        } catch (e: IllegalArgumentException) {
+          work.deleteRecursively()
+          work.mkdirs()
+          continue
+        } catch (e: java.util.zip.ZipException) {
+          throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Damaged zip", e)
+        } catch (e: java.io.EOFException) {
+          throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
+        }
+      }
+      val steps = listOf("scripts", "messages", "maps", "pictures", "writing")
+      val cache = mutableMapOf<File, Map<String, String>>()
+      val result = try {
+        AdaptivePatch(game, work, { resolveCaseInsensitive(game, it, cache) }) { step ->
+          val i = steps.indexOf(step)
+          if (i >= 0) {
+            sendEvent("onExtractProgress", mapOf("path" to uriString, "done" to size * (0.5 + 0.5 * (i + 1) / (steps.size + 1)), "total" to size, "files" to 0))
+          }
+        }.install()
+      } catch (e: AdaptivePatch.Stop) {
+        throw CodedException(e.code, e.message ?: e.code, e)
+      }
+      sendEvent("onExtractProgress", mapOf("path" to uriString, "done" to size, "total" to size, "files" to result.filesChanged))
+      prepareForAndroid(game)
+      writeMeta(game) { meta ->
+        meta.put("patchName", name).put("patchFiles", result.filesChanged).put("patchedAt", System.currentTimeMillis())
+          .put("patchUnknownSentences", result.unknownSentences).put("patchNotes", result.notes)
+        guessLanguage(name, names)?.let { meta.put("patchLanguage", it) } ?: meta.remove("patchLanguage")
+        guessAuthor(name)?.let { meta.put("patchAuthor", it) } ?: meta.remove("patchAuthor")
+      }
+      Log.i("Retrodex", "Adaptive patch $name: version=${result.version} ready=${result.readyFiles} files=${result.filesChanged} unknown=${result.unknownSentences} notes=${result.notes}")
+      return result.filesChanged
+    } finally {
+      work.deleteRecursively()
+    }
+  }
+
+  /** Resolves [relative] inside [root], reusing existing files/folders whatever their letter case. */
+  private fun resolveCaseInsensitive(root: File, relative: String, cache: MutableMap<File, Map<String, String>>): File {
+    var dir = root
+    val parts = relative.split('/').filter { it.isNotEmpty() && it != "." }
+    for (part in parts) {
+      val children = cache.getOrPut(dir) {
+        (dir.list() ?: emptyArray()).associateBy { it.lowercase() }
+      }
+      val existing = children[part.lowercase()]
+      val next = File(dir, existing ?: part)
+      if (existing == null && dir.isDirectory) cache.remove(dir)
+      dir = next
+    }
+    return dir
+  }
+
+  /**
+   * Copies error logs written by a game (e.g. Essentials' traceback.log or
+   * errorlog.txt) to Android/data/<package>/files/logs/<game folder>/, which
+   * can be read over USB, unlike the app's internal storage in release builds.
+   */
+  private fun publishLogs(game: File) {
+    try {
+      val external = context.getExternalFilesDir(null) ?: return
+      val sources = listOf(game, MainActivity.saveDirFor(context, game.absolutePath))
+        .flatMap { it.listFiles()?.toList() ?: emptyList() }
+        .filter { f ->
+          f.isFile && f.length() < 4L * 1024 * 1024 &&
+            (f.extension.equals("log", true) || f.name.lowercase().startsWith("errorlog"))
+        }
+      if (sources.isEmpty()) return
+      val out = File(File(external, "logs"), game.name).apply { mkdirs() }
+      for (src in sources) {
+        val dest = File(out, src.name)
+        if (!dest.exists() || dest.lastModified() < src.lastModified()) {
+          src.copyTo(dest, overwrite = true)
+          dest.setLastModified(src.lastModified())
+        }
+      }
+    } catch (e: Exception) {
+      // Logs are a debugging aid only.
+    }
+  }
+
+  private fun metaFile(game: File) = File(game, "retrodex.json")
+
+  private fun readMeta(game: File): JSONObject = try {
+    JSONObject(metaFile(game).readText())
+  } catch (e: Exception) {
+    JSONObject()
+  }
+
+  private fun writeMeta(game: File, update: (JSONObject) -> Unit) {
+    val meta = readMeta(game)
+    update(meta)
+    metaFile(game).writeText(meta.toString(2))
+  }
+
+  /**
+   * Android fixes applied after every import or patch. Windows-only code is
+   * handled at run time by the preloaded Win32API emulation; here only the
+   * plugin updater is turned off (it would try to download updates).
+   */
+  private fun prepareForAndroid(game: File) {
+    game.walkTopDown().maxDepth(3)
+      .filter { it.isFile && it.nameWithoutExtension.equals("pu_config", true) && it.length() < 256 * 1024 }
+      .forEach { cfg ->
+        try {
+          val text = cfg.readText(Charsets.UTF_8)
+          val fixed = text
+            .replace(Regex("(?m)^(\\s*VERSION_PASTEBIN\\s*=).*$"), "$1")
+            .replace(Regex("(?m)^(\\s*FORCE_VERSION_CHECK\\s*=).*$"), "$1false")
+          if (fixed != text) cfg.writeText(fixed, Charsets.UTF_8)
+        } catch (e: Exception) {
+          // Not a text file we understand: leave it alone.
+        }
+      }
+  }
+
+  override fun definition() = ModuleDefinition {
+    Name("RetrodexEngine")
+
+    Events("onExtractProgress")
+
+    // Opens the system file picker for a .zip; resolves with {uri, name, size} or null.
+    AsyncFunction("pickZip") { promise: Promise ->
+      if (pendingPick != null) {
+        promise.reject("ERR_PICK_PENDING", "A file picker is already open", null)
+        return@AsyncFunction
+      }
+      val activity = appContext.currentActivity ?: throw Exceptions.MissingActivity()
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("*/*")
+        .putExtra(
+          Intent.EXTRA_MIME_TYPES,
+          arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+        )
+      pendingPick = promise
+      activity.startActivityForResult(intent, PICK_ZIP_REQUEST)
+    }
+
+    Function("canManageSaves") { true }
+
+    // Copies the player's saves into a folder chosen by the user. Resolves with
+    // { exported: names }, or null if the picker was cancelled.
+    AsyncFunction("exportSaves") { gamePath: String, promise: Promise ->
+      startSavesPicker(promise, gamePath, EXPORT_SAVES_REQUEST, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE))
+    }
+
+    // Copies save files chosen by the user (e.g. Game.rxdata from a PC) into
+    // the game. Resolves with { imported, skipped } names, or null if cancelled.
+    AsyncFunction("importSaves") { gamePath: String, promise: Promise ->
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("*/*")
+        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+      startSavesPicker(promise, gamePath, IMPORT_SAVES_REQUEST, intent)
+    }
+
+    OnActivityResult { _, payload ->
+      if (payload.requestCode == PICK_COVER_REQUEST) {
+        val (promise, gamePath) = pendingCover ?: return@OnActivityResult
+        pendingCover = null
+        val uri = payload.data?.data
+        if (payload.resultCode != Activity.RESULT_OK || uri == null) {
+          promise.resolve(null)
+          return@OnActivityResult
+        }
+        try {
+          val game = File(gamePath)
+          val type = context.contentResolver.getType(uri) ?: "image/png"
+          val ext = type.substringAfter('/').let { if (it == "jpeg") "jpg" else it }
+          storeArt(game, "custom", ext, null) { out ->
+            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read the picture")
+            input.use { i -> out.outputStream().use { i.copyTo(it) } }
+          }
+          promise.resolve(artFile(game, "custom")?.absolutePath)
+        } catch (e: Exception) {
+          promise.reject("ERR_COVER", e.message ?: "Could not save the picture", e)
+        }
+        return@OnActivityResult
+      }
+      if (payload.requestCode == EXPORT_SAVES_REQUEST || payload.requestCode == IMPORT_SAVES_REQUEST) {
+        val (promise, gamePath) = pendingSaves ?: return@OnActivityResult
+        pendingSaves = null
+        val game = File(gamePath)
+        val data = payload.data
+        try {
+          if (payload.requestCode == EXPORT_SAVES_REQUEST) {
+            val tree = data?.data
+            if (payload.resultCode != Activity.RESULT_OK || tree == null) {
+              promise.resolve(null)
+            } else {
+              val saves = SaveTransfer.findUserSaves(MainActivity.saveDirFor(context, game.absolutePath), game)
+              promise.resolve(mapOf("exported" to SaveTransfer.exportFiles(context, tree, saves)))
+            }
+          } else {
+            val uris = mutableListOf<Uri>()
+            data?.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
+            if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+            if (payload.resultCode != Activity.RESULT_OK || uris.isEmpty()) {
+              promise.resolve(null)
+            } else {
+              val dir = MainActivity.saveDirFor(context, game.absolutePath)
+              val result = SaveTransfer.importUserSaves(context, uris, dir, game)
+              promise.resolve(mapOf("imported" to result.imported, "skipped" to result.skipped))
+            }
+          }
+        } catch (e: Exception) {
+          promise.reject("ERR_SAVES", e.message ?: "Save transfer failed", e)
+        }
+        return@OnActivityResult
+      }
+      if (payload.requestCode != PICK_ZIP_REQUEST) return@OnActivityResult
+      val promise = pendingPick ?: return@OnActivityResult
+      pendingPick = null
+      val uri = payload.data?.data
+      if (payload.resultCode != Activity.RESULT_OK || uri == null) {
+        promise.resolve(null)
+        return@OnActivityResult
+      }
+      var name = "game.zip"
+      var size = 0L
+      context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+          val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          val sz = c.getColumnIndex(OpenableColumns.SIZE)
+          if (n >= 0) name = c.getString(n) ?: name
+          if (sz >= 0 && !c.isNull(sz)) size = c.getLong(sz)
+        }
+      }
+      promise.resolve(mapOf("uri" to uri.toString(), "name" to name, "size" to size.toDouble()))
+    }
+
+    // Extracts a picked zip into games/<zip name>/; resolves with the game folder path.
+    AsyncFunction("importZip") { uriString: String, name: String, size: Double ->
+      val uri = Uri.parse(uriString)
+      val folderName = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 ._-]"), "_").trim().ifEmpty { "game" }
+      val dest = File(importedGamesDir(), folderName)
+      val existed = dest.exists()
+      try {
+        zipErrors {
+          try {
+            extractZipStream(uri, dest, Charsets.UTF_8, size.toLong(), uriString)
+          } catch (e: IllegalArgumentException) {
+            extractZipStream(uri, dest, legacyZipCharset, size.toLong(), uriString)
+          }
+        }
+      } catch (e: Exception) {
+        // Don't leave half a game behind (only if this import created it).
+        if (!existed) dest.deleteRecursively()
+        throw e
+      }
+      val game = findGameFolder(dest) ?: run {
+        if (!existed) dest.deleteRecursively()
+        throw CodedException("ERR_NOT_A_GAME", "Game.ini not found in the archive", null)
+      }
+      prepareForAndroid(game)
+      writeMeta(game) { it.put("source", name).put("importedAt", System.currentTimeMillis()) }
+      game.absolutePath
+    }
+
+    // Reads only the archive index: what it contains, without extracting.
+    AsyncFunction("inspectZip") { uriString: String, name: String ->
+      val names = zipErrors { zipEntries(Uri.parse(uriString)) }
+      val list = names.map { it.name }
+      mapOf(
+        "kind" to classify(list),
+        "files" to list.size,
+        "bytes" to names.sumOf { it.size }.toDouble(),
+        "language" to guessLanguage(name, list),
+        "author" to guessAuthor(name)
+      )
+    }
+
+    // Extracts a translation patch over an installed game, replacing files
+    // with the same path whatever their letter case. Resolves with the number
+    // of files written.
+    AsyncFunction("applyPatch") { uriString: String, name: String, size: Double, gamePath: String ->
+      val uri = Uri.parse(uriString)
+      val game = File(gamePath).canonicalFile
+      if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
+      val names = zipErrors { zipEntries(uri) }.map { it.name }
+      AdaptivePatch.dataPrefix(names)?.let { prefix ->
+        return@AsyncFunction applyAdaptivePatch(uri, uriString, name, size, game, names, prefix)
+      }
+      if (classify(names) == "installer") {
+        throw CodedException("ERR_PATCH_INSTALLER", "The patch is a Windows installer", null)
+      }
+      val prefix = patchRoot(names, game)
+      val cache = mutableMapOf<File, Map<String, String>>()
+      var written = 0
+      for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+        try {
+          val raw = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
+          val counting = CountingStream(raw.buffered(1024 * 1024))
+          ZipInputStream(counting, charset).use { zip ->
+            val buffer = ByteArray(256 * 1024)
+            var lastReport = 0L
+            written = 0
+            while (true) {
+              val entry = zip.nextEntry ?: break
+              val entryName = entry.name.replace('\\', '/')
+              if (entry.isDirectory || !entryName.startsWith(prefix)) continue
+              val relative = entryName.removePrefix(prefix)
+              if (relative.isEmpty()) continue
+              val out = resolveCaseInsensitive(game, relative, cache).canonicalFile
+              if (!out.path.startsWith(game.path + File.separator)) {
+                throw IOException("Invalid path in archive: $entryName")
+              }
+              out.parentFile?.mkdirs()
+              out.outputStream().use { output ->
+                while (true) {
+                  val n = zip.read(buffer)
+                  if (n < 0) break
+                  output.write(buffer, 0, n)
+                }
+              }
+              written++
+              if (counting.count - lastReport > 4L * 1024 * 1024) {
+                lastReport = counting.count
+                sendEvent("onExtractProgress", mapOf("path" to uriString, "done" to counting.count.toDouble(), "total" to size, "files" to written))
+              }
+            }
+          }
+          break
+        } catch (e: IllegalArgumentException) {
+          continue
+        } catch (e: java.util.zip.ZipException) {
+          throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Damaged zip", e)
+        } catch (e: java.io.EOFException) {
+          throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
+        }
+      }
+      prepareForAndroid(game)
+      writeMeta(game) { meta ->
+        meta.put("patchName", name).put("patchFiles", written).put("patchedAt", System.currentTimeMillis())
+        guessLanguage(name, names)?.let { meta.put("patchLanguage", it) } ?: meta.remove("patchLanguage")
+        guessAuthor(name)?.let { meta.put("patchAuthor", it) } ?: meta.remove("patchAuthor")
+      }
+      written
+    }
+
+    Function("listArchives") {
+      val archives: List<Map<String, Any>> = gamesDir().listFiles()
+        ?.filter { it.isFile && it.name.endsWith(".zip", ignoreCase = true) }
+        ?.sortedBy { it.name.lowercase() }
+        ?.map { mapOf("name" to it.name, "path" to it.absolutePath, "size" to it.length().toDouble()) }
+        ?: emptyList()
+      archives
+    }
+
+    // Extracts games/<name>.zip into games/<name>/ and deletes the zip on success.
+    AsyncFunction("extractArchive") { path: String ->
+      val zip = File(path)
+      if (!zip.isFile) throw IllegalArgumentException("File not found: $path")
+      val dest = File(zip.parentFile, zip.name.substringBeforeLast('.'))
+      extractZip(zip, dest) { done, total ->
+        sendEvent("onExtractProgress", mapOf("path" to path, "done" to done, "total" to total))
+      }
+      if (!File(dest, "Game.ini").isFile) {
+        throw IOException("Game.ini not found in the archive")
+      }
+      zip.delete()
+      dest.absolutePath
+    }
+
+    Function("getGamesDirectory") {
+      gamesDir().absolutePath
+    }
+
+    Function("isEngineInstalled") {
+      File(context.applicationInfo.nativeLibraryDir, "libmkxp-z.so").exists()
+    }
+
+    Function("listGames") {
+      val games: List<Map<String, String>> = listOf(importedGamesDir(), gamesDir())
+        .flatMap { it.listFiles()?.toList() ?: emptyList() }
+        .filter { it.isDirectory }
+        .sortedBy { it.name.lowercase() }
+        .mapNotNull { findGameFolder(it) }
+        .map { dir ->
+          publishLogs(dir)
+          val meta = readMeta(dir)
+          mapOf(
+            "folder" to dir.name,
+            "path" to dir.absolutePath,
+            "title" to (readTitle(File(dir, "Game.ini")) ?: dir.name)
+          ) + (findCover(dir)?.let { mapOf("cover" to it) } ?: emptyMap()) +
+            artKinds.mapNotNull { k -> artFile(dir, k)?.let { "${k}Art" to it.absolutePath } }.toMap() +
+            readArtInfo(dir).let { info ->
+              listOf("heroCredit", "gridCredit").filter { info.optString(it).isNotEmpty() }
+                .associateWith { info.optString(it) }
+            } +
+            listOf("patchLanguage", "patchAuthor")
+              .filter { meta.optString(it).isNotEmpty() }
+              .associateWith { meta.optString(it) }
+        }
+      games
+    }
+
+    // Deletes an installed game: its top folder inside one of the games folders.
+    // Refuses any path outside them.
+    AsyncFunction("deleteGame") { path: String ->
+      val target = File(path).canonicalFile
+      val top = listOf(importedGamesDir(), gamesDir()).map { it.canonicalFile }
+        .firstNotNullOfOrNull { root ->
+          generateSequence(target) { it.parentFile }.firstOrNull { it.parentFile == root }
+        } ?: throw IllegalArgumentException("Not an installed game: $path")
+      MainActivity.saveDirFor(context, top.absolutePath).deleteRecursively()
+      artDir(top).deleteRecursively()
+      if (!top.deleteRecursively()) throw IOException("Could not delete $top")
+    }
+
+    Function("canManageArt") { true }
+
+    // Downloads a cover image (e.g. from SteamGridDB) for a game: kind "hero"
+    // (wide, for the featured game) or "grid" (for the cartridges).
+    AsyncFunction("downloadArt") { gamePath: String, kind: String, url: String, credit: String? ->
+      if (kind != "hero" && kind != "grid") throw IllegalArgumentException("Unknown art kind: $kind")
+      if (!url.startsWith("https://")) throw IllegalArgumentException("Only https images")
+      val game = File(gamePath)
+      if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
+      val ext = url.substringBefore('?').substringAfterLast('.', "png")
+      storeArt(game, kind, ext, credit) { out ->
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.setRequestProperty("User-Agent", "Retrodex")
+        try {
+          if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+          conn.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+        } finally {
+          conn.disconnect()
+        }
+      }
+      artFile(game, kind)?.absolutePath
+    }
+
+    // Lets the user pick a picture from the phone as the game's cover.
+    AsyncFunction("pickCover") { gamePath: String, promise: Promise ->
+      if (!File(gamePath, "Game.ini").isFile) {
+        promise.reject("ERR_NO_GAME", "Game.ini not found in $gamePath", null)
+        return@AsyncFunction
+      }
+      if (pendingCover != null) {
+        promise.reject("ERR_PICK_PENDING", "A file picker is already open", null)
+        return@AsyncFunction
+      }
+      val activity = appContext.currentActivity ?: throw Exceptions.MissingActivity()
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("image/*")
+      pendingCover = promise to gamePath
+      activity.startActivityForResult(intent, PICK_COVER_REQUEST)
+    }
+
+    // Removes the art of one kind ("custom", "hero", "grid") or all of it ("all").
+    AsyncFunction("clearArt") { gamePath: String, kind: String ->
+      val dir = artDir(File(gamePath))
+      if (kind == "all") dir.deleteRecursively()
+      else dir.listFiles()?.filter { it.name.startsWith("$kind-") }?.forEach { it.delete() }
+      Unit
+    }
+
+    Function("launchGame") { path: String ->
+      val dir = File(path)
+      if (!File(dir, "Game.ini").isFile) {
+        throw IllegalArgumentException("Game.ini not found in $path")
+      }
+      val intent = Intent(context, MainActivity::class.java)
+        .putExtra(MainActivity.EXTRA_GAME_PATH, dir.absolutePath)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(intent)
+    }
+  }
+
+  private fun startSavesPicker(promise: Promise, gamePath: String, request: Int, intent: Intent) {
+    if (pendingSaves != null) {
+      promise.reject("ERR_PICK_PENDING", "A file picker is already open", null)
+      return
+    }
+    if (!File(gamePath, "Game.ini").isFile) {
+      promise.reject("ERR_NO_GAME", "Game.ini not found in $gamePath", null)
+      return
+    }
+    val activity = appContext.currentActivity ?: throw Exceptions.MissingActivity()
+    pendingSaves = promise to gamePath
+    activity.startActivityForResult(intent, request)
+  }
+
+  companion object {
+    private const val PICK_ZIP_REQUEST = 0x52444558 and 0xFFFF
+    private const val EXPORT_SAVES_REQUEST = PICK_ZIP_REQUEST + 1
+    private const val IMPORT_SAVES_REQUEST = PICK_ZIP_REQUEST + 2
+    private const val PICK_COVER_REQUEST = PICK_ZIP_REQUEST + 3
+  }
+}

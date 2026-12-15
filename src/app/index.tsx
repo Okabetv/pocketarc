@@ -1,33 +1,483 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import {
+  canDeleteGames,
+  canManageArt,
+  canManageSaves,
+  clearArt,
+  deleteGame,
+  exportSaves,
+  extractArchive,
+  importSaves,
+  isEngineAvailable,
+  launchGame,
+  listArchives,
+  listGames,
+  pickCover,
+  type GameArchive,
+  type InstalledGame,
+} from '../../modules/retrodex-engine';
 import { Button } from '@/components/button';
+import { Card } from '@/components/card';
+import { ActionSheet, type SheetAction } from '@/components/action-sheet';
+import { Badge } from '@/components/badge';
+import { Cartridge } from '@/components/cartridge';
+import { GameCover } from '@/components/game-cover';
+import { ProgressBar } from '@/components/progress-bar';
 import { Screen } from '@/components/screen';
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
+import {
+  cartridgeCover,
+  fetchMissingArt,
+  heroCover,
+  heroCredit,
+  nextArt,
+  onlineArtAvailable,
+} from '@/lib/cover-art';
+import { guessLanguage } from '@/lib/game-language';
+import {
+  addPlayTime,
+  daysAgo,
+  loadPlayHistory,
+  markPlayed,
+  playTime,
+  type PlayHistory,
+} from '@/lib/play-history';
 
 export default function LibraryScreen() {
   const { t } = useTranslation();
+  const [games, setGames] = useState<InstalledGame[]>([]);
+  const [archives, setArchives] = useState<GameArchive[]>([]);
+  const [extracting, setExtracting] = useState<{
+    path: string;
+    name?: string;
+    done: number;
+    total: number;
+  } | null>(null);
+  const [history, setHistory] = useState<PlayHistory>({});
+  const engine = isEngineAvailable();
 
-  // The game list arrives with the import flow (roadmap phase 4).
+  // Game currently open in the engine. The engine is another Android screen:
+  // Retrodex goes to the background while it runs and comes back when the
+  // player exits, which is when the session time is added.
+  const session = useRef<{ path: string; start: number; left: boolean } | null>(null);
+
+  useEffect(() => {
+    loadPlayHistory().then(setHistory);
+    const sub = AppState.addEventListener('change', (state) => {
+      const current = session.current;
+      if (!current) return;
+      if (state === 'background') current.left = true;
+      else if (state === 'active' && current.left) {
+        session.current = null;
+        addPlayTime(current.path, current.start).then(setHistory);
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  const refresh = useCallback(() => {
+    const list = engine ? listGames() : [];
+    setGames(list);
+    setArchives(engine ? listArchives() : []);
+    // Download covers for new games in the background, then show them.
+    fetchMissingArt(list)
+      .then((changed) => changed && setGames(listGames()))
+      .catch(() => {});
+  }, [engine]);
+
+  const extract = async (archive: GameArchive) => {
+    setExtracting({ path: archive.path, done: 0, total: 0 });
+    try {
+      await extractArchive(archive.path, (done, total) =>
+        setExtracting({ path: archive.path, done, total })
+      );
+    } catch (e) {
+      Alert.alert(t('library.extractError', { message: (e as Error).message }));
+    } finally {
+      setExtracting(null);
+      refresh();
+    }
+  };
+
+  useFocusEffect(refresh);
+
+  const play = (game: InstalledGame) => {
+    try {
+      launchGame(game.path);
+      session.current = startSession(game.path);
+      markPlayed(game.path, session.current.start).then(setHistory);
+    } catch (e) {
+      Alert.alert(t('library.launchError', { message: (e as Error).message }));
+    }
+  };
+
+  // Game whose options menu is open.
+  const [optionsFor, setOptionsFor] = useState<InstalledGame | null>(null);
+
+  const showOptions = (game: InstalledGame) => {
+    if (canDeleteGames()) setOptionsFor(game);
+  };
+
+  const optionActions = (game: InstalledGame): SheetAction[] => [
+    ...(canManageSaves()
+      ? [
+          { label: t('library.exportSaves'), onPress: () => saveExport(game) },
+          { label: t('library.importSaves'), onPress: () => saveImport(game) },
+        ]
+      : []),
+    ...(canManageArt()
+      ? [
+          { label: t('library.coverPick'), onPress: () => changeCover(game, 'pick') },
+          ...(onlineArtAvailable()
+            ? [{ label: t('library.coverNext'), onPress: () => changeCover(game, 'next') }]
+            : []),
+          ...(game.customArt
+            ? [{ label: t('library.coverReset'), onPress: () => changeCover(game, 'reset') }]
+            : []),
+        ]
+      : []),
+    { label: t('library.deleteGame'), destructive: true, onPress: () => confirmDelete(game) },
+  ];
+
+  const changeCover = async (game: InstalledGame, how: 'pick' | 'next' | 'reset') => {
+    try {
+      if (how === 'pick') await pickCover(game.path);
+      else if (how === 'reset') await clearArt(game.path, 'custom');
+      else {
+        // The online cover only shows if the user has not chosen their own.
+        if (game.customArt) await clearArt(game.path, 'custom');
+        if (!(await nextArt(game))) Alert.alert(t('library.coverNone'));
+      }
+    } catch (e) {
+      Alert.alert(t('library.coverError', { message: (e as Error).message }));
+    }
+    setGames(listGames());
+  };
+
+  const saveExport = async (game: InstalledGame) => {
+    try {
+      const result = await exportSaves(game.path);
+      if (!result) return;
+      Alert.alert(
+        result.exported.length ? t('library.exportDone') : t('library.exportNone'),
+        result.exported.join('\n') || undefined
+      );
+    } catch (e) {
+      Alert.alert(t('library.savesError', { message: (e as Error).message }));
+    }
+  };
+
+  const saveImport = async (game: InstalledGame) => {
+    try {
+      const result = await importSaves(game.path);
+      if (!result) return;
+      const lines = [
+        ...result.imported.map((name) => `✓ ${name}`),
+        ...result.skipped.map((name) => `✗ ${name}`),
+      ];
+      Alert.alert(
+        result.imported.length
+          ? t('library.importDone', { count: result.imported.length })
+          : t('library.importNone'),
+        [lines.join('\n'), result.imported.length ? t('library.importHint') : '']
+          .filter(Boolean)
+          .join('\n\n')
+      );
+    } catch (e) {
+      Alert.alert(t('library.savesError', { message: (e as Error).message }));
+    }
+  };
+
+  const confirmDelete = (game: InstalledGame) => {
+    Alert.alert(t('library.deleteTitle', { title: game.title }), t('library.deleteBody'), [
+      { text: t('library.cancel'), style: 'cancel' },
+      {
+        text: t('library.deleteGame'),
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteGame(game.path);
+          } catch (e) {
+            Alert.alert(t('library.deleteError', { message: (e as Error).message }));
+          }
+          refresh();
+        },
+      },
+    ]);
+  };
+
+  // Most recently played first; games never played keep alphabetical order.
+  const sorted = [...games].sort((a, b) => (history[b.path]?.last ?? 0) - (history[a.path]?.last ?? 0));
+  const [featured, ...others] = sorted;
+
+  const lastPlayedText = (game: InstalledGame) => {
+    const stats = history[game.path];
+    if (!stats?.last) return t('library.neverPlayed');
+    const days = daysAgo(stats.last);
+    if (days <= 0) return t('library.playedToday');
+    if (days === 1) return t('library.playedYesterday');
+    return t('library.playedDaysAgo', { count: days });
+  };
+
+  const playTimeText = (game: InstalledGame) => {
+    const time = playTime(history[game.path]?.totalMs ?? 0);
+    if (!time) return null;
+    return time.hours ? t('library.playTimeHours', time) : t('library.playTimeMinutes', time);
+  };
+
+  const heroMeta = (game: InstalledGame) =>
+    [
+      game.patchAuthor && t('library.patchBy', { author: game.patchAuthor }),
+      lastPlayedText(game),
+      playTimeText(game),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
   return (
-    <Screen title={t('library.title')}>
-      <View style={styles.empty}>
-        <Image
-          source={require('@/assets/images/logo-rounded.png')}
-          style={styles.logo}
-          accessibilityIgnoresInvertColors
+    <Screen
+      title={t('library.title')}
+      headerRight={
+        games.length > 0 && (
+          <Text style={styles.counter}>{t('library.gameCount', { count: games.length })}</Text>
+        )
+      }>
+      {featured && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${t('library.continue')} ${featured.title}`}
+          disabled={extracting !== null}
+          onPress={() => play(featured)}
+          onLongPress={() => showOptions(featured)}
+          style={({ pressed }) => [styles.hero, pressed && styles.heroPressed]}>
+          <GameCover uri={heroCover(featured)} seed={featured.title} style={styles.heroCover} />
+          {!!heroCredit(featured) && (
+            <Text style={styles.heroCredit} numberOfLines={1}>
+              {t('library.coverCredit', { credit: heroCredit(featured) })}
+            </Text>
+          )}
+          <View style={styles.heroShade} pointerEvents="none">
+            {SHADE.map((opacity, i) => (
+              <View key={i} style={[styles.heroShadeStep, { opacity }]} />
+            ))}
+          </View>
+          <View style={styles.heroText}>
+            <Text style={styles.heroKicker}>
+              {history[featured.path]?.last ? t('library.lastSession') : t('library.readyToPlay')}
+            </Text>
+            <Text style={styles.heroTitle} numberOfLines={2}>
+              {featured.title}
+            </Text>
+            <View style={styles.heroMetaRow}>
+              <LanguageBadge game={featured} />
+              <Text style={styles.heroMeta} numberOfLines={2}>
+                {heroMeta(featured)}
+              </Text>
+            </View>
+            <View style={styles.heroActions}>
+              <View style={styles.continueButton}>
+                <Text style={styles.continueLabel}>
+                  ▶ {history[featured.path]?.last ? t('library.continue') : t('library.play').toUpperCase()}
+                </Text>
+              </View>
+              {canDeleteGames() && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('library.options')}
+                  onPress={() => showOptions(featured)}
+                  style={styles.moreButton}>
+                  <Text style={styles.moreLabel}>⋯</Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
+        </Pressable>
+      )}
+
+      {others.length > 0 && <Text style={styles.section}>{t('library.otherGames')}</Text>}
+      {others.map((game) => (
+        <Cartridge
+          key={game.path}
+          title={game.title}
+          subtitle={lastPlayedText(game)}
+          playTime={playTimeText(game)}
+          cover={cartridgeCover(game)}
+          badge={languageOf(game)}
+          playLabel={t('library.play')}
+          disabled={extracting !== null}
+          onPress={() => play(game)}
+          onLongPress={() => showOptions(game)}
         />
-        <Text style={styles.emptyTitle}>{t('library.emptyTitle')}</Text>
-        <Text style={styles.emptyBody}>{t('library.emptyBody')}</Text>
-        <Button label={t('library.addFirst')} onPress={() => router.navigate('/add')} />
-      </View>
+      ))}
+
+      {archives.map((archive) => (
+        <Card key={archive.path}>
+          <Text style={styles.gameTitle}>{archive.name}</Text>
+          <Text style={styles.gameFolder}>
+            {extracting?.path === archive.path
+              ? t('library.extracting', { percent: percent(extracting) })
+              : t('library.archiveSize', { size: (archive.size / 1e9).toFixed(1) })}
+          </Text>
+          {extracting?.path === archive.path ? (
+            <ProgressBar percent={percent(extracting)} />
+          ) : (
+            <Button
+              label={t('library.extract')}
+              variant="secondary"
+              disabled={extracting !== null}
+              onPress={() => extract(archive)}
+            />
+          )}
+        </Card>
+      ))}
+
+      {extracting?.name && (
+        <Card>
+          <Text style={styles.gameTitle}>{extracting.name}</Text>
+          <Text style={styles.gameFolder}>
+            {t('library.extracting', { percent: percent(extracting) })}
+          </Text>
+          <ProgressBar percent={percent(extracting)} />
+        </Card>
+      )}
+
+      {games.length === 0 && archives.length === 0 && !extracting && (
+        <View style={styles.empty}>
+          <Image
+            source={require('@/assets/images/logo-rounded.png')}
+            style={styles.logo}
+            accessibilityIgnoresInvertColors
+          />
+          <Text style={styles.emptyTitle}>{t('library.emptyTitle')}</Text>
+          <Text style={styles.emptyBody}>{t('library.emptyBody')}</Text>
+          <Button label={t('library.addFirst')} onPress={() => router.navigate('/add')} />
+        </View>
+      )}
+
+      <ActionSheet
+        title={optionsFor?.title ?? null}
+        actions={optionsFor ? optionActions(optionsFor) : []}
+        cancelLabel={t('library.cancel')}
+        onClose={() => setOptionsFor(null)}
+      />
     </Screen>
   );
 }
 
+/** Language from the imported patch, or guessed from the file name. */
+function languageOf(game: InstalledGame): string | null {
+  return game.patchLanguage ?? guessLanguage(game.path, game.title);
+}
+
+function LanguageBadge({ game }: { game: InstalledGame }) {
+  const label = languageOf(game);
+  return label ? <Badge label={label} /> : null;
+}
+
+function startSession(path: string) {
+  return { path, start: Date.now(), left: false };
+}
+
+/** Opacity of each band of the shade over the featured cover, top to bottom. */
+const SHADE = [0.3, 0.5, 0.65, 0.78, 0.86, 0.92, 0.95, 0.97];
+
+function percent(p: { done: number; total: number }): number {
+  return p.total > 0 ? Math.min(100, Math.floor((p.done / p.total) * 100)) : 0;
+}
+
 const styles = StyleSheet.create({
+  counter: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.label,
+    fontSize: 12,
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    overflow: 'hidden',
+  },
+  hero: {
+    borderRadius: Radius.lg,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.silhouette,
+  },
+  heroPressed: { opacity: 0.85 },
+  heroCredit: {
+    position: 'absolute',
+    top: Spacing.sm,
+    right: Spacing.sm,
+    maxWidth: '70%',
+    color: 'rgba(255,255,255,0.75)',
+    fontSize: 10,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  heroCover: { width: '100%', aspectRatio: 4 / 3 },
+  // Bands of growing opacity: a gradient that works on every Android version.
+  heroShade: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end' },
+  heroShadeStep: { height: '9%', backgroundColor: Colors.background },
+  heroText: { position: 'absolute', left: Spacing.md, right: Spacing.md, bottom: Spacing.md },
+  heroKicker: {
+    alignSelf: 'flex-start',
+    color: Colors.accent,
+    fontFamily: Fonts.label,
+    fontSize: 12,
+    letterSpacing: 1,
+    backgroundColor: Colors.silhouette,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  heroTitle: { color: Colors.text, fontSize: 26, fontWeight: '800', marginTop: 4 },
+  heroMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    marginTop: 4,
+    marginBottom: Spacing.md,
+  },
+  heroMeta: { color: Colors.textSecondary, fontSize: 13, flexShrink: 1 },
+  heroActions: { flexDirection: 'row', gap: Spacing.sm },
+  moreButton: {
+    width: 52,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moreLabel: { color: Colors.text, fontSize: 22, fontWeight: '700' },
+  continueButton: {
+    flex: 1,
+    backgroundColor: Colors.accent,
+    borderRadius: Radius.md,
+    paddingVertical: 14,
+    alignItems: 'center',
+    borderBottomWidth: 4,
+    borderBottomColor: Colors.accentShadow,
+  },
+  continueLabel: { color: Colors.silhouette, fontFamily: Fonts.title, fontSize: 13 },
+  section: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 1,
+    marginTop: Spacing.sm,
+  },
   empty: {
     flex: 1,
     alignItems: 'center',
@@ -44,4 +494,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: Spacing.sm,
   },
+  gameTitle: { color: Colors.text, fontSize: 20, fontWeight: '700' },
+  gameFolder: { color: Colors.textMuted, fontSize: 13 },
 });

@@ -1,0 +1,9 @@
+# Kept for release builds (R8). The native engine libraries look up these
+# Java classes, methods and fields by name through JNI, so R8 must not
+# remove or rename them. Without these rules the engine aborts at start with
+# "no static method SDLActivity.clipboardGetText()".
+-keep class org.libsdl.app.** { *; }
+-keep class com.mkxpz.** { *; }
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}

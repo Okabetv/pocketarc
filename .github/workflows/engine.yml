@@ -1,0 +1,119 @@
+# Builds the mkxp-z Android engine (warmwinter fork) and publishes the native
+# libraries as assets of the "engine-build" pre-release, so the Expo module in
+# modules/retrodex-engine can pick them up.
+name: Build mkxp-z engine (Android)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "warmwinter/mkxp-z branch, tag or commit"
+        default: "main"
+  push:
+    paths:
+      - ".github/workflows/engine.yml"
+      - "engine/patches/**"
+
+permissions:
+  contents: write
+
+env:
+  ENGINE_REPO: https://codeberg.org/warmwinter/mkxp-z.git
+  ENGINE_REF: ${{ github.event.inputs.ref || 'main' }}
+  RELEASE_TAG: engine-build
+  # Keep in sync with node_modules/react-native/gradle/libs.versions.toml
+  NDK_VERSION: 27.1.12297006
+
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: Publish engine sources (android/)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone engine
+        run: |
+          git clone --filter=blob:none "$ENGINE_REPO" mkxp-z
+          cd mkxp-z && git checkout "$ENGINE_REF" && git log -1 --format='%H %ci %s' | tee ../engine-commit.txt
+      - name: Pack sources
+        run: tar --exclude=.git -czf engine-src.tar.gz mkxp-z
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --prerelease \
+              --title "Engine build (development)" \
+              --notes "Automatic build of the mkxp-z Android engine (GPL v2+, source: codeberg.org/warmwinter/mkxp-z). Not a Retrodex release."
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber engine-src.tar.gz engine-commit.txt
+
+  build:
+    name: Build libmkxp-z.so (arm64-v8a)
+    runs-on: ubuntu-latest
+    needs: source
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build autoconf automake libtool pkg-config gperf bison ruby ruby-dev xxd nasm
+          # SDL2_image's CMake files do not work with CMake 4.
+          pipx install --force "cmake<4"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # Ruby's installer puts default gems in the host gem dir.
+          sudo mkdir -p /var/lib/gems/3.1.0 && sudo chmod -R a+rwX /var/lib/gems
+      - name: Install NDK (same version as React Native)
+        run: |
+          NDK_DIR="$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          # OpenSSL reads ANDROID_NDK_ROOT (preset on runners to another NDK).
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+      - name: Clone engine
+        run: |
+          git clone --filter=blob:none "$ENGINE_REPO" mkxp-z
+          cd mkxp-z && git checkout "$ENGINE_REF"
+      - name: Apply Retrodex patches
+        run: |
+          shopt -s nullglob
+          for p in engine/patches/*.patch; do echo "Applying $p"; git -C mkxp-z apply --verbose "$GITHUB_WORKSPACE/$p"; done
+      - name: Restore dependency cache
+        uses: actions/cache/restore@v4
+        with:
+          path: mkxp-z/android/deps
+          key: engine-deps-${{ env.NDK_VERSION }}-${{ github.run_id }}
+          restore-keys: engine-deps-${{ env.NDK_VERSION }}-
+      - name: Build native library
+        run: |
+          echo "NDK: $ANDROID_NDK_HOME"; cmake --version | head -1
+          cd mkxp-z/android
+          ABIS=arm64-v8a ./build.sh 2>&1 | tee ../../build.log
+          exit ${PIPESTATUS[0]}
+      - name: Save dependency cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: mkxp-z/android/deps
+          key: engine-deps-${{ env.NDK_VERSION }}-${{ github.run_id }}
+      - name: Pack libraries
+        if: always()
+        run: |
+          ls -la mkxp-z/android/app/src/main/jniLibs/arm64-v8a || true
+          tar -czf engine-jnilibs-arm64-v8a.tar.gz -C mkxp-z/android/app/src/main jniLibs || true
+          # Pure-Ruby standard library (not linked into libruby).
+          tar -czf engine-ruby-stdlib.tar.gz -C mkxp-z/android/deps/build-arm64-v8a/lib/ruby 3.1.0 || true
+          tail -c 3000000 build.log > build-tail.log || true
+      - name: Upload to release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files="build-tail.log"
+          [ -s engine-jnilibs-arm64-v8a.tar.gz ] && files="$files engine-jnilibs-arm64-v8a.tar.gz"
+          [ -s engine-ruby-stdlib.tar.gz ] && files="$files engine-ruby-stdlib.tar.gz"
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber $files

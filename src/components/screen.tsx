@@ -1,17 +1,38 @@
 import type { ReactNode } from 'react';
+import { Image } from 'expo-image';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Spacing } from '@/constants/theme';
+
+type Props = {
+  title: string;
+  /** Shown at the right of the title, e.g. a counter. */
+  headerRight?: ReactNode;
+  children: ReactNode;
+};
 
 /** Common page frame: safe area, dark background, big title. */
-export function Screen({ title, children }: { title: string; children: ReactNode }) {
+export function Screen({ title, headerRight, children }: Props) {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title} accessibilityRole="header">
-          {title}
-        </Text>
+      {/* Scrolls only when the content is taller than the screen, with no bounce or glow. */}
+      <ScrollView
+        contentContainerStyle={styles.content}
+        bounces={false}
+        overScrollMode="never"
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.header}>
+          <Image
+            source={require('@/assets/images/logo-rounded.png')}
+            style={styles.logo}
+            accessibilityIgnoresInvertColors
+          />
+          <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
+            {title}
+          </Text>
+          {headerRight && <View style={styles.right}>{headerRight}</View>}
+        </View>
         <View style={styles.body}>{children}</View>
       </ScrollView>
     </SafeAreaView>
@@ -20,7 +41,15 @@ export function Screen({ title, children }: { title: string; children: ReactNode
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: Colors.background },
-  content: { flexGrow: 1, padding: Spacing.lg, paddingBottom: 120 },
-  title: { color: Colors.text, fontSize: 32, fontWeight: '700', marginBottom: Spacing.lg },
+  content: { flexGrow: 1, padding: Spacing.lg },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm + 2,
+    marginBottom: Spacing.lg,
+  },
+  logo: { width: 40, height: 40, borderRadius: 10 },
+  title: { color: Colors.text, fontFamily: Fonts.title, fontSize: 18, flexShrink: 1 },
+  right: { marginLeft: 'auto' },
   body: { flexGrow: 1, gap: Spacing.md },
 });

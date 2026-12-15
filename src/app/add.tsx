@@ -1,34 +1,240 @@
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import {
+  applyPatch,
+  canApplyPatches,
+  importZip,
+  inspectZip,
+  isEngineAvailable,
+  listGames,
+  pickZip,
+  type InstalledGame,
+  type PickedZip,
+  type ZipInfo,
+} from '../../modules/retrodex-engine';
 
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
+import { ProgressBar } from '@/components/progress-bar';
 import { Screen } from '@/components/screen';
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
+
+type Picked = { zip: PickedZip; info: ZipInfo | null };
 
 /**
- * Placeholder for the import flow (roadmap phase 4). The file pickers are
- * disabled until the archive extraction is in place.
+ * Import flow (roadmap phase 4). Three ways in:
+ * - game only (also a game with the patch already inside);
+ * - game + translation patch, extracted on top of the game;
+ * - patch only, applied to a game already in the Library.
  */
 export default function AddGameScreen() {
   const { t } = useTranslation();
+  const engine = isEngineAvailable();
+  const patches = engine && canApplyPatches();
+
+  const [game, setGame] = useState<Picked | null>(null);
+  const [patch, setPatch] = useState<Picked | null>(null);
+  const [target, setTarget] = useState<string | null>(null);
+  const [installed, setInstalled] = useState<InstalledGame[]>([]);
+  const [busy, setBusy] = useState<{ label: string; percent: number } | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      setInstalled(listGames());
+    }, [])
+  );
+
+  const pick = async (which: 'game' | 'patch') => {
+    try {
+      const zip = await pickZip();
+      if (!zip) return;
+      const entry: Picked = { zip, info: null };
+      if (which === 'game') setGame(entry);
+      else setPatch(entry);
+      if (patches) {
+        setChecking(true);
+        const info = await inspectZip(zip);
+        if (which === 'game') setGame({ zip, info });
+        else setPatch({ zip, info });
+      }
+    } catch (e) {
+      showError(t('add.readErrorTitle'), e);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  /** Short title + a message in plain words; the full error goes to the log. */
+  const showError = (title: string, e: unknown) => {
+    console.warn('[Retrodex] import error', e);
+    const code = (e as { code?: string }).code;
+    const messages: Record<string, string> = {
+      ERR_ZIP_INCOMPLETE: t('add.errorIncomplete'),
+      ERR_NOT_A_GAME: t('add.errorNotGame'),
+      ERR_PATCH_INSTALLER: t('add.errorInstaller'),
+      ERR_PATCH_ALREADY: t('add.errorPatchAlready'),
+      ERR_PATCH_WRONG_GAME: t('add.errorPatchWrongGame'),
+      ERR_PATCH_VERSION: t('add.errorPatchVersion'),
+      ERR_PATCH_DATA: t('add.errorPatchData'),
+      ERR_PATCH_WRITE: t('add.errorPatchWrite'),
+    };
+    const message = (code && messages[code]) || ((e as Error).message ?? String(e));
+    Alert.alert(title, message);
+  };
+
+  const gameProblem =
+    game?.info?.kind === 'mvmz'
+      ? t('add.errorMvMz')
+      : game?.info?.kind === 'files'
+        ? t('add.errorNotGame')
+        : null;
+  const patchProblem =
+    patch?.info?.kind === 'mvmz'
+      ? t('add.errorMvMz')
+      : patch?.info?.kind === 'installer'
+        ? t('add.errorInstaller')
+        : null;
+  const patchOnly = !game && !!patch;
+  const canStart =
+    !busy &&
+    !checking &&
+    !gameProblem &&
+    !patchProblem &&
+    (game ? true : patchOnly && !!target);
+
+  const start = async () => {
+    const total = (game?.zip.size ?? 0) + (patch?.zip.size ?? 0) || 1;
+    const offset = game?.zip.size ?? 0;
+    const percent = (done: number) => Math.min(100, Math.floor((done / total) * 100));
+    try {
+      let gamePath = target;
+      if (game) {
+        setBusy({ label: t('add.stepGame'), percent: 0 });
+        gamePath = await importZip(game.zip, (done) =>
+          setBusy({ label: t('add.stepGame'), percent: percent(done) })
+        );
+      }
+      if (patch && gamePath) {
+        setBusy({ label: t('add.stepPatch'), percent: percent(offset) });
+        await applyPatch(patch.zip, gamePath, (done) =>
+          setBusy({ label: t('add.stepPatch'), percent: percent(offset + done) })
+        );
+      }
+      setBusy({ label: t('add.done'), percent: 100 });
+      setGame(null);
+      setPatch(null);
+      setTarget(null);
+      router.navigate('/');
+    } catch (e) {
+      showError(t('add.importErrorTitle'), e);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   return (
     <Screen title={t('add.title')}>
       <Text style={styles.intro}>{t('add.intro')}</Text>
 
-      <FileSlot step={1} label={t('add.gameLabel')} hint={t('add.gameHint')} />
-      <FileSlot step={2} label={t('add.patchLabel')} hint={t('add.patchHint')} />
+      <FileSlot
+        step={1}
+        label={t('add.gameLabel')}
+        hint={t('add.gameZipHint')}
+        picked={game}
+        problem={gameProblem}
+        onChoose={engine && !busy ? () => pick('game') : undefined}
+        onClear={game && !busy ? () => setGame(null) : undefined}
+      />
 
-      <Button label={t('add.import')} disabled />
-      <Text style={styles.comingSoon}>{t('add.comingSoon')}</Text>
+      <FileSlot
+        step={2}
+        label={t('add.patchLabel')}
+        hint={patches ? t('add.patchZipHint') : t('add.patchSoon')}
+        picked={patch}
+        problem={patchProblem}
+        onChoose={patches && !busy ? () => pick('patch') : undefined}
+        onClear={patch && !busy ? () => setPatch(null) : undefined}
+      />
+
+      {patchOnly && (
+        <Card>
+          <Text style={styles.slotLabel}>{t('add.applyToTitle')}</Text>
+          {installed.length === 0 ? (
+            <Text style={styles.slotHint}>{t('add.applyToEmpty')}</Text>
+          ) : (
+            installed.map((g) => (
+              <Pressable
+                key={g.path}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: target === g.path }}
+                onPress={() => setTarget(g.path)}
+                style={[styles.choice, target === g.path && styles.choiceOn]}>
+                <Text style={styles.choiceText} numberOfLines={1}>
+                  {g.title}
+                </Text>
+              </Pressable>
+            ))
+          )}
+        </Card>
+      )}
+
+      {busy ? (
+        <View style={styles.progress}>
+          <Text style={styles.progressText} numberOfLines={1}>
+            {busy.label} · {busy.percent}%
+          </Text>
+          <ProgressBar percent={busy.percent} />
+          <Text style={styles.slotHint}>{t('add.keepOpen')}</Text>
+        </View>
+      ) : (
+        (game || patch) && (
+          <Button
+            label={patchOnly ? t('add.applyPatch') : t('add.import')}
+            disabled={!canStart}
+            onPress={start}
+          />
+        )
+      )}
+
       <Text style={styles.notice}>{t('add.notice')}</Text>
     </Screen>
   );
 }
 
-function FileSlot({ step, label, hint }: { step: number; label: string; hint: string }) {
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function FileSlot({
+  step,
+  label,
+  hint,
+  picked,
+  problem,
+  onChoose,
+  onClear,
+}: {
+  step: number;
+  label: string;
+  hint: string;
+  picked: Picked | null;
+  problem: string | null;
+  onChoose?: () => void;
+  onClear?: () => void;
+}) {
   const { t } = useTranslation();
+  const details: string[] = [];
+  if (picked) {
+    details.push(formatSize(picked.zip.size));
+    if (picked.info?.language) details.push(t('add.language', { language: picked.info.language }));
+    if (picked.info?.author) details.push(t('add.author', { author: picked.info.author }));
+  }
   return (
     <Card>
       <View style={styles.slotHeader}>
@@ -40,7 +246,28 @@ function FileSlot({ step, label, hint }: { step: number; label: string; hint: st
           <Text style={styles.slotHint}>{hint}</Text>
         </View>
       </View>
-      <Button label={t('add.choose')} variant="secondary" disabled />
+      {picked && (
+        <View style={styles.picked}>
+          <Text style={styles.pickedName} numberOfLines={1}>
+            {picked.zip.name}
+          </Text>
+          <Text style={styles.slotHint}>{details.join(' · ')}</Text>
+          {problem && <Text style={styles.problem}>{problem}</Text>}
+        </View>
+      )}
+      <View style={styles.row}>
+        <View style={{ flex: 1 }}>
+          <Button
+            label={picked ? t('add.change') : t('add.choose')}
+            variant={step === 1 ? 'primary' : 'secondary'}
+            disabled={!onChoose}
+            onPress={onChoose}
+          />
+        </View>
+        {picked && onClear && (
+          <Button label={t('add.remove')} variant="secondary" onPress={onClear} />
+        )}
+      </View>
     </Card>
   );
 }
@@ -49,16 +276,37 @@ const styles = StyleSheet.create({
   intro: { color: Colors.textSecondary, fontSize: 16, lineHeight: 23 },
   slotHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, marginBottom: Spacing.xs },
   badge: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: Colors.surfaceRaised,
+    width: 36,
+    height: 36,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.silhouette,
+    borderWidth: 2,
+    borderColor: Colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: { color: Colors.accent, fontWeight: '800', fontSize: 16 },
+  badgeText: { color: Colors.accent, fontFamily: Fonts.title, fontSize: 14, marginLeft: 2 },
   slotLabel: { color: Colors.text, fontSize: 17, fontWeight: '700' },
   slotHint: { color: Colors.textMuted, fontSize: 14, marginTop: 2 },
-  comingSoon: { color: Colors.accent, fontSize: 14, textAlign: 'center' },
+  picked: {
+    backgroundColor: Colors.silhouette,
+    borderRadius: Radius.sm,
+    padding: Spacing.sm,
+    gap: 2,
+  },
+  pickedName: { color: Colors.text, fontSize: 15, fontWeight: '600' },
+  problem: { color: '#FF8A8A', fontSize: 14, marginTop: Spacing.xs },
+  row: { flexDirection: 'row', gap: Spacing.sm },
+  choice: {
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.sm,
+    borderWidth: 2,
+    borderColor: Colors.border,
+  },
+  choiceOn: { borderColor: Colors.accent, backgroundColor: Colors.surfaceRaised },
+  choiceText: { color: Colors.text, fontSize: 15 },
+  progress: { gap: Spacing.sm },
+  progressText: { color: Colors.textSecondary, fontSize: 14 },
   notice: { color: Colors.textMuted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
 });

@@ -1,0 +1,33 @@
+# Freezes the latest successful engine build (pre-release "engine-build") as
+# "engine-<version>", the tag that modules/retrodex-engine downloads.
+# Bump engine/RELEASE to publish a new frozen version.
+name: Freeze mkxp-z engine release
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "engine/RELEASE"
+      - ".github/workflows/engine-release.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="engine-$(tr -d '[:space:]' < engine/RELEASE)"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG already exists"; exit 0; fi
+          mkdir assets && cd assets
+          gh release download engine-build -p 'engine-*'
+          ls -la
+          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
+            --title "Engine ${TAG#engine-} (mkxp-z for Android)" \
+            --notes "Native libraries of the mkxp-z engine for Android (arm64-v8a), built by .github/workflows/engine.yml from codeberg.org/warmwinter/mkxp-z ($(cat engine-commit.txt | cut -c1-12)). Downloaded by modules/retrodex-engine at build time. mkxp-z is GPL v2+; built with OpenSSL, so these binaries are GPL v3. Source: engine-src.tar.gz. This is not a Retrodex app release." \
+            engine-*
