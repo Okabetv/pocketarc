@@ -320,7 +320,7 @@ function startSession(path: string) {
 }
 
 /** Opacity of each band of the shade over the featured cover, top to bottom. */
-const SHADE = [0.15, 0.3, 0.45, 0.6, 0.72, 0.82, 0.9, 0.94];
+const SHADE = [0.3, 0.5, 0.65, 0.78, 0.86, 0.92, 0.95, 0.97];
 
 function percent(p: { done: number; total: number }): number {
   return p.total > 0 ? Math.min(100, Math.floor((p.done / p.total) * 100)) : 0;
@@ -352,7 +352,18 @@ const styles = StyleSheet.create({
   heroShade: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end' },
   heroShadeStep: { height: '9%', backgroundColor: Colors.background },
   heroText: { position: 'absolute', left: Spacing.md, right: Spacing.md, bottom: Spacing.md },
-  heroKicker: { color: Colors.accent, fontFamily: Fonts.label, fontSize: 12, letterSpacing: 1 },
+  heroKicker: {
+    alignSelf: 'flex-start',
+    color: Colors.accent,
+    fontFamily: Fonts.label,
+    fontSize: 12,
+    letterSpacing: 1,
+    backgroundColor: Colors.silhouette,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
   heroTitle: { color: Colors.text, fontSize: 26, fontWeight: '800', marginTop: 4 },
   heroMetaRow: {
     flexDirection: 'row',

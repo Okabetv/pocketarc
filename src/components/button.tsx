@@ -22,7 +22,13 @@ export function Button({ label, onPress, variant = 'primary', disabled }: Props)
         disabled && styles.disabled,
         pressed && styles.pressed,
       ]}>
-      <Text style={[styles.label, variant === 'secondary' && styles.labelSecondary]}>{label}</Text>
+      <Text
+        style={[styles.label, variant === 'secondary' && styles.labelSecondary]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -31,8 +37,9 @@ const styles = StyleSheet.create({
   base: {
     borderRadius: Radius.md,
     paddingVertical: Spacing.md - 2,
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   // Raised "game button": a darker bottom edge that disappears when pressed.
   primary: {
