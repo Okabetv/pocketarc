@@ -551,7 +551,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                 // returning from Home or a notification.
                 retrodexHideSystemBars(getWindow());
                 setWindowStyle(true);
-                retrodexKickSurfaceOnce();
                 mNextNativeState = NativeState.RESUMED;
                 SDLActivity.getMotionListener().reclaimRelativeMouseModeIfNeeded();
                 SDLActivity.handleNativeState();
@@ -979,33 +978,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         } catch (Exception e) {
             Log.w(TAG, "retrodexHideSystemBars failed", e);
         }
-    }
-
-    // Retrodex: the engine can read the screen size before Android gives the
-    // surface its final size, so the game is drawn small in a corner until
-    // the surface is recreated (what Home and back does). Do that once,
-    // automatically, shortly after the game first gets focus.
-    private boolean mRetrodexSurfaceKicked = false;
-
-    private void retrodexKickSurfaceOnce() {
-        if (mRetrodexSurfaceKicked || mSurface == null) return;
-        mRetrodexSurfaceKicked = true;
-        final Handler h = new Handler();
-        h.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (mSurface == null || isFinishing()) return;
-                Log.v(TAG, "Retrodex: recreating surface to apply the real screen size");
-                mSurface.setVisibility(View.GONE);
-                h.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (mSurface != null && !isFinishing())
-                            mSurface.setVisibility(View.VISIBLE);
-                    }
-                }, 150);
-            }
-        }, 1500);
     }
 
     /**
