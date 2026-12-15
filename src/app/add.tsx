@@ -72,14 +72,17 @@ export default function AddGameScreen() {
   const showError = (title: string, e: unknown) => {
     console.warn('[Retrodex] import error', e);
     const code = (e as { code?: string }).code;
-    const message =
-      code === 'ERR_ZIP_INCOMPLETE'
-        ? t('add.errorIncomplete')
-        : code === 'ERR_NOT_A_GAME'
-          ? t('add.errorNotGame')
-          : code === 'ERR_PATCH_INSTALLER'
-            ? t('add.errorInstaller')
-            : ((e as Error).message ?? String(e));
+    const messages: Record<string, string> = {
+      ERR_ZIP_INCOMPLETE: t('add.errorIncomplete'),
+      ERR_NOT_A_GAME: t('add.errorNotGame'),
+      ERR_PATCH_INSTALLER: t('add.errorInstaller'),
+      ERR_PATCH_ALREADY: t('add.errorPatchAlready'),
+      ERR_PATCH_WRONG_GAME: t('add.errorPatchWrongGame'),
+      ERR_PATCH_VERSION: t('add.errorPatchVersion'),
+      ERR_PATCH_DATA: t('add.errorPatchData'),
+      ERR_PATCH_WRITE: t('add.errorPatchWrite'),
+    };
+    const message = (code && messages[code]) || ((e as Error).message ?? String(e));
     Alert.alert(title, message);
   };
 

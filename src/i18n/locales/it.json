@@ -75,7 +75,12 @@
     "readErrorTitle": "Non riesco a leggere il file",
     "importErrorTitle": "Importazione non riuscita",
     "errorIncomplete": "Il file non è completo o è danneggiato. Se lo stai ancora scaricando, aspetta la fine del download e sceglilo di nuovo.",
-    "errorInstaller": "Questa patch è un programma di installazione per Windows (file .bat, .ps1 o .exe), non un insieme di file da copiare: per ora non si può applicare dal telefono."
+    "errorInstaller": "Questa patch è un programma di installazione per Windows (file .bat, .ps1 o .exe), non un insieme di file da copiare: per ora non si può applicare dal telefono.",
+    "errorPatchAlready": "Questo gioco è già tradotto con questa patch: non serve applicarla di nuovo.",
+    "errorPatchWrongGame": "Questa patch non riconosce il gioco scelto: controlla di averla abbinata al gioco giusto. Il gioco non è stato modificato.",
+    "errorPatchVersion": "Questa versione del gioco è troppo diversa da quella per cui è stata fatta la patch. Il gioco non è stato modificato.",
+    "errorPatchData": "I dati della patch sono danneggiati o in un formato sconosciuto. Il gioco non è stato modificato.",
+    "errorPatchWrite": "Non è stato possibile scrivere i file della traduzione (memoria piena?). Il gioco è stato rimesso com'era."
   },
   "settings": {
     "title": "Impostazioni",
