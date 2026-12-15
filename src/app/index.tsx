@@ -142,7 +142,13 @@ export default function LibraryScreen() {
   };
 
   const heroMeta = (game: InstalledGame) =>
-    [lastPlayedText(game), playTimeText(game)].filter(Boolean).join(' · ');
+    [
+      game.patchAuthor && t('library.patchBy', { author: game.patchAuthor }),
+      lastPlayedText(game),
+      playTimeText(game),
+    ]
+      .filter(Boolean)
+      .join(' · ');
 
   return (
     <Screen
@@ -175,7 +181,9 @@ export default function LibraryScreen() {
             </Text>
             <View style={styles.heroMetaRow}>
               <LanguageBadge game={featured} />
-              <Text style={styles.heroMeta}>{heroMeta(featured)}</Text>
+              <Text style={styles.heroMeta} numberOfLines={2}>
+                {heroMeta(featured)}
+              </Text>
             </View>
             <View style={styles.heroActions}>
               <View style={styles.continueButton}>
@@ -205,7 +213,7 @@ export default function LibraryScreen() {
           subtitle={lastPlayedText(game)}
           playTime={playTimeText(game)}
           cover={game.cover}
-          badge={guessLanguage(game.path, game.title)}
+          badge={languageOf(game)}
           playLabel={t('library.play')}
           disabled={extracting !== null}
           onPress={() => play(game)}
@@ -261,8 +269,13 @@ export default function LibraryScreen() {
   );
 }
 
+/** Language from the imported patch, or guessed from the file name. */
+function languageOf(game: InstalledGame): string | null {
+  return game.patchLanguage ?? guessLanguage(game.path, game.title);
+}
+
 function LanguageBadge({ game }: { game: InstalledGame }) {
-  const label = guessLanguage(game.path, game.title);
+  const label = languageOf(game);
   return label ? <Badge label={label} /> : null;
 }
 

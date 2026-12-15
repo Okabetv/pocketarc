@@ -10,6 +10,10 @@ export type InstalledGame = {
   title: string;
   /** Title-screen image (absolute path), when the game has one. Missing in builds before 0.2. */
   cover?: string;
+  /** Language of the translation patch (e.g. "ITA"), when it was imported separately. */
+  patchLanguage?: string;
+  /** Who made the translation patch, when known. */
+  patchAuthor?: string;
 };
 
 export type GameArchive = {

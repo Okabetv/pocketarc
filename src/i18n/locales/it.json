@@ -33,7 +33,8 @@
     "cancel": "Annulla",
     "deleteTitle": "Eliminare {{title}}?",
     "deleteBody": "Verranno cancellati il gioco e i suoi salvataggi. Se vuoi tenerli, esportali prima dal menu laterale durante il gioco.",
-    "deleteError": "Non riesco a eliminare il gioco: {{message}}"
+    "deleteError": "Non riesco a eliminare il gioco: {{message}}",
+    "patchBy": "Patch di {{author}}"
   },
   "add": {
     "title": "Aggiungi gioco",

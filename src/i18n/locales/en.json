@@ -33,7 +33,8 @@
     "cancel": "Cancel",
     "deleteTitle": "Delete {{title}}?",
     "deleteBody": "The game and its saves will be deleted. To keep your saves, export them first from the side menu while playing.",
-    "deleteError": "Could not delete the game: {{message}}"
+    "deleteError": "Could not delete the game: {{message}}",
+    "patchBy": "Patch by {{author}}"
   },
   "add": {
     "title": "Add game",
