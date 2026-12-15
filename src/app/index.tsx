@@ -34,6 +34,7 @@ import { Cartridge } from '@/components/cartridge';
 import { GameCover } from '@/components/game-cover';
 import { ProgressBar } from '@/components/progress-bar';
 import { Screen } from '@/components/screen';
+import { TextPrompt } from '@/components/text-prompt';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 import {
   cartridgeCover,
@@ -42,6 +43,7 @@ import {
   heroCredit,
   nextArt,
   onlineArtAvailable,
+  searchArt,
 } from '@/lib/cover-art';
 import { guessLanguage } from '@/lib/game-language';
 import {
@@ -121,6 +123,27 @@ export default function LibraryScreen() {
     }
   };
 
+  // Game whose cover search dialog is open.
+  const [searchFor, setSearchFor] = useState<InstalledGame | null>(null);
+  const [searching, setSearching] = useState(false);
+
+  const runSearch = async (text: string) => {
+    if (!searchFor) return;
+    setSearching(true);
+    try {
+      if (searchFor.customArt) await clearArt(searchFor.path, 'custom');
+      const found = await searchArt(searchFor, text);
+      setSearchFor(null);
+      if (found) Alert.alert(t('library.coverFound', { name: found }));
+      else Alert.alert(t('library.coverNotFound', { query: text.trim() }));
+    } catch (e) {
+      Alert.alert(t('library.coverError', { message: (e as Error).message }));
+    } finally {
+      setSearching(false);
+      setGames(listGames());
+    }
+  };
+
   // Game whose options menu is open.
   const [optionsFor, setOptionsFor] = useState<InstalledGame | null>(null);
 
@@ -150,7 +173,10 @@ export default function LibraryScreen() {
       ? [
           { label: t('library.coverPick'), onPress: () => changeCover(game, 'pick') },
           ...(onlineArtAvailable()
-            ? [{ label: t('library.coverNext'), onPress: () => changeCover(game, 'next') }]
+            ? [
+                { label: t('library.coverNext'), onPress: () => changeCover(game, 'next') },
+                { label: t('library.coverSearch'), onPress: () => setSearchFor(game) },
+              ]
             : []),
           ...(game.customArt
             ? [{ label: t('library.coverReset'), onPress: () => changeCover(game, 'reset') }]
@@ -394,6 +420,18 @@ export default function LibraryScreen() {
           <Button label={t('library.addFirst')} onPress={() => router.navigate('/add')} />
         </View>
       )}
+
+      <TextPrompt
+        key={searchFor?.path ?? 'none'}
+        title={searchFor ? t('library.coverSearch') : null}
+        hint={t('library.coverSearchHint')}
+        initial={searchFor?.title}
+        confirmLabel={t('library.coverSearchGo')}
+        cancelLabel={t('library.cancel')}
+        busy={searching}
+        onConfirm={runSearch}
+        onClose={() => setSearchFor(null)}
+      />
 
       <ActionSheet
         title={optionsFor?.title ?? null}

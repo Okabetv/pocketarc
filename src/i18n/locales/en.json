@@ -53,7 +53,12 @@
     "applyPatch": "Apply patch",
     "patchIncluded": "Patch already included: tell which",
     "patchIncludedDone": "Patch recorded",
-    "patchIncludedError": "Could not read the patch: {{message}}"
+    "patchIncludedError": "Could not read the patch: {{message}}",
+    "coverSearch": "Search cover by name",
+    "coverSearchHint": "Type the game's name as on SteamGridDB (e.g. Pokémon Re:Union DX) or paste the link to its page.",
+    "coverSearchGo": "Search",
+    "coverFound": "Cover taken from: {{name}}",
+    "coverNotFound": "No cover found for \"{{query}}\"."
   },
   "add": {
     "title": "Add game",
