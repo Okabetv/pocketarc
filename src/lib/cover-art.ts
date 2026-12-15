@@ -10,7 +10,7 @@ import { canManageArt, downloadArt, type InstalledGame } from '../../modules/ret
  */
 const KEY = process.env.EXPO_PUBLIC_STEAMGRIDDB_KEY ?? '';
 const API = 'https://www.steamgriddb.com/api/v2';
-const STATE_KEY = 'retrodex.coverArt.v1';
+const STATE_KEY = 'retrodex.coverArt.v2';
 /** Wait this long before searching again for a game that had no art. */
 const RETRY_MS = 3 * 24 * 3600 * 1000;
 
@@ -31,8 +31,10 @@ async function api<T>(path: string): Promise<T[]> {
 /** Search terms for a game title: as written, then without the "Pokémon" prefix. */
 function searchTerms(title: string): string[] {
   const clean = title.replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const accented = clean.replace(/^pokemon\b/i, 'Pokémon');
   const short = clean.replace(/^pok[eé]mon\s*[:\-–]?\s*/i, '').trim();
-  return [...new Set([clean, short].filter((t) => t.length > 1))];
+  const plain = short.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return [...new Set([clean, accented, short, plain].filter((t) => t.length > 1))];
 }
 
 async function findGameId(title: string): Promise<number | null> {
@@ -40,6 +42,7 @@ async function findGameId(title: string): Promise<number | null> {
     const results = await api<{ id: number; name: string }>(
       `/search/autocomplete/${encodeURIComponent(term)}`
     );
+    console.log(`[Retrodex] cover search "${term}": ${results.slice(0, 3).map((r) => r.name).join(', ') || 'nothing'}`);
     if (results.length > 0) return results[0].id;
   }
   return null;
@@ -78,7 +81,11 @@ async function saveState(state: ArtState) {
 
 const credit = (i?: Image) => (i?.author?.name ? `${i.author.name} · SteamGridDB` : 'SteamGridDB');
 
-/** Downloads the index-th art choice for a game. Resolves true if something was saved. */
+/**
+ * Downloads the index-th art choice for a game. Resolves true if something
+ * was saved, false if the game or its art is not on SteamGridDB. Throws on
+ * network or storage errors.
+ */
 async function fetchArt(game: InstalledGame, index: number): Promise<boolean> {
   const id = await findGameId(game.title);
   if (id == null) return false;
@@ -100,10 +107,14 @@ export async function fetchMissingArt(games: InstalledGame[]): Promise<boolean> 
   for (const game of games) {
     if (game.heroArt || game.gridArt) continue;
     const entry = state[game.path];
-    if (entry && Date.now() - entry.tried < RETRY_MS) continue;
-    state[game.path] = { tried: Date.now(), index: entry?.index ?? 0 };
+    if (entry?.tried && Date.now() - entry.tried < RETRY_MS) continue;
+    const index = entry?.index ?? 0;
     try {
-      changed = (await fetchArt(game, state[game.path].index)) || changed;
+      const saved = await fetchArt(game, index);
+      changed = saved || changed;
+      // Wait before searching again only when SteamGridDB has nothing for
+      // this game; after an error (no network…) try again next time.
+      state[game.path] = { tried: saved ? 0 : Date.now(), index };
     } catch (e) {
       console.warn('[Retrodex] cover art', game.title, e);
     }
