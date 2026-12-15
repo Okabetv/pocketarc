@@ -345,6 +345,37 @@ module Win32API_Impl
 				end
 			end
 		end
+
+		# ---- Retrodex: more of the window calls that mouse plugins make. ----
+		# On Android the game is the only window, with the handle 42 that
+		# FindWindowA returns; its rectangle is the game screen, the same
+		# coordinates GetCursorPos reports.
+		class FindWindow < FindWindowA
+			def call(args)
+				return 42 if args[0].nil? || args[0] == 0 || args[0] == "RGSS Player"
+				super
+			end
+		end
+
+		class FindWindowW < FindWindow
+			def call(args)
+				cls = args[0]
+				cls = cls.unpack('v*').pack('U*').delete("\0") if cls.is_a?(String) && cls.include?("\0")
+				super([cls] + args[1..-1].to_a)
+			end
+		end
+
+		class GetForegroundWindow
+			def call(args)
+				return 42
+			end
+		end
+
+		class GetActiveWindow < GetForegroundWindow
+		end
+
+		class GetWindowRect < GetClientRect
+		end
 	end
 end
 
