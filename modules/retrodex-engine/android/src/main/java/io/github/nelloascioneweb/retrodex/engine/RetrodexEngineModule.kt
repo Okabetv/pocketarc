@@ -156,7 +156,8 @@ class RetrodexEngineModule : Module() {
     try {
       write(tmp)
       if (tmp.length() == 0L) throw IOException("Empty image")
-      dir.listFiles()?.filter { it.name.startsWith("$kind-") }?.forEach { it.delete() }
+      // Old art of this kind (not the file just written).
+      dir.listFiles()?.filter { it.name.startsWith("$kind-") && it != tmp }?.forEach { it.delete() }
       val dest = File(dir, tmp.name.removeSuffix(".part"))
       if (!tmp.renameTo(dest)) throw IOException("Could not save $dest")
       val info = readArtInfo(game)
