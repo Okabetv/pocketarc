@@ -119,7 +119,12 @@ export default function LibraryScreen() {
 
   const saveExport = async (game: InstalledGame) => {
     try {
-      if (await exportSaves(game.path)) Alert.alert(t('library.exportDone'));
+      const result = await exportSaves(game.path);
+      if (!result) return;
+      Alert.alert(
+        result.exported.length ? t('library.exportDone') : t('library.exportNone'),
+        result.exported.join('\n') || undefined
+      );
     } catch (e) {
       Alert.alert(t('library.savesError', { message: (e as Error).message }));
     }
@@ -127,8 +132,20 @@ export default function LibraryScreen() {
 
   const saveImport = async (game: InstalledGame) => {
     try {
-      const count = await importSaves(game.path);
-      if (count > 0) Alert.alert(t('library.importDone', { count }));
+      const result = await importSaves(game.path);
+      if (!result) return;
+      const lines = [
+        ...result.imported.map((name) => `✓ ${name}`),
+        ...result.skipped.map((name) => `✗ ${name}`),
+      ];
+      Alert.alert(
+        result.imported.length
+          ? t('library.importDone', { count: result.imported.length })
+          : t('library.importNone'),
+        [lines.join('\n'), result.imported.length ? t('library.importHint') : '']
+          .filter(Boolean)
+          .join('\n\n')
+      );
     } catch (e) {
       Alert.alert(t('library.savesError', { message: (e as Error).message }));
     }

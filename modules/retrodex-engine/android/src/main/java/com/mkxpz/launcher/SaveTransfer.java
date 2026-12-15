@@ -19,6 +19,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.json.JSONObject;
+
 /**
  * Imports and exports RPG Maker save files ({@code .rxdata}, {@code .rvdata}
  * and {@code .rvdata2}) between the game and user-chosen storage via the
@@ -96,6 +98,114 @@ public final class SaveTransfer
                     out.put(child.getName(), child);
             }
         }
+    }
+
+    /** Files modified less than this long after the import count as the game's own. */
+    private static final long IMPORT_MARGIN_MS = 60_000;
+
+    /**
+     * Retrodex: the player's own saves. Everything in the game's save folder,
+     * plus save files in the game folder (classic RPG Maker games write there)
+     * that were changed after the game was imported or patched. Files that
+     * ship inside the game, like "Chap 1 complete.rxdata", are left out.
+     * Games copied by hand (no retrodex.json) keep every save file found.
+     */
+    public static List<File> findUserSaves(File saveDir, File gameDir)
+    {
+        Map<String, File> unique = new LinkedHashMap<>();
+        if (saveDir != null && saveDir.isDirectory())
+            collectSaveFiles(saveDir, unique);
+
+        if (gameDir != null && gameDir.isDirectory()) {
+            Map<String, File> inGame = new LinkedHashMap<>();
+            collectSaveFiles(gameDir, inGame);
+            long since = installedAt(gameDir);
+            for (File f : inGame.values()) {
+                if (!unique.containsKey(f.getName()) && (since <= 0 || f.lastModified() > since + IMPORT_MARGIN_MS))
+                    unique.put(f.getName(), f);
+            }
+        }
+        return new ArrayList<>(unique.values());
+    }
+
+    /** Latest import or patch time from the game's retrodex.json, or 0. */
+    private static long installedAt(File gameDir)
+    {
+        File meta = new File(gameDir, "retrodex.json");
+        if (!meta.isFile())
+            return 0;
+        try (InputStream in = new FileInputStream(meta)) {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            copy(in, bytes);
+            JSONObject json = new JSONObject(bytes.toString("UTF-8"));
+            return Math.max(json.optLong("importedAt", 0), json.optLong("patchedAt", 0));
+        } catch (Exception e) {
+            Log.w(TAG, "Could not read " + meta, e);
+            return 0;
+        }
+    }
+
+    /**
+     * Copies [files] into the document tree selected by the user.
+     *
+     * @return the names of the files exported.
+     */
+    public static List<String> exportFiles(Context context, Uri treeUri, List<File> files)
+    {
+        ContentResolver resolver = context.getContentResolver();
+        List<String> exported = new ArrayList<>();
+        for (File save : files) {
+            try {
+                if (copyToTree(resolver, treeUri, save)) {
+                    exported.add(save.getName());
+                    Log.i(TAG, "Exported " + save.getAbsolutePath());
+                }
+            } catch (IOException e) {
+                Log.w(TAG, "Failed to export " + save.getAbsolutePath(), e);
+            }
+        }
+        return exported;
+    }
+
+    /** Names imported and names skipped (not save files, or unreadable). */
+    public static final class ImportResult
+    {
+        public final List<String> imported = new ArrayList<>();
+        public final List<String> skipped = new ArrayList<>();
+    }
+
+    /**
+     * Retrodex: copies the chosen documents into the game's save folder, and
+     * also into the game folder when a file with the same name is already
+     * there (classic RPG Maker games read their saves from it).
+     */
+    public static ImportResult importUserSaves(Context context, List<Uri> uris, File saveDir, File gameDir)
+    {
+        ContentResolver resolver = context.getContentResolver();
+        ImportResult result = new ImportResult();
+        saveDir.mkdirs();
+        for (Uri uri : uris) {
+            String name = queryDisplayName(resolver, uri);
+            if (name == null || name.isEmpty())
+                name = new File(String.valueOf(uri.getLastPathSegment())).getName();
+            if (!isSaveFileName(name)) {
+                Log.w(TAG, "Skipping non-save file: " + name);
+                result.skipped.add(name);
+                continue;
+            }
+            try {
+                copyFromUri(resolver, uri, new File(saveDir, name));
+                File inGame = gameDir == null ? null : new File(gameDir, name);
+                if (inGame != null && inGame.isFile())
+                    copyFromUri(resolver, uri, inGame);
+                Log.i(TAG, "Imported " + name + " -> " + saveDir.getAbsolutePath());
+                result.imported.add(name);
+            } catch (IOException e) {
+                Log.w(TAG, "Failed to import save file from " + uri, e);
+                result.skipped.add(name);
+            }
+        }
+        return result;
     }
 
     /**

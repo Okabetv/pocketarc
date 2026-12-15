@@ -37,10 +37,13 @@
     "patchBy": "Patch di {{author}}",
     "exportSaves": "Esporta salvataggi",
     "importSaves": "Importa salvataggi",
-    "exportDone": "Salvataggi esportati.",
-    "importDone_one": "{{count}} salvataggio importato.",
-    "importDone_other": "{{count}} salvataggi importati.",
-    "savesError": "Operazione sui salvataggi non riuscita: {{message}}"
+    "exportDone": "Salvataggi esportati",
+    "importDone_one": "Importato {{count}} file",
+    "importDone_other": "Importati {{count}} file",
+    "savesError": "Operazione sui salvataggi non riuscita: {{message}}",
+    "exportNone": "Nessun salvataggio da esportare: non hai ancora salvato in questo gioco.",
+    "importNone": "Nessun salvataggio importato: scegli file .rxdata esportati da Retrodex o dal PC.",
+    "importHint": "Se il gioco non trova la partita, controlla di aver scelto il tuo salvataggio (di solito Game.rxdata o A.rxdata), non i file inclusi nel gioco."
   },
   "add": {
     "title": "Aggiungi gioco",

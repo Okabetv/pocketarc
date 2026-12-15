@@ -585,23 +585,6 @@ public class MainActivity extends SDLActivity
     }
 
     /**
-     * The directories where the game may keep its save files. RPG Maker's
-     * {@code save_data} writes into the game folder, but games that use
-     * mkxp's {@code System.data_directory} store saves in the app's private
-     * data directory instead, so both are covered.
-     */
-    private File[] saveRoots()
-    {
-        File gameFolder = new File(GAME_PATH);
-        File dataDir = saveDirFor(this, GAME_PATH);
-
-        if (gameFolder.equals(dataDir))
-            return new File[] { gameFolder };
-
-        return new File[] { gameFolder, dataDir };
-    }
-
-    /**
      * Retrodex: each game keeps its saves in files/saves/<game folder name>/
      * (the engine's System.data_directory). Without this every game would
      * share the app's files folder and overwrite the others' saves.
@@ -663,10 +646,11 @@ public class MainActivity extends SDLActivity
         dialog.setCancelable(false);
         dialog.show();
 
-        final File[] roots = saveRoots();
+        final File saveDir = saveDirFor(this, GAME_PATH);
+        final File gameDir = new File(GAME_PATH);
 
         new Thread(() -> {
-            final int imported = SaveTransfer.importSaves(MainActivity.this, uris, roots);
+            final int imported = SaveTransfer.importUserSaves(MainActivity.this, uris, saveDir, gameDir).imported.size();
 
             runOnUiThread(() -> {
                 dialog.dismiss();
@@ -701,11 +685,13 @@ public class MainActivity extends SDLActivity
         dialog.setCancelable(false);
         dialog.show();
 
-        final File[] roots = saveRoots();
+        final File saveDir = saveDirFor(this, GAME_PATH);
+        final File gameDir = new File(GAME_PATH);
 
         new Thread(() -> {
-            final int total = SaveTransfer.findSaveFiles(roots).size();
-            final int exported = SaveTransfer.exportSaves(MainActivity.this, treeUri, roots);
+            final List<File> saves = SaveTransfer.findUserSaves(saveDir, gameDir);
+            final int total = saves.size();
+            final int exported = SaveTransfer.exportFiles(MainActivity.this, treeUri, saves).size();
 
             runOnUiThread(() -> {
                 dialog.dismiss();

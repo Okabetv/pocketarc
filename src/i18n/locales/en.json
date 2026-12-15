@@ -37,10 +37,13 @@
     "patchBy": "Patch by {{author}}",
     "exportSaves": "Export saves",
     "importSaves": "Import saves",
-    "exportDone": "Saves exported.",
-    "importDone_one": "{{count}} save imported.",
-    "importDone_other": "{{count}} saves imported.",
-    "savesError": "Could not complete the saves operation: {{message}}"
+    "exportDone": "Saves exported",
+    "importDone_one": "Imported {{count}} file",
+    "importDone_other": "Imported {{count}} files",
+    "savesError": "Could not complete the saves operation: {{message}}",
+    "exportNone": "No saves to export: you haven't saved in this game yet.",
+    "importNone": "No saves imported: pick .rxdata files exported from Retrodex or a PC.",
+    "importHint": "If the game doesn't find your progress, check you picked your own save (usually Game.rxdata or A.rxdata), not files that come with the game."
   },
   "add": {
     "title": "Add game",

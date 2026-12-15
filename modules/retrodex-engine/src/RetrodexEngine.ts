@@ -55,8 +55,8 @@ type NativeEngine = {
   inspectZip?(uri: string, name: string): Promise<ZipInfo>;
   applyPatch?(uri: string, name: string, size: number, gamePath: string): Promise<number>;
   canManageSaves?(): boolean;
-  exportSaves?(gamePath: string): Promise<boolean>;
-  importSaves?(gamePath: string): Promise<number>;
+  exportSaves?(gamePath: string): Promise<SavesExport | null>;
+  importSaves?(gamePath: string): Promise<SavesImport | null>;
   addListener(event: 'onExtractProgress', listener: (e: ExtractProgress) => void): EventSubscription;
 };
 
@@ -178,14 +178,23 @@ export function canManageSaves(): boolean {
   }
 }
 
-/** Lets the user pick a folder and copies the game's saves there. False if cancelled. */
-export async function exportSaves(gamePath: string): Promise<boolean> {
+/** Save files written by exportSaves. */
+export type SavesExport = { exported: string[] };
+
+/** Save files copied by importSaves, and the ones left out (not save files). */
+export type SavesImport = { imported: string[]; skipped: string[] };
+
+/**
+ * Lets the user pick a folder and copies the player's saves there (not the
+ * save files that ship inside the game). Null if cancelled.
+ */
+export async function exportSaves(gamePath: string): Promise<SavesExport | null> {
   if (!native?.exportSaves) throw new Error('Engine not available in this build');
   return native.exportSaves(gamePath);
 }
 
-/** Lets the user pick save files (e.g. from a PC) and copies them into the game. 0 if cancelled. */
-export async function importSaves(gamePath: string): Promise<number> {
+/** Lets the user pick save files (e.g. from a PC) and copies them into the game. Null if cancelled. */
+export async function importSaves(gamePath: string): Promise<SavesImport | null> {
   if (!native?.importSaves) throw new Error('Engine not available in this build');
   return native.importSaves(gamePath);
 }

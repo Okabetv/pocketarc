@@ -289,10 +289,6 @@ class RetrodexEngineModule : Module() {
     return dir
   }
 
-  /** Where the engine keeps this game's saves (see MainActivity.saveDirFor). */
-  private fun saveRoots(game: File): Array<File> =
-    arrayOf(MainActivity.saveDirFor(context, game.absolutePath), game)
-
   private fun metaFile(game: File) = File(game, "retrodex.json")
 
   private fun readMeta(game: File): JSONObject = try {
@@ -353,14 +349,14 @@ class RetrodexEngineModule : Module() {
 
     Function("canManageSaves") { true }
 
-    // Copies the game's saves into a folder chosen by the user. Resolves with
-    // false if the picker was cancelled.
+    // Copies the player's saves into a folder chosen by the user. Resolves with
+    // { exported: names }, or null if the picker was cancelled.
     AsyncFunction("exportSaves") { gamePath: String, promise: Promise ->
       startSavesPicker(promise, gamePath, EXPORT_SAVES_REQUEST, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE))
     }
 
     // Copies save files chosen by the user (e.g. Game.rxdata from a PC) into
-    // the game. Resolves with the number of files imported (0 if cancelled).
+    // the game. Resolves with { imported, skipped } names, or null if cancelled.
     AsyncFunction("importSaves") { gamePath: String, promise: Promise ->
       val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE)
@@ -379,19 +375,21 @@ class RetrodexEngineModule : Module() {
           if (payload.requestCode == EXPORT_SAVES_REQUEST) {
             val tree = data?.data
             if (payload.resultCode != Activity.RESULT_OK || tree == null) {
-              promise.resolve(false)
+              promise.resolve(null)
             } else {
-              promise.resolve(SaveTransfer.exportSaves(context, tree, saveRoots(game)) > 0)
+              val saves = SaveTransfer.findUserSaves(MainActivity.saveDirFor(context, game.absolutePath), game)
+              promise.resolve(mapOf("exported" to SaveTransfer.exportFiles(context, tree, saves)))
             }
           } else {
             val uris = mutableListOf<Uri>()
             data?.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
             if (uris.isEmpty()) data?.data?.let { uris.add(it) }
             if (payload.resultCode != Activity.RESULT_OK || uris.isEmpty()) {
-              promise.resolve(0)
+              promise.resolve(null)
             } else {
-              val dir = MainActivity.saveDirFor(context, game.absolutePath).apply { mkdirs() }
-              promise.resolve(SaveTransfer.importSaves(context, uris, arrayOf(dir)))
+              val dir = MainActivity.saveDirFor(context, game.absolutePath)
+              val result = SaveTransfer.importUserSaves(context, uris, dir, game)
+              promise.resolve(mapOf("imported" to result.imported, "skipped" to result.skipped))
             }
           }
         } catch (e: Exception) {
