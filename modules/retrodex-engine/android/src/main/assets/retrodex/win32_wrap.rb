@@ -660,37 +660,74 @@ module RetrodexRuby18
 		nil
 	end
 
-	def self.error_line(src, name)
+	# Ruby 1.8 allowed "retry" inside a block to call the iterator again. For
+	# "loop do" that is the same as "next"; any other iterator is left alone.
+	def self.fix_retry(lines, n)
+		line = lines[n - 1]
+		return nil unless line =~ /(?<![\w.])retry(?![\w?!])/
+		indent = line[/\A\s*/].length
+		(n - 2).downto(0) do |i|
+			l = lines[i]
+			next if l.strip.empty? || l.strip.start_with?('#')
+			ind = l[/\A\s*/].length
+			next if ind >= indent
+			indent = ind
+			return nil if l =~ /\A\s*(?:rescue|def)\b/
+			if l =~ /(?:\bdo|\{)\s*(?:\|[^|]*\|)?\s*(?:#.*)?\z/
+				return nil unless l =~ /\A\s*loop\s*(?:do|\{)/
+				return line.sub(/(?<![\w.])retry(?![\w?!])/, 'next')
+			end
+		end
+		nil
+	end
+
+	# Ruby 1.8 read "\x80".."\xff" in a regexp as bytes; in UTF-8 scripts
+	# current Ruby rejects them. Read them as the characters U+0080..U+00FF.
+	def self.fix_hex(line)
+		out = line.gsub(/(?<!\\)((?:\\\\)*)\\x([89a-fA-F][0-9a-fA-F])/) { "#{$1}\\u00#{$2.upcase}" }
+		out == line ? nil : out
+	end
+
+	def self.error_at(src, name)
 		RubyVM::InstructionSequence.compile(src, name)
 		nil
 	rescue SyntaxError => e
-		e.message[/:(\d+):/, 1].to_i
+		[e.message[/:(\d+):/, 1].to_i, e.message]
 	end
 
-	SUSPECT = /^\s*(?:when|if|elsif|unless)\s[^\n#]*[^:\s]\s*:(?!:)(?=\s|$)/
+	SUSPECT = /^\s*(?:when|if|elsif|unless)\s[^\n#]*[^:\s]\s*:(?!:)(?=\s|$)|(?<![\w.])retry(?![\w?!])|\\x[89a-fA-F][0-9a-fA-F]/
 
 	def self.fix_script(src, name)
 		return nil unless src =~ SUSPECT
-		line_no = error_line(src, name)
-		return nil if line_no.nil?
+		err = error_at(src, name)
+		return nil if err.nil?
 		lines = src.split("\n", -1)
 		fixed = 0
 		300.times do
-			break if line_no.nil? || line_no < 1
-			done = false
-			[line_no, line_no - 1].each do |n|
-				new_line = n >= 1 && lines[n - 1] && fix_line(lines[n - 1])
-				next unless new_line
-				lines[n - 1] = new_line
-				fixed += 1
-				done = true
-				break
+			break if err.nil? || err[0] < 1
+			n, msg = err
+			new_line = nil
+			if msg.include?('Invalid retry')
+				new_line = fix_retry(lines, n)
+			elsif msg.include?('invalid multibyte escape')
+				new_line = lines[n - 1] && fix_hex(lines[n - 1])
+			else
+				[n, n - 1].each do |k|
+					next if k < 1 || lines[k - 1].nil?
+					new_line = fix_line(lines[k - 1])
+					if new_line
+						n = k
+						break
+					end
+				end
 			end
-			break unless done
-			line_no = error_line(lines.join("\n"), name)
+			break unless new_line
+			lines[n - 1] = new_line
+			fixed += 1
+			err = error_at(lines.join("\n"), name)
 		end
 		return nil if fixed == 0
-		[lines.join("\n"), fixed, line_no]
+		[lines.join("\n"), fixed, err && err[0]]
 	end
 
 	def self.run
