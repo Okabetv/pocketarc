@@ -4,14 +4,23 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Colors, Spacing } from '@/constants/theme';
 
+type Props = {
+  title: string;
+  /** Replaces the plain title with a custom header. */
+  header?: ReactNode;
+  children: ReactNode;
+};
+
 /** Common page frame: safe area, dark background, big title. */
-export function Screen({ title, children }: { title: string; children: ReactNode }) {
+export function Screen({ title, header, children }: Props) {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title} accessibilityRole="header">
-          {title}
-        </Text>
+        {header ?? (
+          <Text style={styles.title} accessibilityRole="header">
+            {title}
+          </Text>
+        )}
         <View style={styles.body}>{children}</View>
       </ScrollView>
     </SafeAreaView>

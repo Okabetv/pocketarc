@@ -30,3 +30,14 @@ export const Radius = {
   md: 14,
   lg: 20,
 } as const;
+
+/**
+ * Pixel fonts (SIL Open Font License), loaded in the root layout.
+ * `title` is chunky and for short headings only; `label` stays readable for
+ * game names and badges.
+ */
+export const Fonts = {
+  title: 'PressStart2P_400Regular',
+  label: 'Silkscreen_400Regular',
+  labelBold: 'Silkscreen_700Bold',
+} as const;

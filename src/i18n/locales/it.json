@@ -18,7 +18,18 @@
     "extracting": "Estrazione… {{percent}}%",
     "archiveSize": "{{size}} GB · da estrarre",
     "extractError": "Estrazione non riuscita: {{message}}",
-    "chooseZip": "Scegli file .zip del gioco"
+    "chooseZip": "Scegli file .zip del gioco",
+    "lastSession": "▶ ULTIMA PARTITA",
+    "readyToPlay": "★ PRONTO DA GIOCARE",
+    "continue": "CONTINUA",
+    "otherGames": "TUTTI I GIOCHI",
+    "neverPlayed": "Mai giocato",
+    "playedToday": "Giocato oggi",
+    "playedYesterday": "Giocato ieri",
+    "playedDaysAgo_one": "Giocato {{count}} giorno fa",
+    "playedDaysAgo_other": "Giocato {{count}} giorni fa",
+    "gameCount_one": "{{count}} gioco",
+    "gameCount_other": "{{count}} giochi"
   },
   "add": {
     "title": "Aggiungi gioco",

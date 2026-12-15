@@ -1,8 +1,8 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   extractArchive,
@@ -18,8 +18,11 @@ import {
 } from '../../modules/retrodex-engine';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
+import { Cartridge } from '@/components/cartridge';
+import { GameCover } from '@/components/game-cover';
 import { Screen } from '@/components/screen';
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
+import { daysAgo, loadPlayHistory, markPlayed, type PlayHistory } from '@/lib/play-history';
 
 export default function LibraryScreen() {
   const { t } = useTranslation();
@@ -31,7 +34,12 @@ export default function LibraryScreen() {
     done: number;
     total: number;
   } | null>(null);
+  const [history, setHistory] = useState<PlayHistory>({});
   const engine = isEngineAvailable();
+
+  useEffect(() => {
+    loadPlayHistory().then(setHistory);
+  }, []);
 
   const refresh = useCallback(() => {
     setGames(engine ? listGames() : []);
@@ -73,23 +81,84 @@ export default function LibraryScreen() {
   const play = (game: InstalledGame) => {
     try {
       launchGame(game.path);
+      markPlayed(game.path).then(setHistory);
     } catch (e) {
       Alert.alert(t('library.launchError', { message: (e as Error).message }));
     }
   };
 
+  // Most recently played first; games never played keep alphabetical order.
+  const sorted = [...games].sort((a, b) => (history[b.path] ?? 0) - (history[a.path] ?? 0));
+  const [featured, ...others] = sorted;
+
+  const lastPlayedText = (game: InstalledGame) => {
+    const time = history[game.path];
+    if (!time) return t('library.neverPlayed');
+    const days = daysAgo(time);
+    if (days <= 0) return t('library.playedToday');
+    if (days === 1) return t('library.playedYesterday');
+    return t('library.playedDaysAgo', { count: days });
+  };
+
+  const header = (
+    <View style={styles.header}>
+      <Image
+        source={require('@/assets/images/logo-rounded.png')}
+        style={styles.headerLogo}
+        accessibilityIgnoresInvertColors
+      />
+      <Text style={styles.headerTitle} accessibilityRole="header">
+        {t('library.title')}
+      </Text>
+      {games.length > 0 && (
+        <Text style={styles.counter}>{t('library.gameCount', { count: games.length })}</Text>
+      )}
+    </View>
+  );
+
   return (
-    <Screen title={t('library.title')}>
-      {games.map((game) => (
-        <Card key={game.path}>
-          <Text style={styles.gameTitle}>{game.title}</Text>
-          <Text style={styles.gameFolder}>{game.folder}</Text>
-          <Button
-            label={t('library.play')}
-            disabled={extracting !== null}
-            onPress={() => play(game)}
-          />
-        </Card>
+    <Screen title={t('library.title')} header={header}>
+      {featured && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${t('library.continue')} ${featured.title}`}
+          disabled={extracting !== null}
+          onPress={() => play(featured)}
+          style={({ pressed }) => [styles.hero, pressed && styles.heroPressed]}>
+          <GameCover uri={featured.cover} seed={featured.title} style={styles.heroCover} />
+          <View style={styles.heroShade} pointerEvents="none">
+            {SHADE.map((opacity, i) => (
+              <View key={i} style={[styles.heroShadeStep, { opacity }]} />
+            ))}
+          </View>
+          <View style={styles.heroText}>
+            <Text style={styles.heroKicker}>
+              {history[featured.path] ? t('library.lastSession') : t('library.readyToPlay')}
+            </Text>
+            <Text style={styles.heroTitle} numberOfLines={2}>
+              {featured.title}
+            </Text>
+            <Text style={styles.heroMeta}>{lastPlayedText(featured)}</Text>
+            <View style={styles.continueButton}>
+              <Text style={styles.continueLabel}>
+                ▶ {history[featured.path] ? t('library.continue') : t('library.play').toUpperCase()}
+              </Text>
+            </View>
+          </View>
+        </Pressable>
+      )}
+
+      {others.length > 0 && <Text style={styles.section}>{t('library.otherGames')}</Text>}
+      {others.map((game) => (
+        <Cartridge
+          key={game.path}
+          title={game.title}
+          subtitle={lastPlayedText(game)}
+          cover={game.cover}
+          playLabel={t('library.play')}
+          disabled={extracting !== null}
+          onPress={() => play(game)}
+        />
       ))}
 
       {archives.map((archive) => (
@@ -156,11 +225,67 @@ export default function LibraryScreen() {
   );
 }
 
+/** Opacity of each band of the shade over the featured cover, top to bottom. */
+const SHADE = [0.15, 0.3, 0.45, 0.6, 0.72, 0.82, 0.9, 0.94];
+
 function percent(p: { done: number; total: number }): number {
   return p.total > 0 ? Math.min(100, Math.floor((p.done / p.total) * 100)) : 0;
 }
 
 const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm + 2,
+    marginBottom: Spacing.lg,
+  },
+  headerLogo: { width: 40, height: 40, borderRadius: 10 },
+  headerTitle: { color: Colors.text, fontFamily: Fonts.title, fontSize: 18, flexShrink: 1 },
+  counter: {
+    marginLeft: 'auto',
+    color: Colors.textSecondary,
+    fontFamily: Fonts.label,
+    fontSize: 12,
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    overflow: 'hidden',
+  },
+  hero: {
+    borderRadius: Radius.lg,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.silhouette,
+  },
+  heroPressed: { opacity: 0.85 },
+  heroCover: { width: '100%', aspectRatio: 4 / 3 },
+  // Bands of growing opacity: a gradient that works on every Android version.
+  heroShade: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end' },
+  heroShadeStep: { height: '9%', backgroundColor: Colors.background },
+  heroText: { position: 'absolute', left: Spacing.md, right: Spacing.md, bottom: Spacing.md },
+  heroKicker: { color: Colors.accent, fontFamily: Fonts.label, fontSize: 12, letterSpacing: 1 },
+  heroTitle: { color: Colors.text, fontSize: 26, fontWeight: '800', marginTop: 4 },
+  heroMeta: { color: Colors.textSecondary, fontSize: 13, marginTop: 2, marginBottom: Spacing.md },
+  continueButton: {
+    backgroundColor: Colors.accent,
+    borderRadius: Radius.md,
+    paddingVertical: 14,
+    alignItems: 'center',
+    borderBottomWidth: 4,
+    borderBottomColor: '#3FB98A',
+  },
+  continueLabel: { color: Colors.silhouette, fontFamily: Fonts.title, fontSize: 13 },
+  section: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 1,
+    marginTop: Spacing.sm,
+  },
   empty: {
     flex: 1,
     alignItems: 'center',

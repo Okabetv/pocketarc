@@ -18,7 +18,18 @@
     "extracting": "Extracting… {{percent}}%",
     "archiveSize": "{{size}} GB · to extract",
     "extractError": "Extraction failed: {{message}}",
-    "chooseZip": "Choose game .zip file"
+    "chooseZip": "Choose game .zip file",
+    "lastSession": "▶ LAST SESSION",
+    "readyToPlay": "★ READY TO PLAY",
+    "continue": "CONTINUE",
+    "otherGames": "ALL GAMES",
+    "neverPlayed": "Never played",
+    "playedToday": "Played today",
+    "playedYesterday": "Played yesterday",
+    "playedDaysAgo_one": "Played {{count}} day ago",
+    "playedDaysAgo_other": "Played {{count}} days ago",
+    "gameCount_one": "{{count}} game",
+    "gameCount_other": "{{count}} games"
   },
   "add": {
     "title": "Add game",
