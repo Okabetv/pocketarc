@@ -1,6 +1,6 @@
 {
   "name": "retrodex",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo-google-fonts/press-start-2p": "^0.4.1",
