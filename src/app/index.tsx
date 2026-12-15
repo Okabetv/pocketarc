@@ -130,19 +130,19 @@ export default function LibraryScreen() {
     const stats = history[game.path];
     if (!stats?.last) return t('library.neverPlayed');
     const days = daysAgo(stats.last);
-    const when =
-      days <= 0
-        ? t('library.playedToday')
-        : days === 1
-          ? t('library.playedYesterday')
-          : t('library.playedDaysAgo', { count: days });
-    const time = playTime(stats.totalMs);
-    if (!time) return when;
-    const total = time.hours
-      ? t('library.playTimeHours', time)
-      : t('library.playTimeMinutes', time);
-    return `${when} · ${total}`;
+    if (days <= 0) return t('library.playedToday');
+    if (days === 1) return t('library.playedYesterday');
+    return t('library.playedDaysAgo', { count: days });
   };
+
+  const playTimeText = (game: InstalledGame) => {
+    const time = playTime(history[game.path]?.totalMs ?? 0);
+    if (!time) return null;
+    return time.hours ? t('library.playTimeHours', time) : t('library.playTimeMinutes', time);
+  };
+
+  const heroMeta = (game: InstalledGame) =>
+    [lastPlayedText(game), playTimeText(game)].filter(Boolean).join(' · ');
 
   return (
     <Screen
@@ -175,7 +175,7 @@ export default function LibraryScreen() {
             </Text>
             <View style={styles.heroMetaRow}>
               <LanguageBadge game={featured} />
-              <Text style={styles.heroMeta}>{lastPlayedText(featured)}</Text>
+              <Text style={styles.heroMeta}>{heroMeta(featured)}</Text>
             </View>
             <View style={styles.heroActions}>
               <View style={styles.continueButton}>
@@ -203,6 +203,7 @@ export default function LibraryScreen() {
           key={game.path}
           title={game.title}
           subtitle={lastPlayedText(game)}
+          playTime={playTimeText(game)}
           cover={game.cover}
           badge={guessLanguage(game.path, game.title)}
           playLabel={t('library.play')}

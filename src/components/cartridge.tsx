@@ -7,6 +7,8 @@ import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 type Props = {
   title: string;
   subtitle: string;
+  /** Total play time, shown next to the badge. */
+  playTime?: string | null;
   cover?: string;
   /** Language label such as "ITA", when known. */
   badge?: string | null;
@@ -21,6 +23,7 @@ type Props = {
 export function Cartridge({
   title,
   subtitle,
+  playTime,
   cover,
   badge,
   playLabel,
@@ -47,13 +50,25 @@ export function Cartridge({
           <View style={styles.label}>
             <GameCover uri={cover} seed={title} style={styles.cover} />
             <View style={styles.text}>
-              <Text style={styles.title} numberOfLines={2}>
+              {/* Fixed rows, so every cartridge has the same size whatever the title. */}
+              <Text
+                style={styles.title}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}>
                 {title.toUpperCase()}
               </Text>
-              <Text style={styles.subtitle} numberOfLines={2}>
+              <Text style={styles.subtitle} numberOfLines={1}>
                 {subtitle}
               </Text>
-              {badge && <Badge label={badge} />}
+              <View style={styles.infoRow}>
+                {badge && <Badge label={badge} />}
+                {playTime && (
+                  <Text style={styles.subtitle} numberOfLines={1}>
+                    {playTime}
+                  </Text>
+                )}
+              </View>
             </View>
             <View style={[styles.play, pressed && styles.playPressed]}>
               <Text style={styles.playIcon}>▶</Text>
@@ -106,10 +121,12 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.silhouette,
     borderRadius: 6,
     padding: Spacing.sm,
+    height: 88,
   },
   cover: { width: 96, height: 72, borderRadius: 3 },
-  text: { flex: 1, gap: 6 },
-  title: { color: Colors.text, fontFamily: Fonts.labelBold, fontSize: 15, lineHeight: 18 },
+  text: { flex: 1, height: 72, justifyContent: 'space-between' },
+  infoRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, height: 18 },
+  title: { color: Colors.text, fontFamily: Fonts.labelBold, fontSize: 15, lineHeight: 20 },
   subtitle: { color: Colors.textSecondary, fontSize: 12 },
   play: {
     width: 36,
