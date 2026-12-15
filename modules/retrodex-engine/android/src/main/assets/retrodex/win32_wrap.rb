@@ -761,6 +761,29 @@ module RetrodexRuby18
 		[lines.join("\n"), fixed, err && err[0]]
 	end
 
+	# Ruby 1.8: "io.read(1)[0]" was the byte as an Integer, now it is a
+	# one-character String (e.g. Essentials' OGG length reader used for cries).
+	# Only for games that needed the 1.8 syntax fixes (see run_bytes).
+	BYTE_READ = /(\.read\(\s*\d+\s*\))\[(\d+)\](?!\s*(?:=[^=]|,|\.\.))/
+
+	def self.fix_bytes(src)
+		count = 0
+		out = src.gsub(BYTE_READ) { count += 1; "#{$1}.getbyte(#{$2})" }
+		count > 0 ? [out, count] : nil
+	end
+
+	def self.run_bytes
+		$RGSS_SCRIPTS.each_with_index do |s, idx|
+			next unless s.is_a?(Array) && s[3].is_a?(String)
+			result = fix_bytes(s[3])
+			next unless result
+			s[3] = result[0]
+			System.puts(format('[Retrodex] %03d:%s: %d byte reads fixed (Ruby 1.8)', idx, s[1].to_s, result[1])) rescue nil
+		end
+	rescue Exception => e
+		System.puts("[Retrodex] Ruby 1.8 byte fix skipped: #{e.class}: #{e.message}") rescue nil
+	end
+
 	def self.run
 		scripts = $RGSS_SCRIPTS
 		return unless scripts.is_a?(Array)
@@ -782,9 +805,51 @@ end
 
 RetrodexRuby18.run
 
+# Ruby 1.8: String#[] with one index returned the byte as an Integer; since
+# 1.9 it returns a one-character String. Old Essentials reads its binary data
+# (dexdata.dat: growth rate, base stats...) through its own StringInput class,
+# whose getc is "@string[@pos]", so the values arrive as Strings and the game
+# stops with "comparison of String with 6 failed" (PBExperience). Give that
+# class its Ruby 1.8 behaviour back when the game script defines it.
+module RetrodexStringInput18
+	def getc
+		c = super
+		c.is_a?(String) ? c.getbyte(0) : c
+	end
+
+	# Marshal.load of current Ruby reads with getbyte (1.8 used getc).
+	def getbyte
+		defined?(super) ? super : getc
+	end
+
+	# String#each (lines) no longer exists.
+	def each(*args, &block)
+		return super if !@string.is_a?(String) || @string.respond_to?(:each)
+		begin
+			@string.each_line(*args, &block)
+		ensure
+			@pos = 0
+		end
+	end
+
+	def self.watch
+		@tp = TracePoint.new(:end) do |tp|
+			klass = tp.self
+			next unless klass.is_a?(Class) && klass.name == 'StringInput'
+			next unless klass.method_defined?(:getc)
+			klass.prepend(self) unless klass.ancestors.include?(self)
+			System.puts('[Retrodex] StringInput#getc returns bytes (Ruby 1.8)') rescue nil
+			@tp.disable
+		end
+		@tp.enable
+	end
+end
+
 # Methods that Ruby 1.8 had and current Ruby removed. Added only for games that
 # needed the 1.8 syntax fix above, so newer games see standard Ruby.
 if $RETRODEX_RUBY18
+	RetrodexRuby18.run_bytes
+	RetrodexStringInput18.watch
 	class Hash
 		alias_method :index, :key unless method_defined?(:index)
 	end

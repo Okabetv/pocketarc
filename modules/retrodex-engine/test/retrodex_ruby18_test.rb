@@ -11,6 +11,28 @@ end
 PRELOAD = File.expand_path("../android/src/main/assets/retrodex/win32_wrap.rb", __dir__)
 section = File.read(PRELOAD)[/^module RetrodexRuby18\n.*?^end\n/m] or raise "RetrodexRuby18 not found"
 eval(section, TOPLEVEL_BINDING, PRELOAD)
+eval(File.read(PRELOAD)[/^module RetrodexStringInput18\n.*?^end\n/m] || raise("RetrodexStringInput18 not found"), TOPLEVEL_BINDING, PRELOAD)
+
+# Same shape as Essentials' StringInput in Opalo (SpriteWindow + File_Mixins).
+RetrodexStringInput18.watch
+class StringInput
+  def initialize(str) @string = str; @pos = 0 end
+  def eof?; @pos >= @string.size end
+  def getc; ch = @string[@pos]; @pos += 1; ch end
+  def read(len = nil)
+    str = len ? @string[@pos, len] : @string[@pos..-1]
+    @pos += str ? str.size : 0
+    str
+  end
+  def each(&block); @string.each(&block) end
+end
+module FileInputMixin
+  def fgetb; ret = 0; each_byte { |i| ret = i || 0; break }; ret end
+end
+class StringInput
+  include FileInputMixin
+  def each_byte; yield getc while !eof? end
+end
 
 class RetrodexRuby18Test < Minitest::Test
   def fix(src)
@@ -60,5 +82,32 @@ class RetrodexRuby18Test < Minitest::Test
     assert compiles?(out)
     assert_includes out, "\\x7f-\\u009F"
     assert_match Regexp.new(eval(out[/\/.*\//])), "\"ok\""
+  end
+
+  # Old Essentials (Opalo): StringInput#getc must return bytes, as in Ruby 1.8.
+  def test_string_input_getc_bytes
+    f = StringInput.new("\x05\xC8A".b)
+    assert_equal 5, f.fgetb
+    assert_equal 200, f.getc
+    assert_equal 65, f.getc
+    assert_nil f.getc
+    assert_includes System::LOG, "[Retrodex] StringInput#getc returns bytes (Ruby 1.8)"
+  end
+
+  def test_byte_reads
+    out, n = RetrodexRuby18.fix_bytes("a=(file.read(1)[0] rescue 0)\nb=f.read(3)[2]\nc=f.read(4)[0,2]\nf.read(1)[0]=1\n")
+    assert_equal 2, n
+    assert_includes out, "a=(file.read(1).getbyte(0) rescue 0)"
+    assert_includes out, "b=f.read(3).getbyte(2)"
+    assert_includes out, "c=f.read(4)[0,2]"
+    assert_nil RetrodexRuby18.fix_bytes("x = s[0]\n")
+  end
+
+  def test_string_input_marshal_and_each
+    data = Marshal.dump([1, "due", { tre: 3.5 }])
+    assert_equal [1, "due", { tre: 3.5 }], Marshal.load(StringInput.new(data))
+    lines = []
+    StringInput.new("a\nb\n").each { |l| lines << l }
+    assert_equal ["a\n", "b\n"], lines
   end
 end

@@ -37,6 +37,28 @@ function searchTerms(title: string): string[] {
   return [...new Set([clean, accented, short, plain].filter((t) => t.length > 1))];
 }
 
+/** Lowercase words without accents, punctuation and the "pokemon" prefix. */
+function words(text: string): string[] {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((w) => w && w !== 'pokemon');
+}
+
+/**
+ * True when every word searched for appears in the result's name (spaces
+ * ignored, so "ReUnion" matches "Re:Union DX"). Stops automatic searches
+ * from taking an unrelated first result ("Projet Reunion" → "Projet Océara").
+ */
+export function nameMatches(term: string, name: string): boolean {
+  const wanted = words(term);
+  const found = words(name).join('');
+  return wanted.length > 0 && wanted.every((w) => found.includes(w));
+}
+
 /**
  * SteamGridDB game id: the one the user chose, else the first result for the
  * title in Game.ini, then for the folder name (some games have an internal
@@ -52,7 +74,8 @@ async function findGameId(game: InstalledGame, chosen?: number): Promise<number 
     console.log(
       `[Retrodex] cover search "${term}": ${results.slice(0, 3).map((r) => `${r.name} (${r.id})`).join(', ') || 'nothing'}`
     );
-    if (results.length > 0) return results[0].id;
+    const match = results.find((r) => nameMatches(term, r.name));
+    if (match) return match.id;
   }
   return null;
 }
@@ -159,9 +182,11 @@ export async function searchArt(game: InstalledGame, query: string): Promise<str
   } else {
     const results = await api<{ id: number; name: string }>(`/search/autocomplete/${encodeURIComponent(text)}`);
     console.log(`[Retrodex] cover search "${text}": ${results.slice(0, 3).map((r) => `${r.name} (${r.id})`).join(', ') || 'nothing'}`);
-    if (results.length) {
-      id = results[0].id;
-      name = results[0].name;
+    // Typed by the user: prefer a result that contains their words.
+    const pick = results.find((r) => nameMatches(text, r.name)) ?? results[0];
+    if (pick) {
+      id = pick.id;
+      name = pick.name;
     }
   }
   if (id == null) return null;
