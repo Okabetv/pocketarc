@@ -2,21 +2,33 @@ import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import * as Updates from 'expo-updates';
 import { useTranslation } from 'react-i18next';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
-import { getGamesDirectory, isEngineAvailable } from '../../modules/retrodex-engine';
+import { canReportErrors, getGamesDirectory, isEngineAvailable } from '../../modules/retrodex-engine';
 
 import { Card } from '@/components/card';
 import { Screen } from '@/components/screen';
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { LANGUAGES, type LanguagePreference } from '@/i18n';
 import { useLanguage } from '@/i18n/language-context';
+import { isReportingEnabled, setReportingEnabled } from '@/lib/error-report';
 
 const SOURCE_URL = 'https://github.com/nelloascioneweb/retrodex';
 
 export default function SettingsScreen() {
   const { t } = useTranslation();
   const { preference, setPreference } = useLanguage();
+  const [reports, setReports] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    isReportingEnabled().then(setReports);
+  }, []);
+
+  const toggleReports = (value: boolean) => {
+    setReports(value);
+    void setReportingEnabled(value);
+  };
 
   const options: { value: LanguagePreference; name: string }[] = [
     { value: 'system', name: t('settings.languageSystem') },
@@ -53,6 +65,24 @@ export default function SettingsScreen() {
             <Text style={styles.folderPath} selectable>
               {getGamesDirectory()}
             </Text>
+          </Card>
+        </>
+      )}
+
+      {canReportErrors() && reports !== null && (
+        <>
+          <Text style={styles.section}>{t('settings.reports')}</Text>
+          <Card>
+            <View style={styles.switchRow}>
+              <Text style={styles.rowLabel}>{t('settings.reportsSend')}</Text>
+              <Switch
+                value={reports}
+                onValueChange={toggleReports}
+                trackColor={{ true: Colors.accent, false: Colors.border }}
+                thumbColor={Colors.text}
+              />
+            </View>
+            <Text style={styles.folderBody}>{t('settings.reportsBody')}</Text>
           </Card>
         </>
       )}
@@ -122,6 +152,7 @@ const styles = StyleSheet.create({
   },
   radioSelected: { borderColor: Colors.accent },
   radioDot: { width: 10, height: 10, backgroundColor: Colors.accent },
+  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   folderBody: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20 },
   folderPath: { color: Colors.text, fontSize: 13, fontFamily: 'monospace' },
   disclaimer: { color: Colors.textMuted, fontSize: 13, lineHeight: 19, marginTop: Spacing.sm },

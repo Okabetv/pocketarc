@@ -21,6 +21,7 @@ import { Card } from '@/components/card';
 import { ProgressBar } from '@/components/progress-bar';
 import { Screen } from '@/components/screen';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
+import { reportError } from '@/lib/error-report';
 
 type Picked = { zip: PickedZip; info: ZipInfo | null };
 
@@ -77,6 +78,11 @@ export default function AddGameScreen() {
   /** Short title + a message in plain words; the full error goes to the log. */
   const showError = (title: string, e: unknown) => {
     console.warn('[Retrodex] import error', e);
+    reportError('import', e, {
+      step: title,
+      game: game?.zip.name,
+      patch: patch?.zip.name,
+    });
     const code = (e as { code?: string }).code;
     const messages: Record<string, string> = {
       ERR_ZIP_INCOMPLETE: t('add.errorIncomplete'),

@@ -45,6 +45,11 @@ android {
     versionName '0.1.0'
     // Applied to the app when it is minified: see proguard-rules.pro.
     consumerProguardFiles 'proguard-rules.pro'
+    // Sent with error reports.
+    buildConfigField 'String', 'ENGINE_TAG', "\"${engineTag}\""
+  }
+  buildFeatures {
+    buildConfig true
   }
   sourceSets {
     main {

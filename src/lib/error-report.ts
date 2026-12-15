@@ -1,0 +1,193 @@
+/**
+ * Error reports sent to Retrodex's own Supabase project, so the developers can
+ * read what went wrong on any phone without a cable.
+ *
+ * Reports are saved on the phone first (native module, filesDir/retrodex/
+ * reports) and sent later, so nothing is lost without internet or when the
+ * engine process dies. Sent: error text and log, game and patch names, app,
+ * update and engine versions, phone model and Android version, and a random
+ * id per installation. Never sent: saves, game files, accounts or names.
+ * Users can turn sending off in Settings.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
+import * as Updates from 'expo-updates';
+import { AppState, Platform } from 'react-native';
+
+import {
+  canReportErrors,
+  deleteErrorReport,
+  engineTag,
+  listErrorReports,
+  listGames,
+  saveErrorReport,
+  type InstalledGame,
+} from '../../modules/retrodex-engine';
+
+// Public by design: it can only call retrodex_report(), which adds a row.
+// Reading reports needs the project's secret key (never in the app).
+const SUPABASE_URL = 'https://ycwtscqmegwdqnyuhpvk.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_EEne7_2f4HuOAM813AmDdA_LvNPrCsx';
+
+const INSTALL_ID_KEY = 'retrodex.installId';
+const ENABLED_KEY = 'retrodex.errorReports.enabled';
+
+let flushing = false;
+
+/** Random id of this installation (not linked to the person or the phone). */
+async function installId(): Promise<string> {
+  let id = await AsyncStorage.getItem(INSTALL_ID_KEY);
+  if (!id) {
+    const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16));
+    hex[12] = '4';
+    hex[16] = ((parseInt(hex[16], 16) & 3) | 8).toString(16);
+    const h = hex.join('');
+    id = `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+    await AsyncStorage.setItem(INSTALL_ID_KEY, id);
+  }
+  return id;
+}
+
+export async function isReportingEnabled(): Promise<boolean> {
+  return (await AsyncStorage.getItem(ENABLED_KEY)) !== 'false';
+}
+
+export async function setReportingEnabled(enabled: boolean): Promise<void> {
+  await AsyncStorage.setItem(ENABLED_KEY, enabled ? 'true' : 'false');
+}
+
+function errorText(e: unknown): { message: string; backtrace?: string } {
+  if (e instanceof Error) {
+    const code = (e as { code?: string }).code;
+    return { message: `${code ? `[${code}] ` : ''}${e.name}: ${e.message}`, backtrace: e.stack };
+  }
+  return { message: String(e) };
+}
+
+/**
+ * Saves an app-side error (import, patch, covers…) for the next flush.
+ * `kind` says where it happened; `extra` holds small context values.
+ */
+export function reportError(kind: string, e: unknown, extra?: Record<string, unknown>): void {
+  try {
+    saveErrorReport({ kind, ...errorText(e), extra });
+    void flushErrorReports();
+  } catch {
+    // Reporting must never break the app.
+  }
+}
+
+/** Saves JS crashes before React Native shows the red screen / closes. */
+export function installJsErrorHandler(): void {
+  const g = globalThis as unknown as {
+    ErrorUtils?: {
+      getGlobalHandler(): (error: unknown, isFatal?: boolean) => void;
+      setGlobalHandler(handler: (error: unknown, isFatal?: boolean) => void): void;
+    };
+  };
+  const utils = g.ErrorUtils;
+  if (!utils || !canReportErrors()) return;
+  const previous = utils.getGlobalHandler();
+  utils.setGlobalHandler((error, isFatal) => {
+    try {
+      saveErrorReport({ kind: isFatal ? 'js_fatal' : 'js', ...errorText(error) });
+    } catch {
+      // ignore
+    }
+    previous(error, isFatal);
+  });
+}
+
+function gameFor(path: unknown, games: InstalledGame[]): InstalledGame | undefined {
+  if (typeof path !== 'string' || !path) return undefined;
+  const clean = path.replace(/\/+$/, '');
+  return games.find((g) => g.path.replace(/\/+$/, '') === clean);
+}
+
+/** Sends the saved reports (oldest first). Safe to call often. */
+export async function flushErrorReports(): Promise<void> {
+  if (flushing || !canReportErrors()) return;
+  flushing = true;
+  try {
+    const pending = listErrorReports();
+    if (pending.length === 0) return;
+    if (!(await isReportingEnabled())) {
+      // Turned off: drop them instead of keeping them forever.
+      pending.forEach((r) => deleteErrorReport(r.id));
+      return;
+    }
+    const id = await installId();
+    let games: InstalledGame[] = [];
+    try {
+      games = listGames();
+    } catch {
+      // ignore
+    }
+    const constants = Platform.constants as { Model?: string; Manufacturer?: string; Release?: string };
+    for (const item of pending) {
+      let report: Record<string, unknown>;
+      try {
+        report = JSON.parse(item.json);
+      } catch {
+        deleteErrorReport(item.id);
+        continue;
+      }
+      const game = gameFor(report.game_path, games);
+      const folder =
+        game?.folder ??
+        (typeof report.game_path === 'string' ? report.game_path.split('/').pop() : undefined);
+      const body = {
+        install_id: id,
+        kind: report.kind,
+        occurred_at: report.occurred_at,
+        message: report.message,
+        backtrace: report.backtrace,
+        log_tail: report.log_tail,
+        app_version: Constants.expoConfig?.version,
+        update_id: Updates.isEmbeddedLaunch ? 'embedded' : Updates.updateId,
+        engine_tag: engineTag(),
+        device_model: [constants.Manufacturer, constants.Model].filter(Boolean).join(' '),
+        android_version: `${constants.Release ?? ''} (API ${Platform.Version})`,
+        game_title: game?.title,
+        game_folder: folder,
+        patch_name: game?.patchLanguage
+          ? [game.patchLanguage, game.patchAuthor].filter(Boolean).join(' · ')
+          : undefined,
+        dedupe_key: `${report.kind}:${String(report.message ?? '').slice(0, 150)}`,
+        extra: report.extra,
+      };
+      let res: Response;
+      try {
+        res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/retrodex_report`, {
+          method: 'POST',
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ report: body }),
+        });
+      } catch {
+        return; // offline: try again at the next start or return to the app
+      }
+      // 2xx: stored (or dropped by the server's limits). 4xx: the report is
+      // malformed, retrying would not help. 5xx: keep it for later.
+      if (res.status < 500) deleteErrorReport(item.id);
+      else return;
+    }
+  } catch {
+    // Reporting must never break the app.
+  } finally {
+    flushing = false;
+  }
+}
+
+/** Flushes at start and every time the app comes back (e.g. from a game). */
+export function startErrorReporting(): () => void {
+  installJsErrorHandler();
+  void flushErrorReports();
+  const sub = AppState.addEventListener('change', (state) => {
+    if (state === 'active') void flushErrorReports();
+  });
+  return () => sub.remove();
+}

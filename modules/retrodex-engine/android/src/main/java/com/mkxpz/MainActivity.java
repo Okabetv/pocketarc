@@ -248,6 +248,7 @@ public class MainActivity extends SDLActivity
         // every game (read from RETRODEX_PRELOAD, see engine patch 0003).
         installPreloadScript();
         installSaveDir();
+        ErrorReports.markGame(this, GAME_PATH);
 
         // Restore the FPS overlay toggle.
         fpsOverlayEnabled = prefs.getBoolean(PREFS_FPS_OVERLAY, false);
@@ -288,6 +289,18 @@ public class MainActivity extends SDLActivity
     public void onBackPressed()
     {
         toggleSideMenu();
+    }
+
+    /**
+     * Retrodex: mkxp-z shows Ruby errors in an SDL message box. Keep a copy
+     * (with the log) for the error report the app sends later.
+     */
+    @Override
+    public int messageboxShowMessageBox(int flags, String title, String message,
+            int[] buttonFlags, int[] buttonIds, String[] buttonTexts, int[] colors)
+    {
+        ErrorReports.saveEngineMessage(this, GAME_PATH, flags, title, message);
+        return super.messageboxShowMessageBox(flags, title, message, buttonFlags, buttonIds, buttonTexts, colors);
     }
 
     /** Name of the preload copy written by the app (see setPreload). */

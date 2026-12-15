@@ -60,6 +60,10 @@ type NativeEngine = {
   extractArchive?(path: string): Promise<string>;
   launchGame(path: string): void;
   setPreload?(source: string): void;
+  engineTag?(): string;
+  listErrorReports?(): { id: string; json: string }[];
+  deleteErrorReport?(id: string): void;
+  saveErrorReport?(json: string): void;
   deleteGame?(path: string): Promise<void>;
   pickZip?(): Promise<PickedZip | null>;
   importZip?(uri: string, name: string, size: number): Promise<string>;
@@ -281,4 +285,32 @@ export async function setPatchInfo(
 ): Promise<void> {
   if (!native?.setPatchInfo) throw new Error('Engine not available in this build');
   return native.setPatchInfo(gamePath, patchName, language, author);
+}
+
+/** Engine release in this APK (e.g. "engine-0.1.4"), or null on older builds. */
+export function engineTag(): string | null {
+  try {
+    return native?.engineTag?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when this build keeps error reports on the phone. */
+export function canReportErrors(): boolean {
+  return !!native?.listErrorReports;
+}
+
+/** Error reports waiting to be sent, oldest first (also collects crash exits). */
+export function listErrorReports(): { id: string; json: string }[] {
+  return native?.listErrorReports?.() ?? [];
+}
+
+export function deleteErrorReport(id: string): void {
+  native?.deleteErrorReport?.(id);
+}
+
+/** Saves a report on the phone; it is sent by the next flush. */
+export function saveErrorReport(report: Record<string, unknown>): void {
+  native?.saveErrorReport?.(JSON.stringify(report));
 }

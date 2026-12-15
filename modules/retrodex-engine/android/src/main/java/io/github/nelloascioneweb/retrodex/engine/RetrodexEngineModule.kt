@@ -889,6 +889,27 @@ class RetrodexEngineModule : Module() {
       }
     }
 
+    // --- Error reports (sent by src/lib/error-report.ts) -------------------
+    Function("engineTag") { com.mkxpz.BuildConfig.ENGINE_TAG }
+
+    /** Pending reports, oldest first: [{ id, json }]. Also collects crash exits. */
+    Function("listErrorReports") {
+      com.mkxpz.ErrorReports.collectExits(context)
+      val files = com.mkxpz.ErrorReports.dir(context)
+        .listFiles { f -> f.name.endsWith(".json") }
+        ?.sortedBy { it.name } ?: emptyList()
+      files.map { mapOf("id" to it.nameWithoutExtension, "json" to it.readText()) }
+    }
+
+    Function("deleteErrorReport") { id: String ->
+      if (id.contains('/') || id.contains("..")) throw IllegalArgumentException("bad id")
+      File(com.mkxpz.ErrorReports.dir(context), "$id.json").delete()
+    }
+
+    Function("saveErrorReport") { json: String ->
+      com.mkxpz.ErrorReports.save(context, JSONObject(json))
+    }
+
     Function("launchGame") { path: String ->
       val dir = File(path)
       if (!File(dir, "Game.ini").isFile) {
