@@ -1,8 +1,8 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   extractArchive,
@@ -18,11 +18,20 @@ import {
 } from '../../modules/retrodex-engine';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
+import { Badge } from '@/components/badge';
 import { Cartridge } from '@/components/cartridge';
 import { GameCover } from '@/components/game-cover';
 import { Screen } from '@/components/screen';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
-import { daysAgo, loadPlayHistory, markPlayed, type PlayHistory } from '@/lib/play-history';
+import { guessLanguage } from '@/lib/game-language';
+import {
+  addPlayTime,
+  daysAgo,
+  loadPlayHistory,
+  markPlayed,
+  playTime,
+  type PlayHistory,
+} from '@/lib/play-history';
 
 export default function LibraryScreen() {
   const { t } = useTranslation();
@@ -37,8 +46,23 @@ export default function LibraryScreen() {
   const [history, setHistory] = useState<PlayHistory>({});
   const engine = isEngineAvailable();
 
+  // Game currently open in the engine. The engine is another Android screen:
+  // Retrodex goes to the background while it runs and comes back when the
+  // player exits, which is when the session time is added.
+  const session = useRef<{ path: string; start: number; left: boolean } | null>(null);
+
   useEffect(() => {
     loadPlayHistory().then(setHistory);
+    const sub = AppState.addEventListener('change', (state) => {
+      const current = session.current;
+      if (!current) return;
+      if (state === 'background') current.left = true;
+      else if (state === 'active' && current.left) {
+        session.current = null;
+        addPlayTime(current.path, current.start).then(setHistory);
+      }
+    });
+    return () => sub.remove();
   }, []);
 
   const refresh = useCallback(() => {
@@ -81,23 +105,33 @@ export default function LibraryScreen() {
   const play = (game: InstalledGame) => {
     try {
       launchGame(game.path);
-      markPlayed(game.path).then(setHistory);
+      session.current = startSession(game.path);
+      markPlayed(game.path, session.current.start).then(setHistory);
     } catch (e) {
       Alert.alert(t('library.launchError', { message: (e as Error).message }));
     }
   };
 
   // Most recently played first; games never played keep alphabetical order.
-  const sorted = [...games].sort((a, b) => (history[b.path] ?? 0) - (history[a.path] ?? 0));
+  const sorted = [...games].sort((a, b) => (history[b.path]?.last ?? 0) - (history[a.path]?.last ?? 0));
   const [featured, ...others] = sorted;
 
   const lastPlayedText = (game: InstalledGame) => {
-    const time = history[game.path];
-    if (!time) return t('library.neverPlayed');
-    const days = daysAgo(time);
-    if (days <= 0) return t('library.playedToday');
-    if (days === 1) return t('library.playedYesterday');
-    return t('library.playedDaysAgo', { count: days });
+    const stats = history[game.path];
+    if (!stats?.last) return t('library.neverPlayed');
+    const days = daysAgo(stats.last);
+    const when =
+      days <= 0
+        ? t('library.playedToday')
+        : days === 1
+          ? t('library.playedYesterday')
+          : t('library.playedDaysAgo', { count: days });
+    const time = playTime(stats.totalMs);
+    if (!time) return when;
+    const total = time.hours
+      ? t('library.playTimeHours', time)
+      : t('library.playTimeMinutes', time);
+    return `${when} · ${total}`;
   };
 
   const header = (
@@ -133,15 +167,18 @@ export default function LibraryScreen() {
           </View>
           <View style={styles.heroText}>
             <Text style={styles.heroKicker}>
-              {history[featured.path] ? t('library.lastSession') : t('library.readyToPlay')}
+              {history[featured.path]?.last ? t('library.lastSession') : t('library.readyToPlay')}
             </Text>
             <Text style={styles.heroTitle} numberOfLines={2}>
               {featured.title}
             </Text>
-            <Text style={styles.heroMeta}>{lastPlayedText(featured)}</Text>
+            <View style={styles.heroMetaRow}>
+              <LanguageBadge game={featured} />
+              <Text style={styles.heroMeta}>{lastPlayedText(featured)}</Text>
+            </View>
             <View style={styles.continueButton}>
               <Text style={styles.continueLabel}>
-                ▶ {history[featured.path] ? t('library.continue') : t('library.play').toUpperCase()}
+                ▶ {history[featured.path]?.last ? t('library.continue') : t('library.play').toUpperCase()}
               </Text>
             </View>
           </View>
@@ -155,6 +192,7 @@ export default function LibraryScreen() {
           title={game.title}
           subtitle={lastPlayedText(game)}
           cover={game.cover}
+          badge={guessLanguage(game.path, game.title)}
           playLabel={t('library.play')}
           disabled={extracting !== null}
           onPress={() => play(game)}
@@ -225,6 +263,15 @@ export default function LibraryScreen() {
   );
 }
 
+function LanguageBadge({ game }: { game: InstalledGame }) {
+  const label = guessLanguage(game.path, game.title);
+  return label ? <Badge label={label} /> : null;
+}
+
+function startSession(path: string) {
+  return { path, start: Date.now(), left: false };
+}
+
 /** Opacity of each band of the shade over the featured cover, top to bottom. */
 const SHADE = [0.15, 0.3, 0.45, 0.6, 0.72, 0.82, 0.9, 0.94];
 
@@ -269,7 +316,14 @@ const styles = StyleSheet.create({
   heroText: { position: 'absolute', left: Spacing.md, right: Spacing.md, bottom: Spacing.md },
   heroKicker: { color: Colors.accent, fontFamily: Fonts.label, fontSize: 12, letterSpacing: 1 },
   heroTitle: { color: Colors.text, fontSize: 26, fontWeight: '800', marginTop: 4 },
-  heroMeta: { color: Colors.textSecondary, fontSize: 13, marginTop: 2, marginBottom: Spacing.md },
+  heroMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    marginTop: 4,
+    marginBottom: Spacing.md,
+  },
+  heroMeta: { color: Colors.textSecondary, fontSize: 13, flexShrink: 1 },
   continueButton: {
     backgroundColor: Colors.accent,
     borderRadius: Radius.md,

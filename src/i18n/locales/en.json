@@ -29,7 +29,9 @@
     "playedDaysAgo_one": "Played {{count}} day ago",
     "playedDaysAgo_other": "Played {{count}} days ago",
     "gameCount_one": "{{count}} game",
-    "gameCount_other": "{{count}} games"
+    "gameCount_other": "{{count}} games",
+    "playTimeHours": "{{hours}} h {{minutes}} min",
+    "playTimeMinutes": "{{minutes}} min"
   },
   "add": {
     "title": "Add game",

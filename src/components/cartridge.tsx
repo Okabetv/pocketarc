@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Badge } from '@/components/badge';
 import { GameCover } from '@/components/game-cover';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 
@@ -7,13 +8,15 @@ type Props = {
   title: string;
   subtitle: string;
   cover?: string;
+  /** Language label such as "ITA", when known. */
+  badge?: string | null;
   playLabel: string;
   disabled?: boolean;
   onPress: () => void;
 };
 
 /** A game shown as a pixel-art cartridge: notched shell, ridges, cover label. */
-export function Cartridge({ title, subtitle, cover, playLabel, disabled, onPress }: Props) {
+export function Cartridge({ title, subtitle, cover, badge, playLabel, disabled, onPress }: Props) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -35,9 +38,10 @@ export function Cartridge({ title, subtitle, cover, playLabel, disabled, onPress
               <Text style={styles.title} numberOfLines={2}>
                 {title.toUpperCase()}
               </Text>
-              <Text style={styles.subtitle} numberOfLines={1}>
+              <Text style={styles.subtitle} numberOfLines={2}>
                 {subtitle}
               </Text>
+              {badge && <Badge label={badge} />}
             </View>
             <View style={[styles.play, pressed && styles.playPressed]}>
               <Text style={styles.playIcon}>▶</Text>
