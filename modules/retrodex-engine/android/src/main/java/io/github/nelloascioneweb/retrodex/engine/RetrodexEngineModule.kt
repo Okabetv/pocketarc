@@ -107,6 +107,24 @@ class RetrodexEngineModule : Module() {
   }
 
   /**
+   * Picture to show as the game's cover: the title screen in Graphics/Titles
+   * (a file named like "title" if there is one, otherwise the largest image).
+   * Null when the graphics are packed in an encrypted archive.
+   */
+  private fun findCover(game: File): String? {
+    val titles = File(game, "Graphics/Titles").takeIf { it.isDirectory }
+      ?: game.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("Graphics", true) }
+        ?.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("Titles", true) }
+      ?: return null
+    val images = titles.listFiles()
+      ?.filter { it.isFile && it.extension.lowercase() in setOf("png", "jpg", "jpeg", "bmp") }
+      ?: return null
+    return (images.firstOrNull { it.nameWithoutExtension.equals("title", true) }
+      ?: images.filter { it.nameWithoutExtension.contains("title", true) }.maxByOrNull { it.length() }
+      ?: images.maxByOrNull { it.length() })?.absolutePath
+  }
+
+  /**
    * Extracts [zip] into [dest]. If the archive keeps the game inside a folder,
    * that folder level is removed, so Game.ini always ends up in [dest].
    * Existing files are overwritten (a half-finished copy gets completed).
@@ -261,7 +279,7 @@ class RetrodexEngineModule : Module() {
             "folder" to dir.name,
             "path" to dir.absolutePath,
             "title" to (readTitle(File(dir, "Game.ini")) ?: dir.name)
-          )
+          ) + (findCover(dir)?.let { mapOf("cover" to it) } ?: emptyMap())
         }
       games
     }

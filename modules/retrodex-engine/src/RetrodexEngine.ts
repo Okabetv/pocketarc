@@ -8,6 +8,8 @@ export type InstalledGame = {
   path: string;
   /** Title read from Game.ini, or the folder name. */
   title: string;
+  /** Title-screen image (absolute path), when the game has one. Missing in builds before 0.2. */
+  cover?: string;
 };
 
 export type GameArchive = {
