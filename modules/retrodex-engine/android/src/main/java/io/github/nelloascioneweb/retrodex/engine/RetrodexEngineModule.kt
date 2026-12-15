@@ -289,6 +289,34 @@ class RetrodexEngineModule : Module() {
     return dir
   }
 
+  /**
+   * Copies error logs written by a game (e.g. Essentials' traceback.log or
+   * errorlog.txt) to Android/data/<package>/files/logs/<game folder>/, which
+   * can be read over USB, unlike the app's internal storage in release builds.
+   */
+  private fun publishLogs(game: File) {
+    try {
+      val external = context.getExternalFilesDir(null) ?: return
+      val sources = listOf(game, MainActivity.saveDirFor(context, game.absolutePath))
+        .flatMap { it.listFiles()?.toList() ?: emptyList() }
+        .filter { f ->
+          f.isFile && f.length() < 4L * 1024 * 1024 &&
+            (f.extension.equals("log", true) || f.name.lowercase().startsWith("errorlog"))
+        }
+      if (sources.isEmpty()) return
+      val out = File(File(external, "logs"), game.name).apply { mkdirs() }
+      for (src in sources) {
+        val dest = File(out, src.name)
+        if (!dest.exists() || dest.lastModified() < src.lastModified()) {
+          src.copyTo(dest, overwrite = true)
+          dest.setLastModified(src.lastModified())
+        }
+      }
+    } catch (e: Exception) {
+      // Logs are a debugging aid only.
+    }
+  }
+
   private fun metaFile(game: File) = File(game, "retrodex.json")
 
   private fun readMeta(game: File): JSONObject = try {
@@ -544,6 +572,7 @@ class RetrodexEngineModule : Module() {
         .sortedBy { it.name.lowercase() }
         .mapNotNull { findGameFolder(it) }
         .map { dir ->
+          publishLogs(dir)
           val meta = readMeta(dir)
           mapOf(
             "folder" to dir.name,
