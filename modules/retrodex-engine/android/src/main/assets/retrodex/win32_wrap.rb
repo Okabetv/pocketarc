@@ -255,6 +255,8 @@ def common_keystate(vkey)
 		pressed = double_state(states, :LSHIFT, :RSHIFT)
 	elsif vkey_name == :MENU
 		pressed = double_state(states, :LALT, :RALT)
+		# Phone Y (sends D) is the turbo key (Alt) where Retrodex asks for it.
+		pressed ||= common_keystate(0x44) == 1 if $RETRODEX_Y_IS_ALT
 	elsif vkey_name == :CONTROL
 		pressed = double_state(states, :LCTRL, :RCTRL)
 	else
@@ -1062,3 +1064,167 @@ if $RETRODEX_RUBY18
 		alias_method :indices, :values_at unless method_defined?(:indices)
 	end
 end
+
+# Opalo (old Essentials, its own keyboard Input): phone buttons like the other
+# games. X/START (keyboard Z, unused by Opalo) open the menu on the map, B goes
+# back and runs when held (A used to), Y is the turbo key (Alt), and the yellow PC-keyboard help picture
+# shown at the start becomes one with the phone buttons. Game files untouched.
+module RetrodexOpalo
+	RUN_ON_C = /(\$PokemonGlobal\.runtoggle\) : )Input\.press\?\(Input::C\)/
+	MENU_ON_B = /if Input\.trigger\?\(Input::B\)(\s*\n\s*unless pbMapInterpreterRunning\? or \$game_system\.menu_disabled)/
+	HELP_PICTURE = %r{(\A|[/\\])Graphics[/\\]Pictures[/\\]helpbg(\.png)?\z}i
+
+	def self.game?
+		ini = File.read('Game.ini') rescue ''
+		ini =~ /^\s*Title\s*=.*Opalo/i ? true : false
+	end
+
+	# Keyboard Z (0x5A), read through Opalo's own Input module.
+	def self.menu_trigger?
+		Input.updateKeyState(0x5A)
+		states = Input.instance_variable_get(:@triggerstate)
+		states ? !!states[0x5A] : false
+	rescue Exception
+		false
+	end
+
+	def self.run
+		return unless game?
+		$RETRODEX_Y_IS_ALT = true
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[3].is_a?(String) && s[3] =~ MENU_ON_B
+			s[3] = s[3].sub(MENU_ON_B) { "if RetrodexOpalo.menu_trigger?#{$1}" }
+			System.puts('[Retrodex] Opalo: X/START open the menu, B goes back') rescue nil
+		end
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[3].is_a?(String) && s[3] =~ RUN_ON_C
+			s[3] = s[3].sub(RUN_ON_C) { "#{$1}Input.press?(Input::B)" }
+			System.puts('[Retrodex] Opalo: hold B to run') rescue nil
+		end
+		Bitmap.prepend(HelpPicture)
+		System.puts('[Retrodex] Opalo: phone controls help picture ready') rescue nil
+	rescue Exception => e
+		System.puts("[Retrodex] Opalo controls not set: #{e.class}: #{e.message}") rescue nil
+	end
+
+	module HelpPicture
+		def initialize(*args)
+			if args.length == 1 && args[0].is_a?(String) && args[0] =~ HELP_PICTURE
+				super(512, 384)
+				RetrodexOpalo.draw_help(self) rescue nil
+			else
+				super
+			end
+		end
+	end
+
+	BG = Color.new(27, 19, 64)
+	STAR = Color.new(61, 47, 126)
+	FRAME = Color.new(91, 63, 217)
+	INNER = Color.new(51, 38, 110)
+	MINT = Color.new(124, 255, 196)
+	DARK = Color.new(22, 11, 58)
+	WHITE = Color.new(248, 248, 248)
+	SHADOW = Color.new(11, 6, 32)
+
+	ROWS = [
+		[:dpad, nil, 'Muoviti e scorri gli elenchi'],
+		[:button, 'A', 'Interagisci e conferma'],
+		[:button, 'B', 'Indietro. Tienilo premuto per correre'],
+		[:button, 'X', 'Apri il menu (anche START)'],
+		[:button, 'Y', 'Turbo: accelera il gioco'],
+	]
+	BUTTON_COLORS = {
+		'A' => [Color.new(124, 255, 196), DARK],
+		'B' => [Color.new(255, 122, 168), DARK],
+		'X' => [Color.new(122, 98, 240), WHITE],
+		'Y' => [Color.new(255, 209, 102), DARK],
+	}
+
+	def self.draw_help(b)
+		b.fill_rect(0, 0, 512, 384, BG)
+		seed = 7
+		70.times do
+			seed = (seed * 1103515245 + 12345) & 0x7fffffff
+			x = (seed % 256) * 2
+			seed = (seed * 1103515245 + 12345) & 0x7fffffff
+			y = (seed % 192) * 2
+			b.fill_rect(x, y, 2, 2, STAR)
+		end
+		frame(b, 0, 0, 512, 384, 4, FRAME)
+		frame(b, 6, 6, 500, 372, 2, INNER)
+		[[10, 10], [496, 10], [10, 368], [496, 368]].each { |x, y| b.fill_rect(x, y, 6, 6, MINT) }
+
+		b.font.bold = true rescue nil
+		b.font.size = 32
+		text(b, 0, 22, 512, 40, 'COMANDI', MINT, 1)
+		b.fill_rect(200, 64, 112, 4, MINT)
+
+		b.font.bold = false rescue nil
+		b.font.size = 24
+		ROWS.each_with_index do |(kind, label, desc), i|
+			y = 84 + i * 56
+			b.fill_rect(28, y, 456, 48, DARK)
+			if kind == :dpad
+				dpad(b, 40, y + 4)
+			else
+				button(b, 42, y + 4, label)
+			end
+			text(b, 96, y, 380, 48, desc, WHITE, 0)
+		end
+	end
+
+	def self.text(b, x, y, w, h, str, color, align)
+		b.font.color = SHADOW
+		b.draw_text(x + 2, y + 2, w, h, str, align)
+		b.font.color = color
+		b.draw_text(x, y, w, h, str, align)
+	end
+
+	def self.frame(b, x, y, w, h, t, c)
+		b.fill_rect(x, y, w, t, c)
+		b.fill_rect(x, y + h - t, w, t, c)
+		b.fill_rect(x, y, t, h, c)
+		b.fill_rect(x + w - t, y, t, h, c)
+	end
+
+	# A round button, 40 px, drawn row by row.
+	def self.button(b, x, y, label)
+		fill, ink = BUTTON_COLORS[label]
+		shade = Color.new(fill.red * 0.7, fill.green * 0.7, fill.blue * 0.7)
+		r = 20.0
+		40.times do |row|
+			dy = row - r + 0.5
+			half = Math.sqrt([r * r - dy * dy, 0].max)
+			w = (half * 2).round
+			next if w <= 0
+			b.fill_rect(x + 20 - w / 2, y + row, w, 1, SHADOW)
+			inner = Math.sqrt([(r - 2) ** 2 - dy * dy, 0].max)
+			iw = (inner * 2).round
+			next if iw <= 0
+			b.fill_rect(x + 20 - iw / 2, y + row, iw, 1, row > 30 ? shade : fill)
+		end
+		b.font.bold = true rescue nil
+		b.font.size = 24
+		b.font.color = ink
+		b.draw_text(x, y, 40, 40, label, 1)
+		b.font.bold = false rescue nil
+		b.font.size = 24
+	end
+
+	def self.dpad(b, x, y)
+		b.fill_rect(x + 14, y, 16, 40, SHADOW)
+		b.fill_rect(x, y + 12, 44, 16, SHADOW)
+		b.fill_rect(x + 16, y + 2, 12, 36, INNER)
+		b.fill_rect(x + 2, y + 14, 40, 12, INNER)
+		# arrows
+		3.times do |k|
+			b.fill_rect(x + 20 - k * 2, y + 5 + k * 2, 4 + k * 4, 2, MINT)
+			b.fill_rect(x + 20 - k * 2, y + 33 - k * 2, 4 + k * 4, 2, MINT)
+			b.fill_rect(x + 5 + k * 2, y + 18 - k * 2, 2, 4 + k * 4, MINT)
+			b.fill_rect(x + 37 - k * 2, y + 18 - k * 2, 2, 4 + k * 4, MINT)
+		end
+	end
+end
+
+RetrodexOpalo.run
