@@ -12,31 +12,37 @@
 
 ---
 
-> **Status: early development (v0.1).** The app shell is ready; the game engine and the
-> import flow are being built. It cannot run games yet.
+> **Status: early testing (v0.2.3, Android).** The mkxp-z engine runs on Android and large
+> Essentials fan games are playable end to end with their translation patch. Not released yet.
 
-## What it will do
+## What it does
 
 1. You download a fan game and, optionally, a fan-made translation patch from their creators' official pages.
-2. In Retrodex you pick the two archives (`.zip`, `.rar` or `.7z`).
-3. Retrodex extracts them, applies the patch, fixes the known Windows-only bits and adds the game to your library.
-4. You tap the game and play, with touch controls or a gamepad.
+2. In Retrodex you pick the two archives (`.zip` today; `.rar` and `.7z` planned).
+3. Retrodex extracts them, applies the patch (plain file patches, and Windows-installer patches that
+   adapt the game's files), fixes the known Windows-only bits at run time and adds the game to your library.
+4. You tap the game and play, with on-screen controls or a gamepad.
+
+What works today:
+
+- **Engine:** [mkxp-z](https://github.com/mkxp-z/mkxp-z) as a native module, fullscreen, saves kept per game.
+- **Compatibility fixes at run time**, without editing the game: Win32API emulation, file names that
+  differ only in letter case (as on Windows), Ruby 1.8 syntax used by old Essentials versions.
+- **Library:** last played game first with *Continue*, the others as pixel-art cartridges, play time,
+  patch language and author, covers (from the game, from [SteamGridDB](https://www.steamgriddb.com) or picked from the phone).
+- **Saves:** export and import from the Library (e.g. to move a save from a PC).
 
 Retrodex is a generic player, like a video player for movies:
 **it does not include, host or link to any game or patch.** You only use files you already have.
-
-## Screenshots
-
-<img src="docs/screenshot-v0.1.png" alt="Library, Add game and Settings screens" width="720" />
 
 ## Roadmap
 
 | Phase | Goal | State |
 | --- | --- | --- |
-| 1 · Foundations | Expo app shell, icon, translations, EAS development build | 🚧 in progress |
-| 2 · Engine | [mkxp-z](https://github.com/mkxp-z/mkxp-z) running on Android as a native module | ⏳ |
-| 3 · Real-game test | A large Essentials fan game with a translation patch, playable end to end | ⏳ |
-| 4 · Automatic import | Pick archives, extract, patch, auto-fix, library card with language badge | ⏳ |
+| 1 · Foundations | Expo app shell, icon, translations, EAS development build | ✅ |
+| 2 · Engine | [mkxp-z](https://github.com/mkxp-z/mkxp-z) running on Android as a native module | ✅ |
+| 3 · Real-game test | A large Essentials fan game with a translation patch, playable end to end | ✅ |
+| 4 · Automatic import | Pick archives, extract, patch, auto-fix, library card with language badge | 🚧 zip done, rar/7z to do |
 | 5 · Controls | On-screen touch controls, Bluetooth/USB gamepads, key mapping | ⏳ |
 | 6 · First public release | Signed APK on GitHub Releases | ⏳ |
 | 7 · Website | Landing page and step-by-step guide | ⏳ |
@@ -46,8 +52,8 @@ Retrodex is a generic player, like a video player for movies:
 
 - [Expo](https://expo.dev) (SDK 58) + React Native + TypeScript, [Expo Router](https://docs.expo.dev/router/introduction/) for navigation
 - [i18next](https://www.i18next.com/) for translations (Italian and English today)
-- [mkxp-z](https://github.com/mkxp-z/mkxp-z) as the RPG Maker XP engine (coming in phase 2), starting from the Android work in [warmwinter/mkxp-z](https://codeberg.org/warmwinter/mkxp-z)
-- [EAS Build](https://docs.expo.dev/build/introduction/) for Android builds
+- [mkxp-z](https://github.com/mkxp-z/mkxp-z) as the RPG Maker XP engine, starting from the Android work in [warmwinter/mkxp-z](https://codeberg.org/warmwinter/mkxp-z); built on GitHub Actions (`.github/workflows/engine.yml`, patches in `engine/patches/`) and shipped as a local Expo module (`modules/retrodex-engine`)
+- [EAS Build](https://docs.expo.dev/build/introduction/) for Android builds (profile `preview` makes a standalone APK)
 
 ## Development
 
@@ -73,7 +79,11 @@ Useful commands:
 npm run typecheck   # TypeScript
 npm run lint        # ESLint
 npm run web         # quick UI preview in the browser (no engine)
+ruby modules/retrodex-engine/test/retrodex_path_test.rb   # tests of the engine run-time fixes
 ```
+
+Optional: set the EAS environment variable `EXPO_PUBLIC_STEAMGRIDDB_KEY` (a free
+[SteamGridDB API key](https://www.steamgriddb.com/profile/preferences/api)) to download covers automatically.
 
 Project layout:
 
@@ -82,6 +92,10 @@ src/app/          screens (Expo Router: one file = one screen)
 src/components/   shared UI
 src/constants/    colours and spacing
 src/i18n/         translations: locales/it.json, locales/en.json
+src/lib/          play time, language badge, cover art
+modules/retrodex-engine/  native module: engine activity, import, patches, saves,
+                          run-time fixes (android/src/main/assets/retrodex/win32_wrap.rb)
+engine/patches/   changes to mkxp-z applied by the engine build
 assets/images/    app icon, adaptive icon layers, splash
 ```
 
