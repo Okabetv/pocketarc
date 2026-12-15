@@ -41,6 +41,7 @@ class RetrodexPathTest < Minitest::Test
     IO.binwrite("Graphics/Pictures/guitariste.png", "PNG-g")
     IO.binwrite("Graphics/Pictures/PEPPER.png", "PNG-p")
     IO.binwrite("Graphics/Pictures/Vincent.png", "PNG-v")
+    IO.binwrite("Graphics/Pictures/Elevef.png", "PNG-e")
     raise "case-insensitive file system: tests are meaningless" if File.retrodex_exact_exist?("graphics")
   end
 
@@ -54,6 +55,10 @@ class RetrodexPathTest < Minitest::Test
     assert_equal "Graphics/Pictures/Guitariste.png", pbResolveBitmap("Graphics/Pictures/Guitariste")
     assert_equal "Graphics/Pictures/Pepper.png", pbResolveBitmap("Graphics/Pictures/Pepper")
     assert_equal "Graphics/Pictures/VINCENT.png", pbResolveBitmap("Graphics/Pictures/VINCENT")
+    # Case seen on the phone (0.2.2, 15/12): Graphics/Faces does not exist,
+    # then Graphics/Pictures/elevef.png -> real file Elevef.png.
+    assert_nil pbResolveBitmap("Graphics/Faces/elevef")
+    assert_equal "Graphics/Pictures/elevef.png", pbResolveBitmap("Graphics/Pictures/elevef")
   end
 
   def test_exist_and_open_agree
