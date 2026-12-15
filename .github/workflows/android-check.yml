@@ -1,5 +1,5 @@
-# Compiles the Android app (debug) to catch native build errors before
-# spending an EAS build. The APK is not meant for installation.
+# Compiles the Android app (release, like the EAS preview APK) to catch native
+# build and R8 problems before spending an EAS build. Not meant for installation.
 name: Android build check
 
 on:
