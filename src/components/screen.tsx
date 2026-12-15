@@ -49,7 +49,16 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.lg,
   },
   logo: { width: 40, height: 40, borderRadius: 10 },
-  title: { color: Colors.text, fontFamily: Fonts.title, fontSize: 18, flexShrink: 1 },
+  // Press Start 2P sits high in its line box: fixed line height, no font padding.
+  title: {
+    color: Colors.text,
+    fontFamily: Fonts.title,
+    fontSize: 18,
+    lineHeight: 22,
+    includeFontPadding: false,
+    paddingTop: 4,
+    flexShrink: 1,
+  },
   right: { marginLeft: 'auto' },
   body: { flexGrow: 1, gap: Spacing.md },
 });

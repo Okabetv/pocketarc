@@ -5,10 +5,12 @@ import { Silkscreen_400Regular, Silkscreen_700Bold } from '@expo-google-fonts/si
 import { useFonts } from 'expo-font';
 import { DarkTheme, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
 
 import AppTabs from '@/components/app-tabs';
 import { Colors } from '@/constants/theme';
 import { LanguageProvider } from '@/i18n/language-context';
+import { startErrorReporting } from '@/lib/error-report';
 
 const theme = {
   ...DarkTheme,
@@ -26,6 +28,10 @@ export default function RootLayout() {
   // Wait for the pixel fonts before the first render: Android measures text
   // once, so text drawn with the fallback font stays cut ("SCE" instead of
   // "SCEGLI FILE"). If loading fails the app goes on with the system font.
+  // Error reports: send the ones saved on the phone (also crashes of the
+  // engine) at start and whenever the app comes back to the foreground.
+  useEffect(() => startErrorReporting(), []);
+
   const [loaded, error] = useFonts({
     PressStart2P_400Regular,
     Silkscreen_400Regular,

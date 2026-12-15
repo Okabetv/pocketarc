@@ -7,6 +7,8 @@ on:
     paths:
       - "modules/retrodex-engine/android/src/main/assets/retrodex/**"
       - "modules/retrodex-engine/test/**"
+      - "modules/retrodex-engine/src/preload.generated.ts"
+      - "scripts/gen-preload.mjs"
       - ".github/workflows/preload-test.yml"
 
 jobs:
@@ -20,3 +22,7 @@ jobs:
           ruby-version: "3.1"
       - run: ruby -c modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb
       - run: ruby modules/retrodex-engine/test/retrodex_path_test.rb
+      - run: ruby modules/retrodex-engine/test/retrodex_ruby18_test.rb
+      # The copy of the preload inside the JS bundle (sent with EAS Update)
+      # must match the .rb file.
+      - run: node scripts/gen-preload.mjs && git diff --exit-code modules/retrodex-engine/src/preload.generated.ts

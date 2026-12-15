@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -21,6 +21,7 @@ import { Card } from '@/components/card';
 import { ProgressBar } from '@/components/progress-bar';
 import { Screen } from '@/components/screen';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
+import { reportError } from '@/lib/error-report';
 
 type Picked = { zip: PickedZip; info: ZipInfo | null };
 
@@ -38,6 +39,8 @@ export default function AddGameScreen() {
   const [game, setGame] = useState<Picked | null>(null);
   const [patch, setPatch] = useState<Picked | null>(null);
   const [target, setTarget] = useState<string | null>(null);
+  // Opened from the Library's "Apply patch": that game is preselected.
+  const params = useLocalSearchParams<{ target?: string }>();
   const [installed, setInstalled] = useState<InstalledGame[]>([]);
   const [busy, setBusy] = useState<{ label: string; percent: number } | null>(null);
   const [checking, setChecking] = useState(false);
@@ -45,7 +48,11 @@ export default function AddGameScreen() {
   useFocusEffect(
     useCallback(() => {
       setInstalled(listGames());
-    }, [])
+      if (params.target) {
+        setGame(null);
+        setTarget(params.target);
+      }
+    }, [params.target])
   );
 
   const pick = async (which: 'game' | 'patch') => {
@@ -71,6 +78,11 @@ export default function AddGameScreen() {
   /** Short title + a message in plain words; the full error goes to the log. */
   const showError = (title: string, e: unknown) => {
     console.warn('[Retrodex] import error', e);
+    reportError('import', e, {
+      step: title,
+      game: game?.zip.name,
+      patch: patch?.zip.name,
+    });
     const code = (e as { code?: string }).code;
     const messages: Record<string, string> = {
       ERR_ZIP_INCOMPLETE: t('add.errorIncomplete'),

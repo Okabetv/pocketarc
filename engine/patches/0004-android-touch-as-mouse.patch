@@ -1,0 +1,18 @@
+diff --git a/src/eventthread.cpp b/src/eventthread.cpp
+index 71dfc16..d6e8b7f 100644
+--- a/src/eventthread.cpp
++++ b/src/eventthread.cpp
+@@ -286,8 +286,13 @@ void EventThread::process(RGSSThreadData &rtData)
+             case SDL_MOUSEBUTTONDOWN :
+             case SDL_MOUSEBUTTONUP :
+             case SDL_MOUSEMOTION :
++#ifndef __ANDROID__
+                 if (event.button.which == SDL_TOUCH_MOUSEID)
+                     continue;
++#endif
++                // Retrodex: a phone has no mouse, so keep the mouse events SDL
++                // makes from touches. Games and plugins that read
++                // Input.mouse_x/y and Input::MOUSELEFT then work with a finger.
+                 break;
+                 
+             case SDL_FINGERDOWN :

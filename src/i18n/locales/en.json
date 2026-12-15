@@ -18,7 +18,7 @@
     "lastSession": "▶ LAST SESSION",
     "readyToPlay": "★ READY TO PLAY",
     "continue": "CONTINUE",
-    "otherGames": "ALL GAMES",
+    "otherGames": "OTHER GAMES",
     "neverPlayed": "Never played",
     "playedToday": "Played today",
     "playedYesterday": "Played yesterday",
@@ -49,7 +49,16 @@
     "coverReset": "Remove chosen cover",
     "coverNone": "No other cover found online for this game.",
     "coverError": "Could not change the cover: {{message}}",
-    "coverCredit": "Cover: {{credit}}"
+    "coverCredit": "Cover: {{credit}}",
+    "applyPatch": "Apply patch",
+    "patchIncluded": "Patch already included: tell which",
+    "patchIncludedDone": "Patch recorded",
+    "patchIncludedError": "Could not read the patch: {{message}}",
+    "coverSearch": "Search cover by name",
+    "coverSearchHint": "Type the game's name as on SteamGridDB (e.g. Pokémon Re:Union DX) or paste the link to its page.",
+    "coverSearchGo": "Search",
+    "coverFound": "Cover taken from: {{name}}",
+    "coverNotFound": "No cover found for \"{{query}}\"."
   },
   "add": {
     "title": "Add game",
@@ -98,6 +107,19 @@
     "sourceCode": "Source code",
     "disclaimer": "Retrodex is a free, open-source hobby project. It is not affiliated with the game creators and does not distribute games or patches.",
     "gamesFolder": "Games folder",
-    "gamesFolderBody": "For advanced users: you can also copy a game folder (with Game.ini) or its .zip here from a PC. The Library finds it by itself."
+    "gamesFolderBody": "For advanced users: you can also copy a game folder (with Game.ini) or its .zip here from a PC. The Library finds it by itself.",
+    "update": "Update",
+    "updateEmbedded": "Built into the app",
+    "reports": "Error reports",
+    "reportsSend": "Send error reports",
+    "reportsBody": "When a game or the app fails, Retrodex sends the developers the error message, the log, the game and patch names, the versions, the phone model and a random code. Never saves, game files or personal data.",
+    "credits": "Credits",
+    "creditsIdea": "Dreamed up, pushed for and playtested by",
+    "creditsPatches": "Translations, videos and outreach",
+    "creditsEngine": "Game engine",
+    "creditsCode": "Code written together with",
+    "creditsThanks": "And thanks to you for playing",
+    "creditsEnd": "MORE COMING SOON",
+    "expert": "For experts"
   }
 }

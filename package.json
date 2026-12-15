@@ -1,6 +1,6 @@
 {
   "name": "retrodex",
-  "version": "0.2.3",
+  "version": "0.2.7",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo-google-fonts/press-start-2p": "^0.4.1",
@@ -12,6 +12,7 @@
     "expo-dev-client": "~58.0.23",
     "expo-font": "~58.0.12",
     "expo-image": "~58.0.19",
+    "expo-linear-gradient": "~58.0.4",
     "expo-linking": "~58.0.17",
     "expo-localization": "~58.0.5",
     "expo-router": "~58.1.0",
@@ -19,6 +20,7 @@
     "expo-status-bar": "~58.0.6",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
+    "expo-updates": "~58.0.23",
     "i18next": "^27.2.12",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -43,7 +45,9 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
-    "build:dev": "eas build --profile development --platform android"
+    "build:dev": "eas build --profile development --platform android",
+    "gen:preload": "node scripts/gen-preload.mjs",
+    "update:preview": "eas update --channel preview --environment preview"
   },
   "private": true,
   "license": "GPL-3.0-or-later"

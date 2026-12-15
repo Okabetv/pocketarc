@@ -170,18 +170,69 @@ end
 
 $win32KeyStates = nil
 
+# Retrodex: old Essentials (e.g. Opalo) draws a 512x384 game scaled by
+# $ResizeFactor and on Windows resizes the window to match. Here the window
+# is the phone screen and the engine keeps 640x480, so the picture sat in the
+# top-left corner. Make the game's own screen size match what it draws.
+module RetrodexScreen
+	WIDTH = Graphics.method(:width)
+	HEIGHT = Graphics.method(:height)
+	RESIZE = Graphics.method(:resize_screen)
+	@last = nil
+
+	def self.fit
+		return if @off
+		return unless $ResizeFactor.is_a?(Numeric) && Object.const_defined?(:DEFAULTSCREENWIDTH)
+		key = [$ResizeFactor, $ResizeOffsetX, $ResizeOffsetY]
+		return if key == @last
+		@last = key
+		w = ((DEFAULTSCREENWIDTH + 2 * $ResizeOffsetX.to_f) * $ResizeFactor).round
+		h = ((DEFAULTSCREENHEIGHT + 2 * $ResizeOffsetY.to_f) * $ResizeFactor).round
+		return if w < 160 || h < 120 || (w == WIDTH.call && h == HEIGHT.call)
+		RESIZE.call(w, h)
+		System.puts("[Retrodex] screen size #{w}x#{h}") rescue nil
+	rescue Exception => e
+		@off = true
+		System.puts("[Retrodex] screen size not set: #{e.class}: #{e.message}") rescue nil
+	end
+end
+
 module Graphics
 	class << self
 		alias_method(:win32wrap_update, :update)
 		def update
+			RetrodexScreen.fit
 			win32wrap_update
 			$win32KeyStates = nil
+			$retrodex_frames_without_input += 1
 		end
 	end
 end
 
+# Retrodex: on Windows, GetAsyncKeyState reads the keyboard whatever the game
+# does. Here the key states only change in the engine's Input.update, and
+# some games (e.g. Opalo) replace Input.update with their own, built on
+# GetAsyncKeyState, without calling the engine's: keys would never change.
+# When the engine's update has not run for a few frames, run it here.
+$retrodex_frames_without_input = 0
+module Input
+	class << self
+		alias_method(:retrodex_native_update, :update)
+		def update
+			$retrodex_frames_without_input = 0
+			$win32KeyStates = nil
+			retrodex_native_update
+		end
+	end
+end
+
+# The engine's own press?, kept for the mouse buttons below: games that
+# redefine Input.press? on top of GetAsyncKeyState would otherwise recurse.
+RETRODEX_NATIVE_PRESS = Input.method(:press?)
+
 def get_raw_keystates
 	if $win32KeyStates == nil
+		Input.retrodex_native_update if $retrodex_frames_without_input > 3
 		$win32KeyStates = Input.raw_key_states
 	end
 
@@ -195,15 +246,17 @@ def common_keystate(vkey)
 	pressed = false
 
 	if vkey_name == :LBUTTON
-		pressed = Input.press?(Input::MOUSELEFT)
+		pressed = RETRODEX_NATIVE_PRESS.call(Input::MOUSELEFT)
 	elsif vkey_name == :RBUTTON
-		pressed = Input.press?(Input::MOUSERIGHT)
+		pressed = RETRODEX_NATIVE_PRESS.call(Input::MOUSERIGHT)
 	elsif vkey_name == :MBUTTON
-		pressed = Input.press?(Input::MOUSEMIDDLE)
+		pressed = RETRODEX_NATIVE_PRESS.call(Input::MOUSEMIDDLE)
 	elsif vkey_name == :SHIFT
 		pressed = double_state(states, :LSHIFT, :RSHIFT)
 	elsif vkey_name == :MENU
 		pressed = double_state(states, :LALT, :RALT)
+		# Phone Y (sends D) is the turbo key (Alt) where Retrodex asks for it.
+		pressed ||= common_keystate(0x44) == 1 if $RETRODEX_Y_IS_ALT
 	elsif vkey_name == :CONTROL
 		pressed = double_state(states, :LCTRL, :RCTRL)
 	else
@@ -345,6 +398,52 @@ module Win32API_Impl
 				end
 			end
 		end
+
+		# ---- Retrodex: more of the window calls that mouse plugins make. ----
+		# On Android the game is the only window, with the handle 42 that
+		# FindWindowA returns; its rectangle is the game screen, the same
+		# coordinates GetCursorPos reports.
+		class FindWindow < FindWindowA
+			def call(args)
+				return 42 if args[0].nil? || args[0] == 0 || args[0] == "RGSS Player"
+				super
+			end
+		end
+
+		class FindWindowW < FindWindow
+			def call(args)
+				cls = args[0]
+				cls = cls.unpack('v*').pack('U*').delete("\0") if cls.is_a?(String) && cls.include?("\0")
+				super([cls] + args[1..-1].to_a)
+			end
+		end
+
+		class GetForegroundWindow
+			def call(args)
+				return 42
+			end
+		end
+
+		class GetActiveWindow < GetForegroundWindow
+		end
+
+		class GetWindowRect < GetClientRect
+		end
+
+		# Essentials' pbSameThread: the game window belongs to the game thread.
+		class GetWindowThreadProcessId
+			def call(args)
+				return 1
+			end
+		end
+	end
+
+	module Kernel32
+		class GetCurrentThreadId
+			def call(args)
+				return 1
+			end
+		end
 	end
 end
 
@@ -428,6 +527,8 @@ begin
 		begin
 			e = tp.raised_exception
 			next if $retrodex_raise_count >= 200
+			# Syntax checks of the Ruby 1.8 fixer (RetrodexRuby18.error_at) are expected.
+			next if e.is_a?(SyntaxError) && (e.backtrace || []).any? { |l| l.include?('error_at') }
 			where = (e.backtrace || []).first(1).join
 			key = "#{e.class}|#{e.message.to_s[0, 200]}|#{where}"
 			next if $retrodex_raise_seen[key]
@@ -581,6 +682,9 @@ module RetrodexFileOpen
 			mode = a.first.is_a?(Hash) ? k[:mode] : (a.first || k[:mode])
 			writing = mode.is_a?(Integer) ? (mode & (File::WRONLY | File::RDWR | File::CREAT)) != 0 : mode.to_s =~ /[wa+]/
 			p = writing ? RetrodexPath.real_for_write(p) : RetrodexPath.real(p)
+			# Windows refuses to open a folder (EACCES), Linux opens it and fails
+			# on read (EISDIR); Essentials' pbGetFileChar only rescues the former.
+			raise Errno::EACCES, p.to_s if !writing && File.retrodex_exact_directory?(p)
 		end
 		super(p, *a, **k, &b)
 	end
@@ -597,6 +701,20 @@ end
 
 RetrodexPath.log("[Retrodex] preload active: case-insensitive file names on")
 # <<< retrodex-path
+
+# Windows always has %TEMP%; Android has no TEMP/TMP (Essentials does
+# Dir.chdir(ENV["TEMP"]) and stops with a TypeError).
+begin
+	tmp = ENV['TMPDIR'].to_s
+	if tmp.empty? || !File.directory?(tmp)
+		base = ENV['RETRODEX_PRELOAD'].to_s
+		tmp = base.empty? ? Dir.pwd : File.join(File.dirname(base), 'tmp')
+		Dir.mkdir(tmp) unless File.directory?(tmp)
+	end
+	%w[TEMP TMP].each { |k| ENV[k] = tmp if ENV[k].to_s.empty? }
+rescue Exception => e
+	RetrodexPath.log("[Retrodex] temp folder not set: #{e.class}: #{e.message}")
+end
 
 # Ruby 1.8 names that old games still call (removed or deprecated in Ruby 3).
 class << File
@@ -660,37 +778,195 @@ module RetrodexRuby18
 		nil
 	end
 
-	def self.error_line(src, name)
+	# Ruby 1.8 allowed "retry" inside a block to call the iterator again. For
+	# "loop do" that is the same as "next"; any other iterator is left alone.
+	def self.fix_retry(lines, n)
+		line = lines[n - 1]
+		return nil unless line =~ /(?<![\w.])retry(?![\w?!])/
+		indent = line[/\A\s*/].length
+		(n - 2).downto(0) do |i|
+			l = lines[i]
+			next if l.strip.empty? || l.strip.start_with?('#')
+			ind = l[/\A\s*/].length
+			next if ind >= indent
+			indent = ind
+			return nil if l =~ /\A\s*(?:rescue|def)\b/
+			if l =~ /(?:\bdo|\{)\s*(?:\|[^|]*\|)?\s*(?:#.*)?\z/
+				return nil unless l =~ /\A\s*loop\s*(?:do|\{)/
+				return line.sub(/(?<![\w.])retry(?![\w?!])/, 'next')
+			end
+		end
+		nil
+	end
+
+	# Ruby 1.8 read "\x80".."\xff" in a regexp as bytes; in UTF-8 scripts
+	# current Ruby rejects them. Read them as the characters U+0080..U+00FF.
+	def self.fix_hex(line)
+		out = line.gsub(/(?<!\\)((?:\\\\)*)\\x([89a-fA-F][0-9a-fA-F])/) { "#{$1}\\u00#{$2.upcase}" }
+		out == line ? nil : out
+	end
+
+	def self.error_at(src, name)
 		RubyVM::InstructionSequence.compile(src, name)
 		nil
 	rescue SyntaxError => e
-		e.message[/:(\d+):/, 1].to_i
+		[e.message[/:(\d+):/, 1].to_i, e.message]
 	end
 
-	SUSPECT = /^\s*(?:when|if|elsif|unless)\s[^\n#]*[^:\s]\s*:(?!:)(?=\s|$)/
+	SUSPECT = /^\s*(?:when|if|elsif|unless)\s[^\n#]*[^:\s]\s*:(?!:)(?=\s|$)|(?<![\w.])retry(?![\w?!])|\\x[89a-fA-F][0-9a-fA-F]/
 
 	def self.fix_script(src, name)
 		return nil unless src =~ SUSPECT
-		line_no = error_line(src, name)
-		return nil if line_no.nil?
+		err = error_at(src, name)
+		return nil if err.nil?
 		lines = src.split("\n", -1)
 		fixed = 0
 		300.times do
-			break if line_no.nil? || line_no < 1
-			done = false
-			[line_no, line_no - 1].each do |n|
-				new_line = n >= 1 && lines[n - 1] && fix_line(lines[n - 1])
-				next unless new_line
-				lines[n - 1] = new_line
-				fixed += 1
-				done = true
-				break
+			break if err.nil? || err[0] < 1
+			n, msg = err
+			new_line = nil
+			if msg.include?('Invalid retry')
+				new_line = fix_retry(lines, n)
+			elsif msg.include?('invalid multibyte escape')
+				new_line = lines[n - 1] && fix_hex(lines[n - 1])
+			else
+				[n, n - 1].each do |k|
+					next if k < 1 || lines[k - 1].nil?
+					new_line = fix_line(lines[k - 1])
+					if new_line
+						n = k
+						break
+					end
+				end
 			end
-			break unless done
-			line_no = error_line(lines.join("\n"), name)
+			break unless new_line
+			lines[n - 1] = new_line
+			fixed += 1
+			err = error_at(lines.join("\n"), name)
 		end
 		return nil if fixed == 0
-		[lines.join("\n"), fixed, line_no]
+		[lines.join("\n"), fixed, err && err[0]]
+	end
+
+	# Ruby 1.8: "io.read(1)[0]" was the byte as an Integer, now it is a
+	# one-character String (e.g. Essentials' OGG length reader used for cries).
+	# Only for games that needed the 1.8 syntax fixes (see run_bytes).
+	BYTE_READ = /(\.read\(\s*\d+\s*\))\[(\d+)\](?!\s*(?:=[^=]|,|\.\.))/
+
+	# Essentials' StringInput#getc ("ch = @string[@pos]", Ruby 1.8 idiom):
+	# read the byte, as 1.8 did. Fixed in the source so it holds whatever the
+	# game does to the class later.
+	STRING_POS = /@string\[@pos\](?!\s*(?:,|\.\.|=[^=]))/
+
+	# Some 1.8 games add Ruby 1.9 names to String for their own code
+	# ("alias getbyte []"): on current Ruby that breaks getbyte everywhere.
+	BYTE_ALIAS = /^([ \t]*)(alias[ \t]+(?:getbyte[ \t]+\[\]|setbyte[ \t]+\[\]=|bytesize[ \t]+size)[ \t]*\r?)$/
+
+	# Byte regexps for UTF-8 text (/\xC3[\x80-\x9E]/n: accented capitals) do
+	# not match UTF-8 strings any more: use the same characters.
+	BYTE_REGEXP = /\/\\x(C[23])\[\\x([89AB]\h)-\\x([89AB]\h)\]\/n\b/i
+
+	def self.utf8_range(lead, first, last)
+		base = (lead.hex & 0x1F) << 6
+		format('/[\\u%04X-\\u%04X]/', base | (first.hex & 0x3F), base | (last.hex & 0x3F))
+	end
+
+	def self.fix_bytes(src)
+		count = 0
+		src = src.gsub(BYTE_ALIAS) { count += 1; "#{$1}# #{$2}" }
+		src = src.gsub(BYTE_REGEXP) { count += 1; utf8_range($1, $2, $3) }
+		out = src.gsub(BYTE_READ) { count += 1; "#{$1}.getbyte(#{$2})" }
+		out = out.gsub(STRING_POS) { count += 1; '@string.getbyte(@pos)' }
+		count > 0 ? [out, count] : nil
+	end
+
+	# In Ruby 1.8 "proc { }" was a lambda: "return" inside it ended the block.
+	# Now it raises LocalJumpError (Opalo: PField_RoamingPokemon and 73 more,
+	# e.g. Cut, Surf, Fly, items in battle). Turn the ones that use return
+	# into lambdas, still accepting any number of arguments as 1.8 did.
+	PROC_OPEN = /(?<![\w.:@$])proc(\s*\{\s*)\|\s*(\w+(?:\s*,\s*\w+)*)\s*\|/
+
+	def self.block_end(src, i)
+		depth = 1
+		while i < src.length
+			case src[i]
+			when '"', "'", '`'
+				q = src[i]
+				i += 1
+				i += (src[i] == '\\' ? 2 : 1) while i < src.length && src[i] != q
+			when '#'
+				i += 1 while i < src.length && src[i] != "\n"
+			when '{'
+				depth += 1
+			when '}'
+				depth -= 1
+				return i + 1 if depth == 0
+			end
+			i += 1
+		end
+		nil
+	end
+
+	def self.fix_procs(src)
+		count = 0
+		out = +''
+		pos = 0
+		while (m = PROC_OPEN.match(src, pos))
+			out << src[pos...m.begin(0)]
+			stop = block_end(src, m.end(0))
+			if stop && src[m.end(0)...stop] =~ /^[^#\n]*\breturn\b/
+				args = m[2].split(',').map { |x| "#{x.strip}=nil" }.join(',')
+				out << "lambda#{m[1]}|#{args},*|"
+				count += 1
+			else
+				out << m[0]
+			end
+			pos = m.end(0)
+		end
+		count > 0 ? [out << src[pos..-1], count] : nil
+	end
+
+	def self.run_procs
+		$RGSS_SCRIPTS.each_with_index do |s, idx|
+			next unless s.is_a?(Array) && s[3].is_a?(String)
+			result = fix_procs(s[3])
+			next unless result
+			name = format('%03d:%s', idx, s[1].to_s)
+			if (err = error_at(result[0], name))
+				System.puts("[Retrodex] #{name}: proc fix skipped (line #{err[0]})") rescue nil
+				next
+			end
+			s[3] = result[0]
+			System.puts("[Retrodex] #{name}: #{result[1]} procs with return fixed (Ruby 1.8)") rescue nil
+		end
+	rescue Exception => e
+		System.puts("[Retrodex] Ruby 1.8 proc fix skipped: #{e.class}: #{e.message}") rescue nil
+	end
+
+	# No PC keyboard on a phone (Opalo confirms names only with Enter): use
+	# Essentials' on-screen grid of letters, driven by the d-pad.
+	KEYBOARD_ENTRY = /^([ \t]*USEKEYBOARDTEXTENTRY[ \t]*=[ \t]*)true\b/
+
+	def self.run_text_entry
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[3].is_a?(String) && s[3] =~ KEYBOARD_ENTRY
+			s[3] = s[3].sub(KEYBOARD_ENTRY) { "#{$1}false" }
+			System.puts("[Retrodex] names are entered with the letter grid") rescue nil
+		end
+	rescue Exception => e
+		System.puts("[Retrodex] letter grid not set: #{e.class}: #{e.message}") rescue nil
+	end
+
+	def self.run_bytes
+		$RGSS_SCRIPTS.each_with_index do |s, idx|
+			next unless s.is_a?(Array) && s[3].is_a?(String)
+			result = fix_bytes(s[3])
+			next unless result
+			s[3] = result[0]
+			System.puts(format('[Retrodex] %03d:%s: %d byte reads fixed (Ruby 1.8)', idx, s[1].to_s, result[1])) rescue nil
+		end
+	rescue Exception => e
+		System.puts("[Retrodex] Ruby 1.8 byte fix skipped: #{e.class}: #{e.message}") rescue nil
 	end
 
 	def self.run
@@ -714,9 +990,59 @@ end
 
 RetrodexRuby18.run
 
+# Ruby 1.8: String#[] with one index returned the byte as an Integer; since
+# 1.9 it returns a one-character String. Old Essentials reads its binary data
+# (dexdata.dat: growth rate, base stats...) through its own StringInput class,
+# whose getc is "@string[@pos]", so the values arrive as Strings and the game
+# stops with "comparison of String with 6 failed" (PBExperience). Give that
+# class its Ruby 1.8 behaviour back when the game script defines it.
+module RetrodexStringInput18
+	def getc
+		c = super
+		unless RetrodexStringInput18.instance_variable_get(:@logged)
+			RetrodexStringInput18.instance_variable_set(:@logged, true)
+			System.puts("[Retrodex] StringInput#getc first value: #{c.inspect} (#{c.class}), " \
+				"ancestors #{self.class.ancestors.first(3).inspect}") rescue nil
+		end
+		c.is_a?(String) ? c.getbyte(0) : c
+	end
+
+	# Marshal.load of current Ruby reads with getbyte (1.8 used getc).
+	def getbyte
+		defined?(super) ? super : getc
+	end
+
+	# String#each (lines) no longer exists.
+	def each(*args, &block)
+		return super if !@string.is_a?(String) || @string.respond_to?(:each)
+		begin
+			@string.each_line(*args, &block)
+		ensure
+			@pos = 0
+		end
+	end
+
+	def self.watch
+		@tp = TracePoint.new(:end) do |tp|
+			klass = tp.self
+			next unless klass.is_a?(Class) && klass.name == 'StringInput'
+			next unless klass.method_defined?(:getc)
+			klass.prepend(self) unless klass.ancestors.include?(self)
+			System.puts("[Retrodex] StringInput#getc returns bytes (Ruby 1.8), getc from " \
+				"#{klass.instance_method(:getc).owner}") rescue nil
+			@tp.disable
+		end
+		@tp.enable
+	end
+end
+
 # Methods that Ruby 1.8 had and current Ruby removed. Added only for games that
 # needed the 1.8 syntax fix above, so newer games see standard Ruby.
 if $RETRODEX_RUBY18
+	RetrodexRuby18.run_bytes
+	RetrodexRuby18.run_procs
+	RetrodexRuby18.run_text_entry
+	RetrodexStringInput18.watch
 	class Hash
 		alias_method :index, :key unless method_defined?(:index)
 	end
@@ -738,3 +1064,167 @@ if $RETRODEX_RUBY18
 		alias_method :indices, :values_at unless method_defined?(:indices)
 	end
 end
+
+# Opalo (old Essentials, its own keyboard Input): phone buttons like the other
+# games. X/START (keyboard Z, unused by Opalo) open the menu on the map, B goes
+# back and runs when held (A used to), Y is the turbo key (Alt), and the yellow PC-keyboard help picture
+# shown at the start becomes one with the phone buttons. Game files untouched.
+module RetrodexOpalo
+	RUN_ON_C = /(\$PokemonGlobal\.runtoggle\) : )Input\.press\?\(Input::C\)/
+	MENU_ON_B = /if Input\.trigger\?\(Input::B\)(\s*\n\s*unless pbMapInterpreterRunning\? or \$game_system\.menu_disabled)/
+	HELP_PICTURE = %r{(\A|[/\\])Graphics[/\\]Pictures[/\\]helpbg(\.png)?\z}i
+
+	def self.game?
+		ini = File.read('Game.ini') rescue ''
+		ini =~ /^\s*Title\s*=.*Opalo/i ? true : false
+	end
+
+	# Keyboard Z (0x5A), read through Opalo's own Input module.
+	def self.menu_trigger?
+		Input.updateKeyState(0x5A)
+		states = Input.instance_variable_get(:@triggerstate)
+		states ? !!states[0x5A] : false
+	rescue Exception
+		false
+	end
+
+	def self.run
+		return unless game?
+		$RETRODEX_Y_IS_ALT = true
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[3].is_a?(String) && s[3] =~ MENU_ON_B
+			s[3] = s[3].sub(MENU_ON_B) { "if RetrodexOpalo.menu_trigger?#{$1}" }
+			System.puts('[Retrodex] Opalo: X/START open the menu, B goes back') rescue nil
+		end
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[3].is_a?(String) && s[3] =~ RUN_ON_C
+			s[3] = s[3].sub(RUN_ON_C) { "#{$1}Input.press?(Input::B)" }
+			System.puts('[Retrodex] Opalo: hold B to run') rescue nil
+		end
+		Bitmap.prepend(HelpPicture)
+		System.puts('[Retrodex] Opalo: phone controls help picture ready') rescue nil
+	rescue Exception => e
+		System.puts("[Retrodex] Opalo controls not set: #{e.class}: #{e.message}") rescue nil
+	end
+
+	module HelpPicture
+		def initialize(*args)
+			if args.length == 1 && args[0].is_a?(String) && args[0] =~ HELP_PICTURE
+				super(512, 384)
+				RetrodexOpalo.draw_help(self) rescue nil
+			else
+				super
+			end
+		end
+	end
+
+	BG = Color.new(27, 19, 64)
+	STAR = Color.new(61, 47, 126)
+	FRAME = Color.new(91, 63, 217)
+	INNER = Color.new(51, 38, 110)
+	MINT = Color.new(124, 255, 196)
+	DARK = Color.new(22, 11, 58)
+	WHITE = Color.new(248, 248, 248)
+	SHADOW = Color.new(11, 6, 32)
+
+	ROWS = [
+		[:dpad, nil, 'Muoviti e scorri gli elenchi'],
+		[:button, 'A', 'Interagisci e conferma'],
+		[:button, 'B', 'Indietro. Tienilo premuto per correre'],
+		[:button, 'X', 'Apri il menu (anche START)'],
+		[:button, 'Y', 'Turbo: accelera il gioco'],
+	]
+	BUTTON_COLORS = {
+		'A' => [Color.new(124, 255, 196), DARK],
+		'B' => [Color.new(255, 122, 168), DARK],
+		'X' => [Color.new(122, 98, 240), WHITE],
+		'Y' => [Color.new(255, 209, 102), DARK],
+	}
+
+	def self.draw_help(b)
+		b.fill_rect(0, 0, 512, 384, BG)
+		seed = 7
+		70.times do
+			seed = (seed * 1103515245 + 12345) & 0x7fffffff
+			x = (seed % 256) * 2
+			seed = (seed * 1103515245 + 12345) & 0x7fffffff
+			y = (seed % 192) * 2
+			b.fill_rect(x, y, 2, 2, STAR)
+		end
+		frame(b, 0, 0, 512, 384, 4, FRAME)
+		frame(b, 6, 6, 500, 372, 2, INNER)
+		[[10, 10], [496, 10], [10, 368], [496, 368]].each { |x, y| b.fill_rect(x, y, 6, 6, MINT) }
+
+		b.font.bold = true rescue nil
+		b.font.size = 32
+		text(b, 0, 22, 512, 40, 'COMANDI', MINT, 1)
+		b.fill_rect(200, 64, 112, 4, MINT)
+
+		b.font.bold = false rescue nil
+		b.font.size = 24
+		ROWS.each_with_index do |(kind, label, desc), i|
+			y = 84 + i * 56
+			b.fill_rect(28, y, 456, 48, DARK)
+			if kind == :dpad
+				dpad(b, 40, y + 4)
+			else
+				button(b, 42, y + 4, label)
+			end
+			text(b, 96, y + 5, 380, 48, desc, WHITE, 0)
+		end
+	end
+
+	def self.text(b, x, y, w, h, str, color, align)
+		b.font.color = SHADOW
+		b.draw_text(x + 2, y + 2, w, h, str, align)
+		b.font.color = color
+		b.draw_text(x, y, w, h, str, align)
+	end
+
+	def self.frame(b, x, y, w, h, t, c)
+		b.fill_rect(x, y, w, t, c)
+		b.fill_rect(x, y + h - t, w, t, c)
+		b.fill_rect(x, y, t, h, c)
+		b.fill_rect(x + w - t, y, t, h, c)
+	end
+
+	# A round button, 40 px, drawn row by row.
+	def self.button(b, x, y, label)
+		fill, ink = BUTTON_COLORS[label]
+		shade = Color.new(fill.red * 0.7, fill.green * 0.7, fill.blue * 0.7)
+		r = 20.0
+		40.times do |row|
+			dy = row - r + 0.5
+			half = Math.sqrt([r * r - dy * dy, 0].max)
+			w = (half * 2).round
+			next if w <= 0
+			b.fill_rect(x + 20 - w / 2, y + row, w, 1, SHADOW)
+			inner = Math.sqrt([(r - 2) ** 2 - dy * dy, 0].max)
+			iw = (inner * 2).round
+			next if iw <= 0
+			b.fill_rect(x + 20 - iw / 2, y + row, iw, 1, row > 30 ? shade : fill)
+		end
+		b.font.bold = true rescue nil
+		b.font.size = 24
+		b.font.color = ink
+		b.draw_text(x, y + 4, 40, 40, label, 1)
+		b.font.bold = false rescue nil
+		b.font.size = 24
+	end
+
+	def self.dpad(b, x, y)
+		b.fill_rect(x + 14, y, 16, 40, SHADOW)
+		b.fill_rect(x, y + 12, 44, 16, SHADOW)
+		b.fill_rect(x + 16, y + 2, 12, 36, INNER)
+		b.fill_rect(x + 2, y + 14, 40, 12, INNER)
+		# arrows
+		3.times do |k|
+			b.fill_rect(x + 20 - k * 2, y + 5 + k * 2, 4 + k * 4, 2, MINT)
+			b.fill_rect(x + 20 - k * 2, y + 33 - k * 2, 4 + k * 4, 2, MINT)
+			b.fill_rect(x + 5 + k * 2, y + 18 - k * 2, 2, 4 + k * 4, MINT)
+			b.fill_rect(x + 37 - k * 2, y + 18 - k * 2, 2, 4 + k * 4, MINT)
+		end
+	end
+end
+
+RetrodexOpalo.run

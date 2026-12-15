@@ -87,6 +87,13 @@ class RetrodexPathTest < Minitest::Test
     assert System::LOG.any? { |l| l.include?("missing file: Graphics/Pictures/Richie") }
   end
 
+  # Windows: opening a folder fails with EACCES, which Essentials rescues.
+  def test_open_folder_is_eacces_like_windows
+    Dir.mkdir("Graphics/Folder")
+    assert_raises(Errno::EACCES) { File.open("Graphics/Folder", "rb") { |f| f.read(1) } }
+    assert_raises(Errno::EACCES) { File.open("graphics/folder", "rb") }
+  end
+
   def test_exact_name_untouched
     assert_equal "PNG-p", File.binread("Graphics/Pictures/PEPPER.png")
   end

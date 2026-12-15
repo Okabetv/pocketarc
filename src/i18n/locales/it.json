@@ -18,7 +18,7 @@
     "lastSession": "▶ ULTIMA PARTITA",
     "readyToPlay": "★ PRONTO DA GIOCARE",
     "continue": "CONTINUA",
-    "otherGames": "TUTTI I GIOCHI",
+    "otherGames": "ALTRI GIOCHI",
     "neverPlayed": "Mai giocato",
     "playedToday": "Giocato oggi",
     "playedYesterday": "Giocato ieri",
@@ -49,7 +49,16 @@
     "coverReset": "Togli copertina scelta",
     "coverNone": "Nessun'altra copertina trovata online per questo gioco.",
     "coverError": "Non riesco a cambiare la copertina: {{message}}",
-    "coverCredit": "Copertina: {{credit}}"
+    "coverCredit": "Copertina: {{credit}}",
+    "applyPatch": "Applica patch",
+    "patchIncluded": "Patch già inclusa: indica quale",
+    "patchIncludedDone": "Patch registrata",
+    "patchIncludedError": "Non riesco a leggere la patch: {{message}}",
+    "coverSearch": "Cerca copertina per nome",
+    "coverSearchHint": "Scrivi il nome del gioco com'è su SteamGridDB (es. Pokémon Re:Union DX) oppure incolla il link della sua pagina.",
+    "coverSearchGo": "Cerca",
+    "coverFound": "Copertina presa da: {{name}}",
+    "coverNotFound": "Nessuna copertina trovata per \"{{query}}\"."
   },
   "add": {
     "title": "Aggiungi gioco",
@@ -98,6 +107,19 @@
     "sourceCode": "Codice sorgente",
     "disclaimer": "Retrodex è un progetto amatoriale gratuito e open source. Non è affiliato ai creatori dei giochi e non distribuisce giochi o patch.",
     "gamesFolder": "Cartella dei giochi",
-    "gamesFolderBody": "Per esperti: puoi anche copiare dal PC la cartella di un gioco (con Game.ini) o il suo .zip qui. La Libreria la trova da sola."
+    "gamesFolderBody": "Per esperti: puoi anche copiare dal PC la cartella di un gioco (con Game.ini) o il suo .zip qui. La Libreria la trova da sola.",
+    "update": "Aggiornamento",
+    "updateEmbedded": "Inclusa nell'app",
+    "reports": "Rapporti di errore",
+    "reportsSend": "Invia rapporti di errore",
+    "reportsBody": "Se un gioco o l'app va in errore, Retrodex invia agli sviluppatori il messaggio d'errore, il registro, i nomi del gioco e della patch, le versioni, il modello del telefono e un codice casuale. Mai salvataggi, file dei giochi o dati personali.",
+    "credits": "Titoli di coda",
+    "creditsIdea": "Ideato, voluto e collaudato da",
+    "creditsPatches": "Traduzioni, video e divulgazione",
+    "creditsEngine": "Motore di gioco",
+    "creditsCode": "Codice scritto insieme a",
+    "creditsThanks": "E grazie a te che giochi",
+    "creditsEnd": "NOVITÀ IN ARRIVO",
+    "expert": "Per esperti"
   }
 }

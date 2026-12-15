@@ -177,12 +177,20 @@ public final class SaveTransfer
     /**
      * Retrodex: copies the chosen documents into the game's save folder, and
      * also into the game folder when a file with the same name is already
-     * there (classic RPG Maker games read their saves from it).
+     * there or the game has never saved to its save folder (classic RPG
+     * Maker games read their saves from the game folder).
      */
     public static ImportResult importUserSaves(Context context, List<Uri> uris, File saveDir, File gameDir)
     {
         ContentResolver resolver = context.getContentResolver();
         ImportResult result = new ImportResult();
+        // Games that never wrote to their save folder keep saves in the game
+        // folder (old Essentials, e.g. Opalo, saves to "." when Windows'
+        // "Saved Games" folder is not available): put imports there too.
+        Map<String, File> existing = new LinkedHashMap<>();
+        if (saveDir.isDirectory())
+            collectSaveFiles(saveDir, existing);
+        boolean gameFolderSaves = existing.isEmpty();
         saveDir.mkdirs();
         for (Uri uri : uris) {
             String name = queryDisplayName(resolver, uri);
@@ -196,7 +204,7 @@ public final class SaveTransfer
             try {
                 copyFromUri(resolver, uri, new File(saveDir, name));
                 File inGame = gameDir == null ? null : new File(gameDir, name);
-                if (inGame != null && inGame.isFile())
+                if (inGame != null && (inGame.isFile() || gameFolderSaves))
                     copyFromUri(resolver, uri, inGame);
                 Log.i(TAG, "Imported " + name + " -> " + saveDir.getAbsolutePath());
                 result.imported.add(name);

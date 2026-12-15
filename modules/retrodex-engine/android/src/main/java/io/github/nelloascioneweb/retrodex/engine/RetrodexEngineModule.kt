@@ -156,7 +156,8 @@ class RetrodexEngineModule : Module() {
     try {
       write(tmp)
       if (tmp.length() == 0L) throw IOException("Empty image")
-      dir.listFiles()?.filter { it.name.startsWith("$kind-") }?.forEach { it.delete() }
+      // Old art of this kind (not the file just written).
+      dir.listFiles()?.filter { it.name.startsWith("$kind-") && it != tmp }?.forEach { it.delete() }
       val dest = File(dir, tmp.name.removeSuffix(".part"))
       if (!tmp.renameTo(dest)) throw IOException("Could not save $dest")
       val info = readArtInfo(game)
@@ -802,6 +803,19 @@ class RetrodexEngineModule : Module() {
       if (!top.deleteRecursively()) throw IOException("Could not delete $top")
     }
 
+    // Records which translation patch a game already contains (language,
+    // author), without touching the game files: for games imported with the
+    // patch already inside.
+    AsyncFunction("setPatchInfo") { gamePath: String, patchName: String, language: String?, author: String? ->
+      val game = File(gamePath)
+      if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
+      writeMeta(game) { meta ->
+        meta.put("patchName", patchName)
+        if (language.isNullOrEmpty()) meta.remove("patchLanguage") else meta.put("patchLanguage", language)
+        if (author.isNullOrEmpty()) meta.remove("patchAuthor") else meta.put("patchAuthor", author)
+      }
+    }
+
     Function("canManageArt") { true }
 
     // Downloads a cover image (e.g. from SteamGridDB) for a game: kind "hero"
@@ -851,6 +865,49 @@ class RetrodexEngineModule : Module() {
       if (kind == "all") dir.deleteRecursively()
       else dir.listFiles()?.filter { it.name.startsWith("$kind-") }?.forEach { it.delete() }
       Unit
+    }
+
+    // Preload script shipped inside the JS bundle (and so updatable with EAS
+    // Update). Written atomically; MainActivity prefers it over the copy in
+    // the APK assets. An empty string removes it (back to the APK copy).
+    Function("setPreload") { source: String ->
+      val dir = File(context.filesDir, "retrodex").apply { mkdirs() }
+      val out = File(dir, MainActivity.PRELOAD_OTA_NAME)
+      if (source.isBlank()) {
+        out.delete()
+        return@Function
+      }
+      val bytes = source.toByteArray(Charsets.UTF_8)
+      if (out.isFile && out.length() == bytes.size.toLong() && out.readBytes().contentEquals(bytes)) {
+        return@Function
+      }
+      val part = File(dir, MainActivity.PRELOAD_OTA_NAME + ".part")
+      part.writeBytes(bytes)
+      if (!part.renameTo(out)) {
+        part.delete()
+        throw java.io.IOException("cannot write $out")
+      }
+    }
+
+    // --- Error reports (sent by src/lib/error-report.ts) -------------------
+    Function("engineTag") { com.mkxpz.BuildConfig.ENGINE_TAG }
+
+    /** Pending reports, oldest first: [{ id, json }]. Also collects crash exits. */
+    Function("listErrorReports") {
+      com.mkxpz.ErrorReports.collectExits(context)
+      val files = com.mkxpz.ErrorReports.dir(context)
+        .listFiles { f -> f.name.endsWith(".json") }
+        ?.sortedBy { it.name } ?: emptyList()
+      files.map { mapOf("id" to it.nameWithoutExtension, "json" to it.readText()) }
+    }
+
+    Function("deleteErrorReport") { id: String ->
+      if (id.contains('/') || id.contains("..")) throw IllegalArgumentException("bad id")
+      File(com.mkxpz.ErrorReports.dir(context), "$id.json").delete()
+    }
+
+    Function("saveErrorReport") { json: String ->
+      com.mkxpz.ErrorReports.save(context, JSONObject(json))
     }
 
     Function("launchGame") { path: String ->

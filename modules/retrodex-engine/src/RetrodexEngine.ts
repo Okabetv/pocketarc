@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule, type EventSubscription } from 'expo-modules-core';
+import { PRELOAD_SOURCE } from './preload.generated';
 
 export type InstalledGame = {
   /** Folder name inside the games directory. */
@@ -58,6 +59,11 @@ type NativeEngine = {
   listArchives?(): GameArchive[];
   extractArchive?(path: string): Promise<string>;
   launchGame(path: string): void;
+  setPreload?(source: string): void;
+  engineTag?(): string;
+  listErrorReports?(): { id: string; json: string }[];
+  deleteErrorReport?(id: string): void;
+  saveErrorReport?(json: string): void;
   deleteGame?(path: string): Promise<void>;
   pickZip?(): Promise<PickedZip | null>;
   importZip?(uri: string, name: string, size: number): Promise<string>;
@@ -66,6 +72,7 @@ type NativeEngine = {
   canManageSaves?(): boolean;
   exportSaves?(gamePath: string): Promise<SavesExport | null>;
   importSaves?(gamePath: string): Promise<SavesImport | null>;
+  setPatchInfo?(gamePath: string, patchName: string, language: string | null, author: string | null): Promise<void>;
   canManageArt?(): boolean;
   downloadArt?(gamePath: string, kind: 'hero' | 'grid', url: string, credit: string | null): Promise<string | null>;
   pickCover?(gamePath: string): Promise<string | null>;
@@ -74,8 +81,11 @@ type NativeEngine = {
 };
 
 // Optional: the module is missing on web and in builds made before phase 2.
+// On web, a design preview page may provide a fake engine with sample games.
 const native =
-  Platform.OS === 'android' ? requireOptionalNativeModule<NativeEngine>('RetrodexEngine') : null;
+  Platform.OS === 'android'
+    ? requireOptionalNativeModule<NativeEngine>('RetrodexEngine')
+    : ((globalThis as { __RETRODEX_WEB_PREVIEW__?: NativeEngine }).__RETRODEX_WEB_PREVIEW__ ?? null);
 
 /** True when this build contains the mkxp-z engine. */
 export function isEngineAvailable(): boolean {
@@ -226,6 +236,9 @@ export async function deleteGame(path: string): Promise<void> {
 /** Starts the engine on the given game folder (opens a full-screen activity). */
 export function launchGame(path: string): void {
   if (!native) throw new Error('Engine not available in this build');
+  // Hand the engine the preload script from this JS bundle, so fixes to it
+  // arrive with EAS Update. Older APKs without setPreload use their own copy.
+  native.setPreload?.(PRELOAD_SOURCE);
   native.launchGame(path);
 }
 
@@ -259,4 +272,48 @@ export async function pickCover(gamePath: string): Promise<string | null> {
 export async function clearArt(gamePath: string, kind: 'custom' | 'hero' | 'grid' | 'all'): Promise<void> {
   if (!native?.clearArt) throw new Error('Engine not available in this build');
   return native.clearArt(gamePath, kind);
+}
+
+/** True when this build can record a patch that is already inside a game. */
+export function canSetPatchInfo(): boolean {
+  return !!native?.setPatchInfo && !!native?.inspectZip && !!native?.pickZip;
+}
+
+/** Records the language and author of a patch already inside the game (files untouched). */
+export async function setPatchInfo(
+  gamePath: string,
+  patchName: string,
+  language: string | null,
+  author: string | null
+): Promise<void> {
+  if (!native?.setPatchInfo) throw new Error('Engine not available in this build');
+  return native.setPatchInfo(gamePath, patchName, language, author);
+}
+
+/** Engine release in this APK (e.g. "engine-0.1.4"), or null on older builds. */
+export function engineTag(): string | null {
+  try {
+    return native?.engineTag?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when this build keeps error reports on the phone. */
+export function canReportErrors(): boolean {
+  return !!native?.listErrorReports;
+}
+
+/** Error reports waiting to be sent, oldest first (also collects crash exits). */
+export function listErrorReports(): { id: string; json: string }[] {
+  return native?.listErrorReports?.() ?? [];
+}
+
+export function deleteErrorReport(id: string): void {
+  native?.deleteErrorReport?.(id);
+}
+
+/** Saves a report on the phone; it is sent by the next flush. */
+export function saveErrorReport(report: Record<string, unknown>): void {
+  native?.saveErrorReport?.(JSON.stringify(report));
 }

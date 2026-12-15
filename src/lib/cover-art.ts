@@ -10,12 +10,12 @@ import { canManageArt, downloadArt, type InstalledGame } from '../../modules/ret
  */
 const KEY = process.env.EXPO_PUBLIC_STEAMGRIDDB_KEY ?? '';
 const API = 'https://www.steamgriddb.com/api/v2';
-const STATE_KEY = 'retrodex.coverArt.v1';
+const STATE_KEY = 'retrodex.coverArt.v2';
 /** Wait this long before searching again for a game that had no art. */
 const RETRY_MS = 3 * 24 * 3600 * 1000;
 
 type Image = { url: string; width: number; height: number; author?: { name?: string } };
-type ArtState = Record<string, { tried: number; index: number }>;
+type ArtState = Record<string, { tried: number; index: number; id?: number }>;
 
 export function onlineArtAvailable(): boolean {
   return KEY.length > 0 && canManageArt();
@@ -31,16 +31,51 @@ async function api<T>(path: string): Promise<T[]> {
 /** Search terms for a game title: as written, then without the "Pokémon" prefix. */
 function searchTerms(title: string): string[] {
   const clean = title.replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const accented = clean.replace(/^pokemon\b/i, 'Pokémon');
   const short = clean.replace(/^pok[eé]mon\s*[:\-–]?\s*/i, '').trim();
-  return [...new Set([clean, short].filter((t) => t.length > 1))];
+  const plain = short.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return [...new Set([clean, accented, short, plain].filter((t) => t.length > 1))];
 }
 
-async function findGameId(title: string): Promise<number | null> {
-  for (const term of searchTerms(title)) {
+/** Lowercase words without accents, punctuation and the "pokemon" prefix. */
+function words(text: string): string[] {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((w) => w && w !== 'pokemon');
+}
+
+/**
+ * True when every word searched for appears in the result's name (spaces
+ * ignored, so "ReUnion" matches "Re:Union DX"). Stops automatic searches
+ * from taking an unrelated first result ("Projet Reunion" → "Projet Océara").
+ */
+export function nameMatches(term: string, name: string): boolean {
+  const wanted = words(term);
+  const found = words(name).join('');
+  return wanted.length > 0 && wanted.every((w) => found.includes(w));
+}
+
+/**
+ * SteamGridDB game id: the one the user chose, else the first result for the
+ * title in Game.ini, then for the folder name (some games have an internal
+ * title that differs from their public name, e.g. Re:Union is "Projet Reunion").
+ */
+async function findGameId(game: InstalledGame, chosen?: number): Promise<number | null> {
+  if (chosen) return chosen;
+  const names = [game.title, game.folder.replace(/[._-]+/g, ' ').replace(/\bv?\d+(\.\d+)+\b/gi, '')];
+  for (const term of [...new Set(names.flatMap(searchTerms))]) {
     const results = await api<{ id: number; name: string }>(
       `/search/autocomplete/${encodeURIComponent(term)}`
     );
-    if (results.length > 0) return results[0].id;
+    console.log(
+      `[Retrodex] cover search "${term}": ${results.slice(0, 3).map((r) => `${r.name} (${r.id})`).join(', ') || 'nothing'}`
+    );
+    const match = results.find((r) => nameMatches(term, r.name));
+    if (match) return match.id;
   }
   return null;
 }
@@ -78,9 +113,13 @@ async function saveState(state: ArtState) {
 
 const credit = (i?: Image) => (i?.author?.name ? `${i.author.name} · SteamGridDB` : 'SteamGridDB');
 
-/** Downloads the index-th art choice for a game. Resolves true if something was saved. */
-async function fetchArt(game: InstalledGame, index: number): Promise<boolean> {
-  const id = await findGameId(game.title);
+/**
+ * Downloads the index-th art choice for a game. Resolves true if something
+ * was saved, false if the game or its art is not on SteamGridDB. Throws on
+ * network or storage errors.
+ */
+async function fetchArt(game: InstalledGame, index: number, chosen?: number): Promise<boolean> {
+  const id = await findGameId(game, chosen);
   if (id == null) return false;
   const { hero, grid } = await pickArt(id, index);
   let saved = false;
@@ -100,10 +139,14 @@ export async function fetchMissingArt(games: InstalledGame[]): Promise<boolean> 
   for (const game of games) {
     if (game.heroArt || game.gridArt) continue;
     const entry = state[game.path];
-    if (entry && Date.now() - entry.tried < RETRY_MS) continue;
-    state[game.path] = { tried: Date.now(), index: entry?.index ?? 0 };
+    if (entry?.tried && Date.now() - entry.tried < RETRY_MS) continue;
+    const index = entry?.index ?? 0;
     try {
-      changed = (await fetchArt(game, state[game.path].index)) || changed;
+      const saved = await fetchArt(game, index, entry?.id);
+      changed = saved || changed;
+      // Wait before searching again only when SteamGridDB has nothing for
+      // this game; after an error (no network…) try again next time.
+      state[game.path] = { ...entry, tried: saved ? 0 : Date.now(), index };
     } catch (e) {
       console.warn('[Retrodex] cover art', game.title, e);
     }
@@ -115,10 +158,42 @@ export async function fetchMissingArt(games: InstalledGame[]): Promise<boolean> 
 /** Replaces a game's downloaded art with the next choice on SteamGridDB. */
 export async function nextArt(game: InstalledGame): Promise<boolean> {
   const state = await loadState();
-  const index = (state[game.path]?.index ?? 0) + 1;
-  state[game.path] = { tried: Date.now(), index };
+  const entry = state[game.path];
+  const index = (entry?.index ?? 0) + 1;
+  state[game.path] = { ...entry, tried: Date.now(), index };
   await saveState(state);
-  return fetchArt(game, index);
+  return fetchArt(game, index, entry?.id);
+}
+
+/**
+ * Looks the game up on SteamGridDB by a name typed by the user, or by a
+ * SteamGridDB link (…/game/<id>), and downloads its art. Resolves the name
+ * of the game found, or null if nothing was found.
+ */
+export async function searchArt(game: InstalledGame, query: string): Promise<string | null> {
+  const text = query.trim();
+  if (!text) return null;
+  let id: number | null = null;
+  let name: string | null = null;
+  const link = text.match(/steamgriddb\.com\/game\/(\d+)/i) ?? text.match(/^(\d+)$/);
+  if (link) {
+    id = Number(link[1]);
+    name = `SteamGridDB ${id}`;
+  } else {
+    const results = await api<{ id: number; name: string }>(`/search/autocomplete/${encodeURIComponent(text)}`);
+    console.log(`[Retrodex] cover search "${text}": ${results.slice(0, 3).map((r) => `${r.name} (${r.id})`).join(', ') || 'nothing'}`);
+    // Typed by the user: prefer a result that contains their words.
+    const pick = results.find((r) => nameMatches(text, r.name)) ?? results[0];
+    if (pick) {
+      id = pick.id;
+      name = pick.name;
+    }
+  }
+  if (id == null) return null;
+  const state = await loadState();
+  state[game.path] = { tried: Date.now(), index: 0, id };
+  await saveState(state);
+  return (await fetchArt(game, 0, id)) ? name : null;
 }
 
 /** Cover for the featured game: picked by the user, then downloaded, then the game's title screen. */

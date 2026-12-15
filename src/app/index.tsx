@@ -1,11 +1,14 @@
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
+  canApplyPatches,
   canDeleteGames,
+  canSetPatchInfo,
   canManageArt,
   canManageSaves,
   clearArt,
@@ -16,8 +19,11 @@ import {
   isEngineAvailable,
   launchGame,
   listArchives,
+  inspectZip,
   listGames,
   pickCover,
+  pickZip,
+  setPatchInfo,
   type GameArchive,
   type InstalledGame,
 } from '../../modules/retrodex-engine';
@@ -29,6 +35,7 @@ import { Cartridge } from '@/components/cartridge';
 import { GameCover } from '@/components/game-cover';
 import { ProgressBar } from '@/components/progress-bar';
 import { Screen } from '@/components/screen';
+import { TextPrompt } from '@/components/text-prompt';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 import {
   cartridgeCover,
@@ -37,6 +44,7 @@ import {
   heroCredit,
   nextArt,
   onlineArtAvailable,
+  searchArt,
 } from '@/lib/cover-art';
 import { guessLanguage } from '@/lib/game-language';
 import {
@@ -116,6 +124,27 @@ export default function LibraryScreen() {
     }
   };
 
+  // Game whose cover search dialog is open.
+  const [searchFor, setSearchFor] = useState<InstalledGame | null>(null);
+  const [searching, setSearching] = useState(false);
+
+  const runSearch = async (text: string) => {
+    if (!searchFor) return;
+    setSearching(true);
+    try {
+      if (searchFor.customArt) await clearArt(searchFor.path, 'custom');
+      const found = await searchArt(searchFor, text);
+      setSearchFor(null);
+      if (found) Alert.alert(t('library.coverFound', { name: found }));
+      else Alert.alert(t('library.coverNotFound', { query: text.trim() }));
+    } catch (e) {
+      Alert.alert(t('library.coverError', { message: (e as Error).message }));
+    } finally {
+      setSearching(false);
+      setGames(listGames());
+    }
+  };
+
   // Game whose options menu is open.
   const [optionsFor, setOptionsFor] = useState<InstalledGame | null>(null);
 
@@ -130,11 +159,25 @@ export default function LibraryScreen() {
           { label: t('library.importSaves'), onPress: () => saveImport(game) },
         ]
       : []),
+    ...(canApplyPatches()
+      ? [
+          {
+            label: t('library.applyPatch'),
+            onPress: () => router.navigate({ pathname: '/add', params: { target: game.path } }),
+          },
+        ]
+      : []),
+    ...(canSetPatchInfo()
+      ? [{ label: t('library.patchIncluded'), onPress: () => markPatch(game) }]
+      : []),
     ...(canManageArt()
       ? [
           { label: t('library.coverPick'), onPress: () => changeCover(game, 'pick') },
           ...(onlineArtAvailable()
-            ? [{ label: t('library.coverNext'), onPress: () => changeCover(game, 'next') }]
+            ? [
+                { label: t('library.coverNext'), onPress: () => changeCover(game, 'next') },
+                { label: t('library.coverSearch'), onPress: () => setSearchFor(game) },
+              ]
             : []),
           ...(game.customArt
             ? [{ label: t('library.coverReset'), onPress: () => changeCover(game, 'reset') }]
@@ -143,6 +186,26 @@ export default function LibraryScreen() {
       : []),
     { label: t('library.deleteGame'), destructive: true, onPress: () => confirmDelete(game) },
   ];
+
+  // The game already contains the patch: read language and author from the
+  // patch zip, without copying its files (they could undo fixes in the game).
+  const markPatch = async (game: InstalledGame) => {
+    try {
+      const zip = await pickZip();
+      if (!zip) return;
+      const info = await inspectZip(zip);
+      await setPatchInfo(game.path, zip.name, info.language ?? null, info.author ?? null);
+      setGames(listGames());
+      Alert.alert(
+        t('library.patchIncludedDone'),
+        [info.language, info.author && t('library.patchBy', { author: info.author })]
+          .filter(Boolean)
+          .join(' · ') || undefined
+      );
+    } catch (e) {
+      Alert.alert(t('library.patchIncludedError', { message: (e as Error).message }));
+    }
+  };
 
   const changeCover = async (game: InstalledGame, how: 'pick' | 'next' | 'reset') => {
     try {
@@ -261,11 +324,12 @@ export default function LibraryScreen() {
               {t('library.coverCredit', { credit: heroCredit(featured) })}
             </Text>
           )}
-          <View style={styles.heroShade} pointerEvents="none">
-            {SHADE.map((opacity, i) => (
-              <View key={i} style={[styles.heroShadeStep, { opacity }]} />
-            ))}
-          </View>
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(15,10,36,0)', 'rgba(15,10,36,0.55)', 'rgba(15,10,36,0.97)']}
+            locations={[0.25, 0.55, 1]}
+            style={styles.heroShade}
+          />
           <View style={styles.heroText}>
             <Text style={styles.heroKicker}>
               {history[featured.path]?.last ? t('library.lastSession') : t('library.readyToPlay')}
@@ -359,6 +423,18 @@ export default function LibraryScreen() {
         </View>
       )}
 
+      <TextPrompt
+        key={searchFor?.path ?? 'none'}
+        title={searchFor ? t('library.coverSearch') : null}
+        hint={t('library.coverSearchHint')}
+        initial={searchFor?.title}
+        confirmLabel={t('library.coverSearchGo')}
+        cancelLabel={t('library.cancel')}
+        busy={searching}
+        onConfirm={runSearch}
+        onClose={() => setSearchFor(null)}
+      />
+
       <ActionSheet
         title={optionsFor?.title ?? null}
         actions={optionsFor ? optionActions(optionsFor) : []}
@@ -384,7 +460,6 @@ function startSession(path: string) {
 }
 
 /** Opacity of each band of the shade over the featured cover, top to bottom. */
-const SHADE = [0.3, 0.5, 0.65, 0.78, 0.86, 0.92, 0.95, 0.97];
 
 function percent(p: { done: number; total: number }): number {
   return p.total > 0 ? Math.min(100, Math.floor((p.done / p.total) * 100)) : 0;
@@ -425,9 +500,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   heroCover: { width: '100%', aspectRatio: 4 / 3 },
-  // Bands of growing opacity: a gradient that works on every Android version.
-  heroShade: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end' },
-  heroShadeStep: { height: '9%', backgroundColor: Colors.background },
+  heroShade: { ...StyleSheet.absoluteFill },
   heroText: { position: 'absolute', left: Spacing.md, right: Spacing.md, bottom: Spacing.md },
   heroKicker: {
     alignSelf: 'flex-start',
@@ -441,7 +514,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     overflow: 'hidden',
   },
-  heroTitle: { color: Colors.text, fontSize: 26, fontWeight: '800', marginTop: 4 },
+  heroTitle: { color: Colors.text, fontFamily: Fonts.labelBold, fontSize: 24, lineHeight: 30, marginTop: 6 },
   heroMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -470,7 +543,16 @@ const styles = StyleSheet.create({
     borderBottomWidth: 4,
     borderBottomColor: Colors.accentShadow,
   },
-  continueLabel: { color: Colors.silhouette, fontFamily: Fonts.title, fontSize: 13 },
+  // Press Start 2P sits high in its line box: fixed line height, no font padding.
+  continueLabel: {
+    color: Colors.silhouette,
+    fontFamily: Fonts.title,
+    fontSize: 13,
+    lineHeight: 16,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
+    paddingTop: 3,
+  },
   section: {
     color: Colors.textSecondary,
     fontFamily: Fonts.labelBold,

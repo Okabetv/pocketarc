@@ -1,0 +1,33 @@
+theoraplay: lock the real mutex, not a copy.
+
+With pthreads, Mutex_Lock/Unlock/Destroy took pthread_mutex_t by value, so
+they locked a copy and the audio/video packet lists were unprotected
+(assertions "ctx->audiolist" / "item->next == NULL", random movie crashes).
+
+diff --git a/src/theoraplay/theoraplay.c b/src/theoraplay/theoraplay.c
+--- a/src/theoraplay/theoraplay.c
++++ b/src/theoraplay/theoraplay.c
+@@ -181,18 +181,11 @@ static inline int Mutex_Create(TheoraDecoder *ctx)
+ {
+     return pthread_mutex_init(&ctx->lock, NULL);
+ }
+-static inline void Mutex_Destroy(THEORAPLAY_MUTEX_T mutex)
+-{
+-    pthread_mutex_destroy(&mutex);
+-}
+-static inline void Mutex_Lock(THEORAPLAY_MUTEX_T mutex)
+-{
+-    pthread_mutex_lock(&mutex);
+-}
+-static inline void Mutex_Unlock(THEORAPLAY_MUTEX_T mutex)
+-{
+-    pthread_mutex_unlock(&mutex);
+-}
++// Macros, not functions: a pthread_mutex_t passed by value is a copy, and
++// locking a copy protects nothing (the packet lists got corrupted).
++#define Mutex_Destroy(mutex) pthread_mutex_destroy(&(mutex))
++#define Mutex_Lock(mutex) pthread_mutex_lock(&(mutex))
++#define Mutex_Unlock(mutex) pthread_mutex_unlock(&(mutex))
+ #endif
+ 
+ 
