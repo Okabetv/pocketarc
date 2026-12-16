@@ -124,6 +124,7 @@ const CREDITS: { role: string; names: string[] }[] = [
   { role: 'settings.creditsIdea', names: ['niohammer'] },
   { role: 'settings.creditsPatches', names: ['itsDEEZ'] },
   { role: 'settings.creditsEngine', names: ['mkxp-z', 'Ancurio · Struma · warmwinter'] },
+  { role: 'settings.creditsMidi', names: ['FluidSynth'] },
   { role: 'settings.creditsCode', names: ['Claude'] },
 ];
 
