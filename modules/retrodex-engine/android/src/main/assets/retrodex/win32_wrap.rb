@@ -716,6 +716,18 @@ rescue Exception => e
 	RetrodexPath.log("[Retrodex] temp folder not set: #{e.class}: #{e.message}")
 end
 
+# The engine's own Ruby files (rbconfig.rb), installed by the app: on PC every
+# Ruby finds RbConfig, here the folder must be on the load path. Games made for
+# mkxp-z (e.g. Pokemon Reborn) load rubygems, which needs it.
+begin
+	lib = ENV['RETRODEX_RUBYLIB'].to_s
+	if !lib.empty? && File.file?(File.join(lib, 'rbconfig.rb')) && !$LOAD_PATH.include?(lib)
+		$LOAD_PATH.push(lib)
+	end
+rescue Exception => e
+	RetrodexPath.log("[Retrodex] Ruby library folder not set: #{e.class}: #{e.message}")
+end
+
 # Ruby 1.8 names that old games still call (removed or deprecated in Ruby 3).
 class << File
 	def exists?(p); exist?(p); end

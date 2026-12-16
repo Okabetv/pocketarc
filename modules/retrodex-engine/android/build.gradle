@@ -38,6 +38,33 @@ if (!localJniLibs.exists() && !new File(engineLibsDir, 'arm64-v8a/libmkxp-z.so')
   }
 }
 
+// The engine's own RbConfig (lib/ruby/3.1.0/<arch>/rbconfig.rb, made by the
+// same Ruby build). Standard Ruby always finds it; games made for mkxp-z on PC
+// (e.g. Pokemon Reborn) need it to load rubygems, and only ship a Windows
+// copy. Packed as an asset, installed by MainActivity (RETRODEX_RUBYLIB).
+def rubyAsset = 'engine-ruby-stdlib.tar.gz'
+def rubyUrl = "https://github.com/nelloascioneweb/retrodex/releases/download/${engineTag}/${rubyAsset}"
+def engineAssetsDir = new File(buildDir, "mkxp-z/${engineTag}-assets")
+def rbconfigFile = new File(engineAssetsDir, 'retrodex/ruby/rbconfig.rb')
+
+if (!rbconfigFile.exists()) {
+  def archive = new File(buildDir, "mkxp-z/${rubyAsset}")
+  archive.parentFile.mkdirs()
+  logger.lifecycle("Retrodex: downloading the engine's Ruby config from ${rubyUrl}")
+  ant.get(src: rubyUrl, dest: archive, verbose: false)
+  copy {
+    from(tarTree(resources.gzip(archive))) {
+      include '*/*/rbconfig.rb'
+    }
+    into rbconfigFile.parentFile
+    eachFile { details -> details.path = 'rbconfig.rb' }
+    includeEmptyDirs = false
+  }
+  if (!rbconfigFile.exists()) {
+    throw new GradleException("rbconfig.rb not found in ${rubyAsset} (${engineTag})")
+  }
+}
+
 android {
   namespace 'com.mkxpz'
   defaultConfig {
@@ -54,6 +81,7 @@ android {
   sourceSets {
     main {
       jniLibs.srcDirs = [localJniLibs.exists() ? localJniLibs : engineLibsDir]
+      assets.srcDirs += [engineAssetsDir]
     }
   }
   lint {

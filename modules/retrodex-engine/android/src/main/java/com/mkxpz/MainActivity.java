@@ -247,6 +247,7 @@ public class MainActivity extends SDLActivity
         // Retrodex: Win32API emulation script, loaded by the engine before
         // every game (read from RETRODEX_PRELOAD, see engine patch 0003).
         installPreloadScript();
+        installRubyLib();
         installSaveDir();
         ErrorReports.markGame(this, GAME_PATH);
 
@@ -346,6 +347,31 @@ public class MainActivity extends SDLActivity
             setEngineEnv("RETRODEX_PRELOAD", out.getAbsolutePath());
         } catch (Exception e) {
             Log.w(TAG, "Retrodex preload script not installed", e);
+        }
+    }
+
+    /**
+     * Retrodex: the engine's RbConfig (rbconfig.rb of its Ruby build, an APK
+     * asset). The preload adds this folder to Ruby's load path, so
+     * require 'rbconfig' works as in any Ruby (rubygems needs it).
+     */
+    private void installRubyLib()
+    {
+        try {
+            File dir = new File(getFilesDir(), "retrodex/ruby");
+            if (!dir.isDirectory() && !dir.mkdirs())
+                throw new IOException("cannot create " + dir);
+            File out = new File(dir, "rbconfig.rb");
+            try (InputStream in = getAssets().open("retrodex/ruby/rbconfig.rb");
+                 java.io.FileOutputStream os = new java.io.FileOutputStream(out)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0)
+                    os.write(buf, 0, n);
+            }
+            setEngineEnv("RETRODEX_RUBYLIB", dir.getAbsolutePath());
+        } catch (Exception e) {
+            Log.w(TAG, "Retrodex Ruby library folder not installed", e);
         }
     }
 
