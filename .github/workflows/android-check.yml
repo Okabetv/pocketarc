@@ -31,6 +31,12 @@ jobs:
           java-version: 17
       - run: npm ci
       - run: npx expo prebuild --platform android --no-install
+      # A game must survive leaving the app and tapping its icon again
+      # (plugins/with-resumable-game.js): the app's activity must be singleTop.
+      - name: Check MainActivity launchMode
+        run: |
+          grep -B2 -A12 'android:name=".MainActivity"' android/app/src/main/AndroidManifest.xml | tee /tmp/main.txt
+          grep -q 'android:launchMode="singleTop"' /tmp/main.txt
       # Release, like the EAS "preview" APK: R8 shrinks the Java code there, and
       # the engine looks up Java methods by name from native code (JNI).
       - name: Assemble release (arm64 only)
