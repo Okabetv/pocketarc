@@ -123,5 +123,27 @@
     "creditsThanks": "And thanks to you for playing",
     "creditsEnd": "MORE COMING SOON",
     "expert": "For experts"
+  },
+  "updates": {
+    "section": "Updates",
+    "otaTitle": "Update ready",
+    "otaBody": "A new version of Retrodex has arrived and is already downloaded. Restart to use it: it takes a second.",
+    "restartNow": "Restart now",
+    "later": "Later",
+    "apkTitle": "New version {{version}}",
+    "whatsNew": "What's new",
+    "apkHint": "Downloads inside Retrodex ({{mb}} MB). Then Android asks you to confirm the install: games and saves stay.",
+    "apkHintBrowser": "Downloads in your browser ({{mb}} MB). Then open the file from the notification to install it: games and saves stay.",
+    "install": "Download and install",
+    "installAgain": "Open the install again",
+    "installing": "Confirm the install in Android's window.",
+    "downloading": "Downloading… {{percent}}%",
+    "downloadError": "Download failed. Check your connection and try again.",
+    "permissionBody": "Android asks for permission: turn on \"Allow from this source\" for Retrodex, then come back and the install starts by itself.",
+    "allow": "Allow",
+    "checkNow": "Check for updates",
+    "checking": "Checking…",
+    "upToDate": "You have the latest version",
+    "checkError": "Can't check right now. Try again later."
   }
 }

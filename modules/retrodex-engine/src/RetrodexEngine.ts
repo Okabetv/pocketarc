@@ -77,6 +77,10 @@ type NativeEngine = {
   downloadArt?(gamePath: string, kind: 'hero' | 'grid', url: string, credit: string | null): Promise<string | null>;
   pickCover?(gamePath: string): Promise<string | null>;
   clearArt?(gamePath: string, kind: 'custom' | 'hero' | 'grid' | 'all'): Promise<void>;
+  canInstallApks?(): boolean;
+  openInstallPermission?(): void;
+  downloadApk?(url: string, size: number): Promise<string>;
+  installApk?(path: string): void;
   addListener(event: 'onExtractProgress', listener: (e: ExtractProgress) => void): EventSubscription;
 };
 
@@ -321,4 +325,50 @@ export function deleteErrorReport(id: string): void {
 /** Saves a report on the phone; it is sent by the next flush. */
 export function saveErrorReport(report: Record<string, unknown>): void {
   native?.saveErrorReport?.(JSON.stringify(report));
+}
+
+// --- App updates (new APKs from GitHub Releases) --------------------------
+
+/** True when this build can download and install a new APK by itself (0.2.8 and later). */
+export function canInstallApkUpdates(): boolean {
+  return !!native?.downloadApk && !!native?.installApk;
+}
+
+/** True when the user allowed Retrodex to install apps (Android "unknown apps" setting). */
+export function canInstallApks(): boolean {
+  try {
+    return !!native?.canInstallApks && native.canInstallApks();
+  } catch {
+    return false;
+  }
+}
+
+/** Opens the Android page where the user allows Retrodex to install apps. */
+export function openInstallPermission(): void {
+  native?.openInstallPermission?.();
+}
+
+/** Downloads a Retrodex APK and checks it; resolves with the file path. */
+export async function downloadApk(
+  url: string,
+  size: number,
+  onProgress?: (done: number, total: number) => void
+): Promise<string> {
+  if (!native?.downloadApk) throw new Error('APK updates not available in this build');
+  const sub = onProgress
+    ? native.addListener('onExtractProgress', (e) => {
+        if (e.path === url) onProgress(e.done, e.total);
+      })
+    : null;
+  try {
+    return await native.downloadApk(url, size);
+  } finally {
+    sub?.remove();
+  }
+}
+
+/** Opens Android's installer (it asks the user to confirm) on a downloaded APK. */
+export function installApk(path: string): void {
+  if (!native?.installApk) throw new Error('APK updates not available in this build');
+  native.installApk(path);
 }

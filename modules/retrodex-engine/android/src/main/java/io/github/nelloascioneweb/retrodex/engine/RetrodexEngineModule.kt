@@ -889,6 +889,20 @@ class RetrodexEngineModule : Module() {
       }
     }
 
+    // --- App updates (src/lib/app-updates.ts) ------------------------------
+    Function("canInstallApks") { AppUpdater.canInstall(context) }
+
+    Function("openInstallPermission") { AppUpdater.openInstallPermission(context) }
+
+    // Progress goes through onExtractProgress with path = url.
+    AsyncFunction("downloadApk") { url: String, size: Double ->
+      AppUpdater.download(context, url, size.toLong()) { done, total ->
+        sendEvent("onExtractProgress", mapOf("path" to url, "done" to done.toDouble(), "total" to total.toDouble()))
+      }
+    }
+
+    Function("installApk") { path: String -> AppUpdater.install(context, path) }
+
     // --- Error reports (sent by src/lib/error-report.ts) -------------------
     Function("engineTag") { com.mkxpz.BuildConfig.ENGINE_TAG }
 
