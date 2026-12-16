@@ -201,6 +201,10 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         final int pointerCount = event.getPointerCount();
         int action = event.getActionMasked();
         int pointerFingerId;
+
+        if (action == MotionEvent.ACTION_DOWN) {
+            SDLActivity.reopenTextInputIfWanted();
+        }
         int i = -1;
         float x,y,p;
 

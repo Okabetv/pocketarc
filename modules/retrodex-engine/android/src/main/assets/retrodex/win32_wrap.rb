@@ -1353,10 +1353,14 @@ module RetrodexControls
 
 	# Gamepad A confirms typed text. A letter typed on the phone keyboard also
 	# presses the C key, but only for one frame (down and up together): count
-	# A as pressed once C has been held for two frames in a row.
+	# A as pressed once C has been held for two frames in a row, from a new
+	# press (A still held from the message before the name does not count).
 	def self.confirm_text?
-		if Input.press?(Input::C)
-			@held = (@held || 0) + 1
+		if Input.trigger?(Input::C)
+			@held = 1
+			false
+		elsif @held.to_i > 0 && Input.press?(Input::C)
+			@held += 1
 			@held == 2
 		else
 			@held = 0

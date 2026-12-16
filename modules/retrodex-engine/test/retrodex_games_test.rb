@@ -19,8 +19,17 @@ end
 module Input
   A = 11; B = 12; C = 13; X = 14; Y = 15; Z = 16; L = 17; R = 18; D = 31; E = 32
   @down = []
-  def self.down=(keys) @down = keys end
-  def self.trigger?(b) @down.include?(b) end
+  @fresh = []
+  # Each confirm_text? call is one frame: a key triggers on the first frame
+  # it is down.
+  def self.down=(keys) @fresh = keys - @down; @down = keys end
+  @held_since_before = false
+  def self.held_since_before=(v) @held_since_before = v end
+  def self.trigger?(b)
+    hit = @fresh.include?(b) && !@held_since_before
+    @fresh = []
+    hit
+  end
   def self.press?(b) @down.include?(b) end
   def self.repeat?(b) @down.include?(b) end
   def self.release?(b) false end
@@ -148,6 +157,17 @@ class RetrodexGamesTest < Minitest::Test
     assert RetrodexReborn.confirm_text?
     refute RetrodexReborn.confirm_text?, "once per press"
   ensure
+    Input.down = []
+    RetrodexReborn.confirm_text?
+  end
+
+  # A held since before the name screen opened does not confirm.
+  def test_confirm_needs_a_new_press
+    Input.down = [Input::C]
+    Input.held_since_before = true
+    5.times { refute RetrodexControls.confirm_text? }
+  ensure
+    Input.held_since_before = false
     Input.down = []
     RetrodexReborn.confirm_text?
   end
