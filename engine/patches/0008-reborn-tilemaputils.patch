@@ -1,0 +1,25 @@
+diff --git a/binding/tilemap-binding.cpp b/binding/tilemap-binding.cpp
+index 8180c5b..0c00504 100644
+--- a/binding/tilemap-binding.cpp
++++ b/binding/tilemap-binding.cpp
+@@ -165,7 +165,20 @@ DEF_GFX_PROP_I(Tilemap, OY)
+ DEF_GFX_PROP_I(Tilemap, Opacity)
+ DEF_GFX_PROP_I(Tilemap, BlendType)
+ 
++/* TilemapUtils.updateAutoTiles, from Pokemon Reborn's mkxp-z: there the
++ * autotile animation of all tilemaps is advanced once per frame by this call
++ * (Scene_Map#updateSpritesets). Here every Tilemap advances its own autotile
++ * animation in Tilemap#update, which the same games call every frame, so the
++ * call has nothing left to do; it exists so those games run unchanged. */
++RB_METHOD(tilemapUtilsUpdateAutoTiles) {
++    RB_UNUSED_PARAM;
++    return Qnil;
++}
++
+ void tilemapBindingInit() {
++    VALUE utils = rb_define_module("TilemapUtils");
++    _rb_define_module_function(utils, "updateAutoTiles", tilemapUtilsUpdateAutoTiles);
++
+     VALUE klass = rb_define_class("TilemapAutotiles", rb_cObject);
+ #if RAPI_FULL > 187
+     rb_define_alloc_func(klass, classAllocate<&TilemapAutotilesType>);
