@@ -1,0 +1,294 @@
+/**
+ * Tells the user when a newer Retrodex is available, so friends testing the
+ * app stay up to date without asking:
+ *
+ * - EAS Update (OTA, JS only): expo-updates downloads it in the background at
+ *   start (checkAutomatically ON_LOAD) and here when the app comes back to the
+ *   foreground; the prompt then offers "Restart now" instead of having to
+ *   close and reopen the app twice.
+ * - New APK (native changes): published as a GitHub Release with a tag like
+ *   "v0.2.9" and the .apk attached. The app downloads it and opens Android's
+ *   installer, which always asks the user to confirm. Builds without the
+ *   native download (0.2.7) open the download in the browser instead.
+ *
+ * Shown as a popup when the app opens (UpdatePrompt) and in Settings.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
+import * as Linking from 'expo-linking';
+import * as Updates from 'expo-updates';
+import { useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
+
+import {
+  canInstallApkUpdates,
+  canInstallApks,
+  downloadApk,
+  installApk,
+  openInstallPermission,
+} from '../../modules/retrodex-engine';
+import { reportError } from '@/lib/error-report';
+
+const RELEASES_URL = 'https://api.github.com/repos/nelloascioneweb/retrodex/releases?per_page=20';
+/** Release tags of the app: "v0.2.9" or "0.2.9" (engine releases are "engine-…"). */
+const APP_TAG = /^v?(\d+)\.(\d+)\.(\d+)$/;
+
+const APK_CHECK_KEY = 'retrodex.updates.apkCheck';
+const DISMISSED_KEY = 'retrodex.updates.dismissed';
+/** Automatic checks: GitHub at most every 3 hours, EAS Update every 30 minutes. */
+const APK_CHECK_EVERY = 3 * 60 * 60 * 1000;
+const OTA_CHECK_EVERY = 30 * 60 * 1000;
+/** "Later" hides the popup for the same update for a day (Settings still shows it). */
+const DISMISS_FOR = 24 * 60 * 60 * 1000;
+
+export type ApkRelease = {
+  version: string;
+  /** Bullet points from the release description ("- …" lines). */
+  notes: string[];
+  /** Direct download of the .apk asset. */
+  url: string;
+  /** Size in bytes. */
+  size: number;
+  /** Release page on GitHub. */
+  page: string;
+};
+
+export type ApkDownload =
+  | { phase: 'idle' }
+  | { phase: 'downloading'; percent: number }
+  /** Downloaded, waiting for the user to allow "install unknown apps". */
+  | { phase: 'permission'; path: string }
+  /** Android's installer was opened. */
+  | { phase: 'installing'; path: string }
+  | { phase: 'error' };
+
+export type UpdatesState = {
+  /** Newer APK on GitHub Releases, if any. */
+  apk: ApkRelease | null;
+  apkDownload: ApkDownload;
+  /** A manual check from Settings is running. */
+  checking: boolean;
+  /** Result of the last manual check, for Settings ("You're up to date"). */
+  checkResult: 'none' | 'upToDate' | 'error' | null;
+  /** Popups hidden with "Later": update key -> time. */
+  dismissed: Record<string, number>;
+  loaded: boolean;
+};
+
+let state: UpdatesState = {
+  apk: null,
+  apkDownload: { phase: 'idle' },
+  checking: false,
+  checkResult: null,
+  dismissed: {},
+  loaded: false,
+};
+const listeners = new Set<() => void>();
+
+function setState(patch: Partial<UpdatesState>) {
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** App-side update state (new APK, download). OTA state comes from Updates.useUpdates(). */
+export function useAppUpdates(): UpdatesState {
+  return useSyncExternalStore(subscribe, () => state);
+}
+
+/** Version of the installed APK (runtimeVersion follows the app version). */
+export function installedVersion(): string {
+  return Updates.runtimeVersion ?? Constants.expoConfig?.version ?? '0.0.0';
+}
+
+function parseVersion(v: string): number[] | null {
+  const m = APP_TAG.exec(v.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+export function isNewerVersion(candidate: string, current: string): boolean {
+  const a = parseVersion(candidate);
+  const b = parseVersion(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
+/** Bullet points of a release description, without Markdown decorations. */
+export function releaseNotes(body: string | null | undefined): string[] {
+  return (body ?? '')
+    .split(/\r?\n/)
+    .map((line) => /^\s*[-*•]\s+(.+)$/.exec(line)?.[1])
+    .filter((line): line is string => !!line)
+    .map((line) => line.replace(/\*\*|__|`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim())
+    .slice(0, 8);
+}
+
+type GitHubRelease = {
+  tag_name: string;
+  html_url: string;
+  body: string | null;
+  draft: boolean;
+  assets: { name: string; size: number; browser_download_url: string }[];
+};
+
+/** Newest app release with an .apk, if newer than the installed one. */
+async function fetchNewerApk(): Promise<ApkRelease | null> {
+  const res = await fetch(RELEASES_URL, { headers: { Accept: 'application/vnd.github+json' } });
+  if (!res.ok) throw new Error(`GitHub releases: HTTP ${res.status}`);
+  const releases = (await res.json()) as GitHubRelease[];
+  let best: ApkRelease | null = null;
+  for (const r of releases) {
+    if (r.draft || !parseVersion(r.tag_name)) continue;
+    const asset = r.assets.find((a) => a.name.toLowerCase().endsWith('.apk'));
+    if (!asset) continue;
+    const version = r.tag_name.replace(/^v/, '');
+    if (best && !isNewerVersion(version, best.version)) continue;
+    best = { version, notes: releaseNotes(r.body), url: asset.browser_download_url, size: asset.size, page: r.html_url };
+  }
+  return best && isNewerVersion(best.version, installedVersion()) ? best : null;
+}
+
+/** Looks for a new APK, using the saved result when it is recent. */
+async function checkApk(force: boolean): Promise<ApkRelease | null> {
+  const saved = await AsyncStorage.getItem(APK_CHECK_KEY);
+  if (saved && !force) {
+    const { at, apk } = JSON.parse(saved) as { at: number; apk: ApkRelease | null };
+    if (Date.now() - at < APK_CHECK_EVERY) {
+      const still = apk && isNewerVersion(apk.version, installedVersion()) ? apk : null;
+      setState({ apk: still });
+      return still;
+    }
+  }
+  const apk = await fetchNewerApk();
+  await AsyncStorage.setItem(APK_CHECK_KEY, JSON.stringify({ at: Date.now(), apk }));
+  setState({ apk });
+  return apk;
+}
+
+let lastOtaCheck = 0;
+
+/** Checks EAS Update and downloads a new update; Updates.useUpdates() then says it is pending. */
+async function checkOta(): Promise<boolean> {
+  if (__DEV__ || !Updates.isEnabled) return false;
+  lastOtaCheck = Date.now();
+  const result = await Updates.checkForUpdateAsync();
+  if (!result.isAvailable) return false;
+  const fetched = await Updates.fetchUpdateAsync();
+  return fetched.isNew;
+}
+
+/** "Check for updates" in Settings. */
+export async function checkNow(): Promise<void> {
+  if (state.checking) return;
+  setState({ checking: true, checkResult: null });
+  let found = false;
+  let failed = false;
+  try {
+    found = (await checkApk(true)) !== null;
+  } catch (e) {
+    failed = true;
+    reportError('updates.apk', e);
+  }
+  if (!found) {
+    try {
+      found = await checkOta();
+    } catch (e) {
+      failed = true;
+      reportError('updates.ota', e);
+    }
+  }
+  setState({ checking: false, checkResult: found ? 'none' : failed ? 'error' : 'upToDate' });
+}
+
+/** Reloads the app on the downloaded EAS Update. */
+export function restartOnUpdate(): void {
+  Updates.reloadAsync().catch((e) => reportError('updates.reload', e));
+}
+
+/** Downloads the new APK and opens Android's installer (the user confirms there). */
+export async function installApkUpdate(apk: ApkRelease): Promise<void> {
+  if (!canInstallApkUpdates()) {
+    // Older APK: let the browser download it; the user opens it from the notification.
+    await Linking.openURL(apk.url);
+    return;
+  }
+  const current = state.apkDownload;
+  let path: string;
+  if (current.phase === 'permission' || current.phase === 'installing') {
+    path = current.path;
+  } else if (current.phase === 'downloading') {
+    return;
+  } else {
+    setState({ apkDownload: { phase: 'downloading', percent: 0 } });
+    try {
+      path = await downloadApk(apk.url, apk.size, (done, total) => {
+        const percent = total > 0 ? Math.floor((done / total) * 100) : 0;
+        setState({ apkDownload: { phase: 'downloading', percent } });
+      });
+    } catch (e) {
+      reportError('updates.download', e, { version: apk.version });
+      setState({ apkDownload: { phase: 'error' } });
+      return;
+    }
+  }
+  if (!canInstallApks()) {
+    setState({ apkDownload: { phase: 'permission', path } });
+    return;
+  }
+  try {
+    installApk(path);
+    setState({ apkDownload: { phase: 'installing', path } });
+  } catch (e) {
+    reportError('updates.install', e, { version: apk.version });
+    setState({ apkDownload: { phase: 'error' } });
+  }
+}
+
+/** Opens the Android page to allow installs; the install resumes on return. */
+export function allowInstalls(): void {
+  openInstallPermission();
+}
+
+/** Key of an update for "Later". */
+export function updateKey(kind: 'apk' | 'ota', id: string): string {
+  return `${kind}:${id}`;
+}
+
+export function isDismissed(key: string): boolean {
+  const at = state.dismissed[key];
+  return !!at && Date.now() - at < DISMISS_FOR;
+}
+
+export function dismiss(key: string): void {
+  const dismissed = { ...state.dismissed, [key]: Date.now() };
+  setState({ dismissed });
+  void AsyncStorage.setItem(DISMISSED_KEY, JSON.stringify(dismissed));
+}
+
+/**
+ * Starts the checks: new APK at start, both again when the app comes back to
+ * the foreground (EAS Update itself is checked by expo-updates at start).
+ */
+export function startUpdateChecks(): () => void {
+  if (__DEV__) return () => {};
+  AsyncStorage.getItem(DISMISSED_KEY)
+    .then((saved) => setState({ dismissed: saved ? JSON.parse(saved) : {}, loaded: true }))
+    .catch(() => setState({ loaded: true }));
+  lastOtaCheck = Date.now();
+  checkApk(false).catch(() => {});
+
+  const sub = AppState.addEventListener('change', (s) => {
+    if (s !== 'active') return;
+    // Back from Android's "install unknown apps" page: go on with the install.
+    const d = state.apkDownload;
+    if (d.phase === 'permission' && canInstallApks() && state.apk) void installApkUpdate(state.apk);
+    checkApk(false).catch(() => {});
+    if (Date.now() - lastOtaCheck > OTA_CHECK_EVERY) checkOta().catch(() => {});
+  });
+  return () => sub.remove();
+}

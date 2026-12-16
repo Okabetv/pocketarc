@@ -8,8 +8,10 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
 import AppTabs from '@/components/app-tabs';
+import { UpdatePrompt } from '@/components/update-prompt';
 import { Colors } from '@/constants/theme';
 import { LanguageProvider } from '@/i18n/language-context';
+import { startUpdateChecks } from '@/lib/app-updates';
 import { startErrorReporting } from '@/lib/error-report';
 
 const theme = {
@@ -31,6 +33,8 @@ export default function RootLayout() {
   // Error reports: send the ones saved on the phone (also crashes of the
   // engine) at start and whenever the app comes back to the foreground.
   useEffect(() => startErrorReporting(), []);
+  // New APK on GitHub Releases or EAS Update ready: popup (and Settings).
+  useEffect(() => startUpdateChecks(), []);
 
   const [loaded, error] = useFonts({
     PressStart2P_400Regular,
@@ -44,6 +48,7 @@ export default function RootLayout() {
       <ThemeProvider value={theme}>
         <StatusBar style="light" />
         <AppTabs />
+        <UpdatePrompt />
       </ThemeProvider>
     </LanguageProvider>
   );
