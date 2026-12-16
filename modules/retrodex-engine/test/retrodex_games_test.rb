@@ -159,6 +159,23 @@ class RetrodexGamesTest < Minitest::Test
     refute_includes out, "ENTER"
   end
 
+  # Reborn 19.5.0 TextEntry.rb:771-778 (Kernel.pbFreeText).
+  def test_reborn_free_text
+    src = <<~'SRC'
+      if Input.triggerex?(Input::KEY_ESCAPE) || ($joiplay && Input.trigger?(Input::B))
+        ret = currenttext
+      end
+      if Input.triggerex?(Input::KEY_RETURN) || ($joiplay && Input.trigger?(Input::C))
+        ret = window.text
+      end
+      elsif (Input.triggerex?(Input::KEY_RETURN) || ($joiplay && Input.trigger?(Input::C))) && @sprites["entry"].text.length >= @minlength
+    SRC
+    out = RetrodexSource.apply(src, RetrodexReborn::FREE_TEXT, "test")
+    assert_includes out, "|| RetrodexControls.cancel_text?\n  ret = currenttext"
+    assert_includes out, "|| RetrodexReborn.confirm_text?\n  ret = window.text"
+    assert_includes out, "($joiplay && Input.trigger?(Input::C))) && @sprites"
+  end
+
   # A letter typed on the phone keyboard presses C for one frame only.
   def test_reborn_confirm_needs_a_held_for_two_frames
     Input.down = [Input::C]

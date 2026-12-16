@@ -1678,6 +1678,13 @@ module RetrodexReborn
 		["if (Input.triggerex?(Input::KEY_ESCAPE) || ($joiplay && Input.trigger?(Input::B))) && @minlength == 0",
 		 "if (Input.triggerex?(Input::KEY_ESCAPE) || RetrodexControls.cancel_text?) && @minlength == 0"],
 	]
+	# Kernel.pbFreeText (passwords and other free text): same A and B.
+	FREE_TEXT = [
+		["Input.triggerex?(Input::KEY_ESCAPE) || ($joiplay && Input.trigger?(Input::B))\n",
+		 "Input.triggerex?(Input::KEY_ESCAPE) || RetrodexControls.cancel_text?\n"],
+		["Input.triggerex?(Input::KEY_RETURN) || ($joiplay && Input.trigger?(Input::C))\n",
+		 "Input.triggerex?(Input::KEY_RETURN) || RetrodexReborn.confirm_text?\n"],
+	]
 	CONTROLS = <<~'RUBY'
 		# Retrodex: one page with the phone buttons.
 		class RetrodexRebornControlsScene
@@ -1771,6 +1778,7 @@ module RetrodexReborn
 		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: A confirms typed text', TEXT_ENTRY)
 		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: typing help names A and B', TEXT_HELP)
 		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: B cancels typed text', TEXT_CANCEL)
+		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: A and B in free text', FREE_TEXT)
 		RetrodexSource.patch_file('Controls.rb', 'Reborn: phone controls page', [], CONTROLS)
 		RetrodexSource.on_load_data(/Map051\.rxdata\z/i) do |map|
 			RetrodexSource.log(fix_intro(map) ? 'Reborn: opening choice is now Phone controls' : 'Reborn: opening choice differs, left as it is')
