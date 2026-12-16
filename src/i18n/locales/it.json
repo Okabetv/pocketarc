@@ -87,6 +87,8 @@
     "stepPatch": "Applico la patch",
     "done": "Fatto",
     "keepOpen": "Tieni Retrodex aperto finché non finisce.",
+    "checking": "Controllo il contenuto dello zip…",
+    "checkingButton": "Attendi, sto controllando lo zip",
     "readErrorTitle": "Non riesco a leggere il file",
     "importErrorTitle": "Importazione non riuscita",
     "errorIncomplete": "Il file non è completo o è danneggiato. Se lo stai ancora scaricando, aspetta la fine del download e sceglilo di nuovo.",

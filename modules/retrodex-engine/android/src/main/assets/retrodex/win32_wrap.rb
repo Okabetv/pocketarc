@@ -1065,6 +1065,49 @@ if $RETRODEX_RUBY18
 	end
 end
 
+# >>> retrodex-discord
+# Discord Rich Presence does not exist on Android. Games made for mkxp-z on PC
+# (e.g. Pokemon Reborn) ship the Discord Ruby extension as a Windows DLL
+# (gems/discord.so) and load it with require 'discord'. On a phone that raises
+# LoadError, which their script loaders do not rescue, so the game would close
+# at start. When, and only when, the real extension cannot be loaded, provide
+# the same Discord module doing nothing and never connected (as on JoiPlay).
+module RetrodexDiscord
+	module Offline
+		def self.connected?; false; end
+		def self.connect(*); false; end
+		def self.disconnect(*); nil; end
+		def self.update(*); nil; end
+		def self.update_activity(*); nil; end
+		def self.clear_activity(*); nil; end
+		def self.method_missing(*); nil; end
+		def self.respond_to_missing?(*); true; end
+	end
+
+	def self.name?(feature)
+		File.basename(feature.to_s).sub(/\.(so|rb|bundle|dll)\z/i, '') == 'discord'
+	end
+
+	def self.install
+		Object.const_set(:Discord, Offline) unless Object.const_defined?(:Discord)
+		System.puts('[Retrodex] Discord is not available on Android: rich presence off') rescue nil
+		false
+	end
+end
+
+module Kernel
+	alias_method :__retrodex_require, :require
+	private :__retrodex_require
+	def require(feature)
+		__retrodex_require(feature)
+	rescue LoadError
+		raise unless RetrodexDiscord.name?(feature)
+		RetrodexDiscord.install
+	end
+	private :require
+end
+# <<< retrodex-discord
+
 # Opalo (old Essentials, its own keyboard Input): phone buttons like the other
 # games. X/START (keyboard Z, unused by Opalo) open the menu on the map, B goes
 # back and runs when held (A used to), Y is the turbo key (Alt), and the yellow PC-keyboard help picture
