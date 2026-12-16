@@ -214,6 +214,10 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     protected static SDLSurface mSurface;
     protected static DummyEdit mTextEdit;
     protected static boolean mScreenKeyboardShown;
+    /* Retrodex: true while the game asks for text (between SDL's show and
+     * hide text input). The player can close the keyboard meanwhile (Back,
+     * or the keyboard's own hide key): a tap on the game opens it again. */
+    protected static boolean sTextInputWanted;
     protected static ViewGroup mLayout;
     protected static SDLClipboardHandler mClipboardHandler;
     protected static Hashtable<Integer, PointerIcon> mCursors;
@@ -821,6 +825,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                     imm.hideSoftInputFromWindow(mTextEdit.getWindowToken(), 0);
 
                     mScreenKeyboardShown = false;
+                    sTextInputWanted = false;
 
                     mSurface.requestFocus();
                 }
@@ -1327,7 +1332,23 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             imm.showSoftInput(mTextEdit, 0);
 
             mScreenKeyboardShown = true;
+            sTextInputWanted = true;
         }
+    }
+
+    /**
+     * Retrodex: called on a tap on the game. If the game still waits for
+     * text but the player closed the keyboard, show it again.
+     */
+    static void reopenTextInputIfWanted() {
+        if (!sTextInputWanted || mTextEdit == null) {
+            return;
+        }
+        mTextEdit.setVisibility(View.VISIBLE);
+        mTextEdit.requestFocus();
+        InputMethodManager imm = (InputMethodManager) SDL.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        imm.showSoftInput(mTextEdit, 0);
+        mScreenKeyboardShown = true;
     }
 
     /**
@@ -1969,11 +1990,9 @@ class DummyEdit extends View implements View.OnKeyListener {
         // FIXME: A more effective solution would be to assume our Layout to be RelativeLayout or LinearLayout
         // FIXME: And determine the keyboard presence doing this: http://stackoverflow.com/questions/2150078/how-to-check-visibility-of-software-keyboard-in-android
         // FIXME: An even more effective way would be if Android provided this out of the box, but where would the fun be in that :)
-        if (event.getAction()==KeyEvent.ACTION_UP && keyCode == KeyEvent.KEYCODE_BACK) {
-            if (SDLActivity.mTextEdit != null && SDLActivity.mTextEdit.getVisibility() == View.VISIBLE) {
-                SDLActivity.onNativeKeyboardFocusLost();
-            }
-        }
+        // Retrodex: Back only hides the keyboard. The game keeps waiting for
+        // text (SDL used to stop text input here, and the game could no
+        // longer get any); a tap on the game shows the keyboard again.
         return super.onKeyPreIme(keyCode, event);
     }
 
@@ -1981,7 +2000,14 @@ class DummyEdit extends View implements View.OnKeyListener {
     public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
         ic = new SDLInputConnection(this, true);
 
+        // Retrodex: no suggestions or autocorrect. Picking a suggested word
+        // made the keyboard replace the word being typed, which reaches the
+        // game as Backspaces plus text, and names came out wrong ("cbChris").
+        // The visible-password variation is what keyboards such as Gboard
+        // honour to turn them off.
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT |
+                             InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD |
+                             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS |
                              InputType.TYPE_TEXT_FLAG_MULTI_LINE;
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI |
                               EditorInfo.IME_FLAG_NO_FULLSCREEN /* API 11 */;

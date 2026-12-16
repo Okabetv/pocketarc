@@ -716,6 +716,18 @@ rescue Exception => e
 	RetrodexPath.log("[Retrodex] temp folder not set: #{e.class}: #{e.message}")
 end
 
+# The engine's own Ruby files (rbconfig.rb), installed by the app: on PC every
+# Ruby finds RbConfig, here the folder must be on the load path. Games made for
+# mkxp-z (e.g. Pokemon Reborn) load rubygems, which needs it.
+begin
+	lib = ENV['RETRODEX_RUBYLIB'].to_s
+	if !lib.empty? && File.file?(File.join(lib, 'rbconfig.rb')) && !$LOAD_PATH.include?(lib)
+		$LOAD_PATH.push(lib)
+	end
+rescue Exception => e
+	RetrodexPath.log("[Retrodex] Ruby library folder not set: #{e.class}: #{e.message}")
+end
+
 # Ruby 1.8 names that old games still call (removed or deprecated in Ruby 3).
 class << File
 	def exists?(p); exist?(p); end
@@ -1065,18 +1077,343 @@ if $RETRODEX_RUBY18
 	end
 end
 
+# >>> retrodex-discord
+# Discord Rich Presence does not exist on Android. Games made for mkxp-z on PC
+# (e.g. Pokemon Reborn) ship the Discord Ruby extension as a Windows DLL
+# (gems/discord.so) and load it with require 'discord'. On a phone that raises
+# LoadError, which their script loaders do not rescue, so the game would close
+# at start. When, and only when, the real extension cannot be loaded, provide
+# the same Discord module doing nothing and never connected (as on JoiPlay).
+module RetrodexDiscord
+	module Offline
+		def self.connected?; false; end
+		def self.connect(*); false; end
+		def self.disconnect(*); nil; end
+		def self.update(*); nil; end
+		def self.update_activity(*); nil; end
+		def self.clear_activity(*); nil; end
+		def self.method_missing(*); nil; end
+		def self.respond_to_missing?(*); true; end
+	end
+
+	def self.name?(feature)
+		File.basename(feature.to_s).sub(/\.(so|rb|bundle|dll)\z/i, '') == 'discord'
+	end
+
+	def self.install
+		Object.const_set(:Discord, Offline) unless Object.const_defined?(:Discord)
+		System.puts('[Retrodex] Discord is not available on Android: rich presence off') rescue nil
+		false
+	end
+end
+
+module Kernel
+	alias_method :__retrodex_require, :require
+	private :__retrodex_require
+	def require(feature)
+		__retrodex_require(feature)
+	rescue LoadError
+		raise unless RetrodexDiscord.name?(feature)
+		RetrodexDiscord.install
+	end
+	private :require
+end
+# <<< retrodex-discord
+
+# >>> retrodex-controls (drawn by modules/retrodex-engine/test/render_pages.rb)
+# Pages that Retrodex draws inside games to show the phone buttons, in the
+# app's language ($RETRODEX_LANG, set by the app before the preload; English
+# when the language has no texts). Used by Opalo, Reborn and Fire Ash.
+module RetrodexControls
+	BG = Color.new(27, 19, 64)
+	STAR = Color.new(61, 47, 126)
+	FRAME = Color.new(91, 63, 217)
+	INNER = Color.new(51, 38, 110)
+	MINT = Color.new(124, 255, 196)
+	DARK = Color.new(22, 11, 58)
+	WHITE = Color.new(248, 248, 248)
+	SHADOW = Color.new(11, 6, 32)
+	PILL = Color.new(86, 70, 160)
+
+	BUTTON_COLORS = {
+		'A' => [Color.new(124, 255, 196), DARK],
+		'B' => [Color.new(255, 122, 168), DARK],
+		'X' => [Color.new(122, 98, 240), WHITE],
+		'Y' => [Color.new(255, 209, 102), DARK],
+	}
+
+	# Texts shared by every page. Game texts live in each game's module.
+	TEXTS = {
+		'it' => { title: 'COMANDI', back: 'Premi A o B per tornare al gioco', continue: 'Premi A per continuare' },
+		'en' => { title: 'CONTROLS', back: 'Press A or B to go back to the game', continue: 'Press A to continue' },
+	}
+
+	def self.lang
+		code = $RETRODEX_LANG.to_s.downcase
+		TEXTS.key?(code) ? code : 'en'
+	end
+
+	# table: { 'it' => ..., 'en' => ... }; the app's language, else English.
+	def self.pick(table)
+		table[lang] || table['en']
+	end
+
+	def self.texts
+		TEXTS[lang]
+	end
+
+	# A full 512x384 page: title, one row per [label, text] (label :dpad for
+	# the cross, 'A'.. 'Y' round buttons, other labels as pills) and, when
+	# footer is :back or :continue, a last line with its own space under the
+	# rows (it never covers them).
+	def self.draw_page(b, rows, footer = nil)
+		b.fill_rect(0, 0, 512, 384, BG)
+		seed = 7
+		70.times do
+			seed = (seed * 1103515245 + 12345) & 0x7fffffff
+			x = (seed % 256) * 2
+			seed = (seed * 1103515245 + 12345) & 0x7fffffff
+			y = (seed % 192) * 2
+			b.fill_rect(x, y, 2, 2, STAR)
+		end
+		frame(b, 0, 0, 512, 384, 4, FRAME)
+		frame(b, 6, 6, 500, 372, 2, INNER)
+		[[10, 10], [496, 10], [10, 368], [496, 368]].each { |x, y| b.fill_rect(x, y, 6, 6, MINT) }
+
+		compact = rows.length > 5 || footer
+		b.font.bold = true rescue nil
+		b.font.size = compact ? 28 : 32
+		title_y = compact ? 12 : 22
+		text(b, 0, title_y, 512, 36, texts[:title], MINT, 1)
+		line_y = title_y + (compact ? 38 : 42)
+		b.fill_rect(200, line_y, 112, 4, MINT)
+		b.font.bold = false rescue nil
+
+		top = line_y + 10
+		bottom = footer ? 340 : 366
+		step = [(bottom - top) / [rows.length, 1].max, 56].min
+		box = step - 4
+		size = [[box - 4, 40].min, 24].max
+		rows.each_with_index do |(label, desc), i|
+			y = top + i * step
+			b.fill_rect(28, y, 456, box, DARK)
+			ky = y + (box - size) / 2
+			if label == :dpad
+				dpad(b, 34 + (64 - size) / 2, ky, size)
+			elsif BUTTON_COLORS.key?(label)
+				button(b, 34 + (64 - size) / 2, ky, label, size)
+			else
+				pill(b, 34, ky, 64, size, label)
+			end
+			fit_text(b, 110, y, 366, box, desc, WHITE, compact ? 22 : 24)
+		end
+		if footer
+			b.fill_rect(28, 346, 456, 2, INNER)
+			fit_text(b, 28, 350, 456, 24, texts[footer] || texts[:back], MINT, 18, 1)
+		end
+	end
+
+	# Draws str in one line, shrinking the font until it fits.
+	def self.fit_text(b, x, y, w, h, str, color, size, align = 0)
+		size = size.to_i
+		b.font.size = size
+		while size > 12 && (b.text_size(str).width rescue 0) > w
+			size -= 1
+			b.font.size = size
+		end
+		text(b, x, y, w, h, str, color, align)
+	end
+
+	def self.text(b, x, y, w, h, str, color, align)
+		y += ink_offset(b, h)
+		b.font.color = SHADOW
+		b.draw_text(x + 2, y + 2, w, h, str, align)
+		b.font.color = color
+		b.draw_text(x, y, w, h, str, align)
+	end
+
+	# Each game has its own fonts, and many pixel fonts draw letters well
+	# above the middle of the box draw_text centers them in. Draw capitals
+	# once in a scratch bitmap, find where the ink is, and return how far to
+	# move the text down (or up) so it sits in the middle of a box h high.
+	def self.ink_offset(b, h)
+		@ink ||= {}
+		font = b.font
+		key = [font.name.to_s, font.size, !!(font.bold rescue false), h]
+		return @ink[key] if @ink.key?(key)
+		w = font.size * 3
+		tmp = Bitmap.new(w, h)
+		tmp.font.name = font.name rescue nil
+		tmp.font.size = font.size
+		tmp.font.bold = font.bold rescue nil
+		tmp.font.color = Color.new(255, 255, 255)
+		tmp.draw_text(0, 0, w, h, 'HXE', 0)
+		top = (0...h).find { |row| (0...w).step(1).any? { |col| tmp.get_pixel(col, row).alpha > 100 } }
+		bottom = (0...h).to_a.reverse.find { |row| (0...w).any? { |col| tmp.get_pixel(col, row).alpha > 100 } }
+		tmp.dispose
+		@ink[key] = top && bottom ? ((h - 1) / 2.0 - (top + bottom) / 2.0).round : 0
+	rescue Exception
+		@ink[key] = 0
+	end
+
+	def self.frame(b, x, y, w, h, t, c)
+		b.fill_rect(x, y, w, t, c)
+		b.fill_rect(x, y + h - t, w, t, c)
+		b.fill_rect(x, y, t, h, c)
+		b.fill_rect(x + w - t, y, t, h, c)
+	end
+
+	# A round button of the given size, drawn row by row.
+	def self.button(b, x, y, label, size = 40)
+		fill, ink = BUTTON_COLORS[label]
+		shade = Color.new(fill.red * 0.7, fill.green * 0.7, fill.blue * 0.7)
+		r = size / 2.0
+		size.times do |row|
+			dy = row - r + 0.5
+			half = Math.sqrt([r * r - dy * dy, 0].max)
+			w = (half * 2).round
+			next if w <= 0
+			b.fill_rect(x + size / 2 - w / 2, y + row, w, 1, SHADOW)
+			inner = Math.sqrt([(r - 2) ** 2 - dy * dy, 0].max)
+			iw = (inner * 2).round
+			next if iw <= 0
+			b.fill_rect(x + size / 2 - iw / 2, y + row, iw, 1, row > size * 3 / 4 ? shade : fill)
+		end
+		b.font.bold = true rescue nil
+		b.font.size = (size * 0.6).round
+		b.font.color = ink
+		b.draw_text(x, y + ink_offset(b, size), size, size, label, 1)
+		b.font.bold = false rescue nil
+	end
+
+	# A rounded label for L, R, SELECT, START.
+	def self.pill(b, x, y, w, h, label)
+		r = 6
+		h.times do |row|
+			d = [row, h - 1 - row].min
+			cut = d < r ? (r - Math.sqrt(r * r - (r - d - 0.5) ** 2)).round : 0
+			b.fill_rect(x + cut, y + row, w - cut * 2, 1, row >= h - 3 ? SHADOW : PILL)
+		end
+		b.font.bold = true rescue nil
+		b.font.color = WHITE
+		size = (h * 0.6).round
+		b.font.size = size
+		while size > 10 && (b.text_size(label).width rescue 0) > w - 8
+			size -= 1
+			b.font.size = size
+		end
+		b.draw_text(x, y + ink_offset(b, h - 2), w, h - 2, label, 1)
+		b.font.bold = false rescue nil
+	end
+
+	def self.dpad(b, x, y, size = 44)
+		k = size / 44.0
+		s = lambda { |v| (v * k).round }
+		b.fill_rect(x + s[14], y, s[16], s[40], SHADOW)
+		b.fill_rect(x, y + s[12], s[44], s[16], SHADOW)
+		b.fill_rect(x + s[16], y + s[2], s[12], s[36], INNER)
+		b.fill_rect(x + s[2], y + s[14], s[40], s[12], INNER)
+		3.times do |i|
+			b.fill_rect(x + s[20 - i * 2], y + s[5 + i * 2], s[4 + i * 4], 2, MINT)
+			b.fill_rect(x + s[20 - i * 2], y + s[33 - i * 2], s[4 + i * 4], 2, MINT)
+			b.fill_rect(x + s[5 + i * 2], y + s[18 - i * 2], 2, s[4 + i * 4], MINT)
+			b.fill_rect(x + s[37 - i * 2], y + s[18 - i * 2], 2, s[4 + i * 4], MINT)
+		end
+	end
+
+	# Replaces a game picture (by file name) with a page that Retrodex draws.
+	# pictures: { regexp => lambda { |bitmap| ... } } with the size to use.
+	module Pictures
+		def initialize(*args)
+			if args.length == 1 && args[0].is_a?(String)
+				RetrodexControls.pictures.each do |re, (w, h, draw)|
+					next unless args[0] =~ re
+					w ? super(w, h) : super
+					draw.call(self) rescue System.puts("[Retrodex] picture not drawn: #{$!.message}")
+					return
+				end
+			end
+			super
+		end
+	end
+
+	def self.pictures
+		@pictures ||= {}
+	end
+
+	def self.replace_picture(re, w, h, &draw)
+		Bitmap.prepend(Pictures) unless Bitmap.ancestors.include?(Pictures)
+		pictures[re] = [w, h, draw]
+	end
+
+	# Loads the game's picture, then lets draw change parts of it.
+	def self.modify_picture(re, &draw)
+		replace_picture(re, nil, nil, &draw)
+	end
+
+	# Gamepad A confirms typed text. A letter typed on the phone keyboard also
+	# presses the C key, but only for one frame (down and up together): count
+	# A as pressed once C has been held for two frames in a row, from a new
+	# press (A still held from the message before the name does not count).
+	def self.confirm_text?
+		new_press?(Input::C)
+	end
+
+	# Gamepad B cancels typed text, the same way (a typed "x" presses B).
+	def self.cancel_text?
+		new_press?(Input::B)
+	end
+
+	def self.new_press?(button)
+		@held ||= {}
+		if Input.trigger?(button)
+			@held[button] = 1
+			false
+		elsif @held[button].to_i > 0 && Input.press?(button)
+			@held[button] += 1
+			@held[button] == 2
+		else
+			@held[button] = 0
+			false
+		end
+	end
+
+	def self.game_title
+		@game_title ||= (File.read('Game.ini') rescue '')[/^\s*Title\s*=(.*)$/i, 1].to_s.strip
+	end
+end
+
+# <<< retrodex-controls
+
 # Opalo (old Essentials, its own keyboard Input): phone buttons like the other
 # games. X/START (keyboard Z, unused by Opalo) open the menu on the map, B goes
-# back and runs when held (A used to), Y is the turbo key (Alt), and the yellow PC-keyboard help picture
-# shown at the start becomes one with the phone buttons. Game files untouched.
+# back and runs when held (A used to), Y is the turbo key (Alt), and the yellow
+# PC-keyboard help picture shown at the start becomes one with the phone
+# buttons. Game files untouched.
 module RetrodexOpalo
 	RUN_ON_C = /(\$PokemonGlobal\.runtoggle\) : )Input\.press\?\(Input::C\)/
 	MENU_ON_B = /if Input\.trigger\?\(Input::B\)(\s*\n\s*unless pbMapInterpreterRunning\? or \$game_system\.menu_disabled)/
 	HELP_PICTURE = %r{(\A|[/\\])Graphics[/\\]Pictures[/\\]helpbg(\.png)?\z}i
 
+	ROWS = {
+		'it' => [
+			[:dpad, 'Muoviti e scorri gli elenchi'],
+			['A', 'Interagisci e conferma'],
+			['B', 'Indietro. Tienilo premuto per correre'],
+			['X', 'Apri il menu (anche START)'],
+			['Y', 'Turbo: accelera il gioco'],
+		],
+		'en' => [
+			[:dpad, 'Move and scroll through lists'],
+			['A', 'Interact and confirm'],
+			['B', 'Back. Hold it to run'],
+			['X', 'Open the menu (START too)'],
+			['Y', 'Turbo: speed up the game'],
+		],
+	}
+
 	def self.game?
-		ini = File.read('Game.ini') rescue ''
-		ini =~ /^\s*Title\s*=.*Opalo/i ? true : false
+		RetrodexControls.game_title =~ /Opalo/i ? true : false
 	end
 
 	# Keyboard Z (0x5A), read through Opalo's own Input module.
@@ -1101,130 +1438,642 @@ module RetrodexOpalo
 			s[3] = s[3].sub(RUN_ON_C) { "#{$1}Input.press?(Input::B)" }
 			System.puts('[Retrodex] Opalo: hold B to run') rescue nil
 		end
-		Bitmap.prepend(HelpPicture)
+		RetrodexControls.replace_picture(HELP_PICTURE, 512, 384) do |b|
+			RetrodexControls.draw_page(b, RetrodexControls.pick(ROWS))
+		end
 		System.puts('[Retrodex] Opalo: phone controls help picture ready') rescue nil
 	rescue Exception => e
 		System.puts("[Retrodex] Opalo controls not set: #{e.class}: #{e.message}") rescue nil
 	end
+end
 
-	module HelpPicture
-		def initialize(*args)
-			if args.length == 1 && args[0].is_a?(String) && args[0] =~ HELP_PICTURE
-				super(512, 384)
-				RetrodexOpalo.draw_help(self) rescue nil
-			else
-				super
+# >>> retrodex-source (tested by modules/retrodex-engine/test/retrodex_games_test.rb)
+# Exact-text changes to a game's scripts, made in memory when they are read:
+# the game files stay as they are. Each change names the text it expects;
+# when one of a group is missing (e.g. a game update changed that script),
+# the whole group is left out and the game keeps its own behaviour.
+module RetrodexSource
+	def self.log(msg)
+		System.puts("[Retrodex] #{msg}")
+	rescue Exception
+	end
+
+	# changes: [[old, new], ...]. Returns the changed text, or nil when some
+	# old text is missing. Works on LF and CRLF scripts alike.
+	def self.apply(src, changes, what)
+		crlf = src.include?("\r\n")
+		text = crlf ? src.gsub("\r\n", "\n") : src.dup
+		changes.each do |old, new|
+			unless text.include?(old)
+				log("#{what}: script differs (\"#{old.strip[0, 50]}\" not found), left as it is")
+				return nil
 			end
+			text = text.sub(old) { new }
+		end
+		log("#{what}: changed")
+		crlf ? text.gsub("\n", "\r\n") : text
+	end
+
+	# Scripts the game loads from .rb files (Reborn): name => [changes, what, extra].
+	def self.files
+		@files ||= {}
+	end
+
+	# Several groups can change the same file; each applies (or is left out)
+	# on its own.
+	def self.patch_file(name, what, changes, append = nil)
+		(files[name.downcase] ||= []) << [changes, what, append]
+		install_file_hooks
+	end
+
+	def self.for_path(path)
+		return nil if files.empty? || !path.is_a?(String)
+		parts = path.tr('\\', '/').split('/')
+		return nil unless parts.length >= 2 && parts[0...-1].any? { |d| d.casecmp?('Scripts') }
+		files[parts[-1].downcase]
+	end
+
+	def self.patched(path, text)
+		entries = for_path(path)
+		return text unless entries && text.is_a?(String)
+		entries.each do |changes, what, append|
+			if changes == :replace
+				log("#{what}: replaced")
+				text = append
+				next
+			end
+			out = apply(text, changes, what)
+			next unless out
+			text = append ? "#{out}\n#{append}\n" : out
+		end
+		text
+	end
+
+	# Hooks on load_data: [regexp, block taking the loaded data].
+	def self.data_hooks
+		@data_hooks ||= []
+	end
+
+	def self.on_load_data(re, &blk)
+		data_hooks << [re, blk]
+	end
+
+	# Plugins of Essentials' PluginManager (Data/PluginScripts.rxdata):
+	# [[name, meta, [[path, zlib code], ...]], ...]. groups: [[what, changes]];
+	# a group applies to every plugin script that holds its first old text.
+	def self.patch_plugins(data, groups)
+		require 'zlib' unless defined?(Zlib)
+		data.each do |plugin|
+			next unless plugin.is_a?(Array) && plugin[2].is_a?(Array)
+			plugin[2].each do |scr|
+				code = Zlib::Inflate.inflate(scr[1]).force_encoding(Encoding::UTF_8) rescue next
+				changed = code
+				groups.each do |what, changes|
+					first = changes[0][0]
+					next unless changed.gsub("\r\n", "\n").include?(first)
+					changed = apply(changed, changes, "#{what} (#{plugin[0]})") || changed
+				end
+				scr[1] = Zlib::Deflate.deflate(changed) unless changed.equal?(code)
+			end
+		end
+		data
+	end
+
+	# Event commands of a map (RPG::Map): yields each command list of each
+	# event page.
+	def self.each_list(map)
+		(map.events || {}).each_value do |ev|
+			(ev.pages || []).each { |page| yield page.list if page && page.list }
 		end
 	end
 
-	BG = Color.new(27, 19, 64)
-	STAR = Color.new(61, 47, 126)
-	FRAME = Color.new(91, 63, 217)
-	INNER = Color.new(51, 38, 110)
-	MINT = Color.new(124, 255, 196)
-	DARK = Color.new(22, 11, 58)
-	WHITE = Color.new(248, 248, 248)
-	SHADOW = Color.new(11, 6, 32)
+	module FileRead
+		def read(*args, **kw)
+			data = super
+			args.empty? && kw.empty? ? RetrodexSource.patched(path, data) : data
+		end
+	end
 
-	ROWS = [
-		[:dpad, nil, 'Muoviti e scorri gli elenchi'],
-		[:button, 'A', 'Interagisci e conferma'],
-		[:button, 'B', 'Indietro. Tienilo premuto per correre'],
-		[:button, 'X', 'Apri il menu (anche START)'],
-		[:button, 'Y', 'Turbo: accelera il gioco'],
-	]
-	BUTTON_COLORS = {
-		'A' => [Color.new(124, 255, 196), DARK],
-		'B' => [Color.new(255, 122, 168), DARK],
-		'X' => [Color.new(122, 98, 240), WHITE],
-		'Y' => [Color.new(255, 209, 102), DARK],
+	module FileClassRead
+		def read(p, *args, **kw)
+			data = super
+			args.empty? && kw.empty? ? RetrodexSource.patched(p.to_s, data) : data
+		end
+	end
+
+	def self.install_file_hooks
+		return if @hooks
+		@hooks = true
+		File.prepend(FileRead)
+		File.singleton_class.prepend(FileClassRead)
+	end
+
+	# Scripts inside Data/Scripts.rxdata ($RGSS_SCRIPTS): by script name.
+	def self.patch_script(name, what, changes = nil, replace: nil)
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[1].to_s == name && s[3].is_a?(String)
+			if replace
+				s[3] = replace
+				log("#{what}: replaced")
+			else
+				out = apply(s[3], changes, what)
+				s[3] = out if out
+			end
+			return !!(replace || out)
+		end
+		log("#{what}: script #{name} not found")
+		false
+	end
+end
+def load_data(file, *rest)
+	data = super
+	RetrodexSource.data_hooks.each do |re, blk|
+		next unless file.to_s =~ re
+		begin
+			blk.call(data)
+		rescue Exception => e
+			RetrodexSource.log("change to #{file} not made: #{e.class}: #{e.message}")
+		end
+	end
+	data
+end
+# <<< retrodex-source
+
+# >>> retrodex-reborn
+# Pokemon Reborn (and its framework): it loads its scripts from Scripts/*.rb.
+# Phone buttons like every other game: X/START menu (was B), B back and run
+# when held, A also confirms typed names, Y turbo (was E), L quick save (was
+# Z), R registered items (was Y); one "Phone controls" page in the app's
+# language instead of the keyboard and gamepad pages and the F1 window.
+module RetrodexReborn
+	ROWS = {
+		'it' => [
+			[:dpad, 'Muoviti e scorri gli elenchi'],
+			['A', 'Interagisci e conferma (anche i testi)'],
+			['B', 'Indietro. Tienilo premuto per correre'],
+			['X', 'Apri il menu (anche START)'],
+			['Y', 'Turbo: accelera il gioco'],
+			['L', 'Salvataggio rapido'],
+			['R', 'Oggetti registrati (Usa oggetto)'],
+			['SELECT', 'Megaevoluzione e azioni speciali in lotta'],
+		],
+		'en' => [
+			[:dpad, 'Move and scroll through lists'],
+			['A', 'Interact and confirm (typed text too)'],
+			['B', 'Back. Hold it to run'],
+			['X', 'Open the menu (START too)'],
+			['Y', 'Turbo: speed up the game'],
+			['L', 'Quick save'],
+			['R', 'Registered items (Use Item)'],
+			['SELECT', 'Mega Evolution and special battle actions'],
+		],
 	}
+	CHOICE = { 'it' => 'Comandi telefono', 'en' => 'Phone controls' }
+	AFTER = {
+		'it' => ['Puoi rivedere i comandi quando vuoi dal menu, ', 'alla voce Controls.'],
+		'en' => ['You can see the controls again anytime from the ', 'menu, under Controls.'],
+	}
+	PC_CHOICES = ['Keyboard Controls', 'Gamepad Controls', 'Discord Activity', 'Continue']
 
-	def self.draw_help(b)
-		b.fill_rect(0, 0, 512, 384, BG)
-		seed = 7
-		70.times do
-			seed = (seed * 1103515245 + 12345) & 0x7fffffff
-			x = (seed % 256) * 2
-			seed = (seed * 1103515245 + 12345) & 0x7fffffff
-			y = (seed % 192) * 2
-			b.fill_rect(x, y, 2, 2, STAR)
-		end
-		frame(b, 0, 0, 512, 384, 4, FRAME)
-		frame(b, 6, 6, 500, 372, 2, INNER)
-		[[10, 10], [496, 10], [10, 368], [496, 368]].each { |x, y| b.fill_rect(x, y, 6, 6, MINT) }
-
-		b.font.bold = true rescue nil
-		b.font.size = 32
-		text(b, 0, 22, 512, 40, 'COMANDI', MINT, 1)
-		b.fill_rect(200, 64, 112, 4, MINT)
-
-		b.font.bold = false rescue nil
-		b.font.size = 24
-		ROWS.each_with_index do |(kind, label, desc), i|
-			y = 84 + i * 56
-			b.fill_rect(28, y, 456, 48, DARK)
-			if kind == :dpad
-				dpad(b, 40, y + 4)
-			else
-				button(b, 42, y + 4, label)
+	SCENE_MAP = [
+		# Pause menu on X/START (Input::A) instead of B.
+		["    # Pause Menu\n    if Input.trigger?(Input::B)\n",
+		 "    # Pause Menu\n    if Input.trigger?(Input::A)\n"],
+		# Input::A held was smart travel, released it switched autorun: now menu.
+		["    if Input.time?(Input::A) >= 0.5\n      unless pbMapInterpreterRunning?\n        smartTravel()\n",
+		 "    if false\n      unless pbMapInterpreterRunning?\n        smartTravel()\n"],
+		["    elsif Input.release?(Input::A) && !Input.press?(Input::A)\n",
+		 "    elsif false\n"],
+		# Quick save on L (was Z: held = coordinates, released = save).
+		["    if Input.time?(Input::Z) >= 0.5\n", "    if false\n"],
+		["    elsif Input.release?(Input::Z) && !Input.press?(Input::Z)\n",
+		 "    elsif Input.trigger?(Input::L)\n"],
+		# Ready menu (registered items) on R.
+		["    # Ready menu\n    if Input.trigger?(Input::Y)\n",
+		 "    # Ready menu\n    if Input.trigger?(Input::R)\n"],
+	]
+	WALK_RUN = [
+		# Hold B to run (was the D key / R2), like in the other games. Reborn
+		# runs by itself by default (autorunning 0): here B alone decides.
+		["    autorunning = $Settings.autorunning == 0 ? true : false\n",
+		 "    autorunning = false\n"],
+		["Input.press?(Input::D))\n      autorunning = !autorunning",
+		 "Input.press?(Input::B))\n      autorunning = !autorunning"],
+	]
+	TEXT_ENTRY = [
+		# Gamepad A confirms a typed name or password (was Enter only).
+		["elsif (Input.triggerex?(Input::KEY_RETURN) || ($joiplay && Input.trigger?(Input::C))) && @sprites[\"entry\"].text.length >= @minlength",
+		 "elsif (Input.triggerex?(Input::KEY_RETURN) || RetrodexReborn.confirm_text?) && @sprites[\"entry\"].text.length >= @minlength"],
+	]
+	# The help under the name box names PC keys.
+	TEXT_HELP = [
+		# The source writes the line break as backslash + n inside the string.
+		['Enter text using the keyboard.  Press\nESC to cancel, or ENTER to confirm.',
+		 'Enter text using the keyboard.\nPress B to cancel, or A to confirm.'],
+		['Enter text using the keyboard.\nPress ENTER to confirm.',
+		 'Enter text using the keyboard.\nPress A to confirm.'],
+	]
+	TEXT_CANCEL = [
+		# Gamepad B cancels a name that may be left empty (was Esc only).
+		["if (Input.triggerex?(Input::KEY_ESCAPE) || ($joiplay && Input.trigger?(Input::B))) && @minlength == 0",
+		 "if (Input.triggerex?(Input::KEY_ESCAPE) || RetrodexControls.cancel_text?) && @minlength == 0"],
+	]
+	# Kernel.pbFreeText (passwords and other free text): same A and B.
+	FREE_TEXT = [
+		["Input.triggerex?(Input::KEY_ESCAPE) || ($joiplay && Input.trigger?(Input::B))\n",
+		 "Input.triggerex?(Input::KEY_ESCAPE) || RetrodexControls.cancel_text?\n"],
+		["Input.triggerex?(Input::KEY_RETURN) || ($joiplay && Input.trigger?(Input::C))\n",
+		 "Input.triggerex?(Input::KEY_RETURN) || RetrodexReborn.confirm_text?\n"],
+	]
+	CONTROLS = <<~'RUBY'
+		# Retrodex: one page with the phone buttons.
+		class RetrodexRebornControlsScene
+			def pbRender
+				viewport = Viewport.new(0, 0, Graphics.width, Graphics.height)
+				viewport.z = 99999
+				sprite = Sprite.new(viewport)
+				sprite.bitmap = Bitmap.new(512, 384)
+				RetrodexControls.draw_page(sprite.bitmap, RetrodexControls.pick(RetrodexReborn::ROWS), :back)
+				sprite.x = (Graphics.width - 512) / 2
+				sprite.y = (Graphics.height - 384) / 2
+				loop do
+					Graphics.update
+					Input.update
+					break if Input.trigger?(Input::B) || Input.trigger?(Input::C)
+				end
+				Input.update
+				sprite.bitmap.dispose
+				sprite.dispose
+				viewport.dispose
 			end
-			text(b, 96, y + 5, 380, 48, desc, WHITE, 0)
+		end
+		class DefaultKeyboardControlsScene
+			def pbRender; RetrodexRebornControlsScene.new.pbRender; end
+		end
+		class DefaultGamepadControlsScene
+			def pbRender; RetrodexRebornControlsScene.new.pbRender; end
+		end
+		def controlsDialogue
+			pbFadeOutIn(99999) { RetrodexRebornControlsScene.new.pbRender }
+		end
+	RUBY
+
+	def self.game?
+		File.file?('Scripts/Reborn/Bootstrap.rb') && File.file?('Scripts/Controls.rb')
+	end
+
+	def self.confirm_text?
+		RetrodexControls.confirm_text?
+	end
+
+	# Phone Y sends Input::Z: here it is the turbo key (Input::E), and Z's own
+	# uses (quick save, PULSE notes) are off, so one press does one thing.
+	module Buttons
+		%i[trigger? press? repeat? release?].each do |m|
+			define_method(m) do |b, *rest|
+				return false if b == Input::Z
+				super(b == Input::E ? Input::Z : b, *rest)
+			end
+		end
+		def time?(b, *rest)
+			return 0 if b == Input::Z
+			super(b == Input::E ? Input::Z : b, *rest)
 		end
 	end
 
-	def self.text(b, x, y, w, h, str, color, align)
-		b.font.color = SHADOW
-		b.draw_text(x + 2, y + 2, w, h, str, align)
-		b.font.color = color
-		b.draw_text(x, y, w, h, str, align)
-	end
-
-	def self.frame(b, x, y, w, h, t, c)
-		b.fill_rect(x, y, w, t, c)
-		b.fill_rect(x, y + h - t, w, t, c)
-		b.fill_rect(x, y, t, h, c)
-		b.fill_rect(x + w - t, y, t, h, c)
-	end
-
-	# A round button, 40 px, drawn row by row.
-	def self.button(b, x, y, label)
-		fill, ink = BUTTON_COLORS[label]
-		shade = Color.new(fill.red * 0.7, fill.green * 0.7, fill.blue * 0.7)
-		r = 20.0
-		40.times do |row|
-			dy = row - r + 0.5
-			half = Math.sqrt([r * r - dy * dy, 0].max)
-			w = (half * 2).round
-			next if w <= 0
-			b.fill_rect(x + 20 - w / 2, y + row, w, 1, SHADOW)
-			inner = Math.sqrt([(r - 2) ** 2 - dy * dy, 0].max)
-			iw = (inner * 2).round
-			next if iw <= 0
-			b.fill_rect(x + 20 - iw / 2, y + row, iw, 1, row > 30 ? shade : fill)
+	# Data/Map051.rxdata, event 1: the opening choice "Keyboard Controls /
+	# Gamepad Controls / Discord Activity / Continue" becomes "Phone controls
+	# / Continue", and the note on F1 says where to find the page again.
+	def self.fix_intro(map)
+		ev = map.events[1] rescue nil
+		list = ev && ev.pages[0] && ev.pages[0].list
+		return false unless list
+		i = list.index { |c| c.code == 102 && c.parameters[0] == PC_CHOICES }
+		return false unless i
+		indent = list[i].indent
+		ends = list.index.with_index { |c, k| k > i && c.code == 404 && c.indent == indent }
+		return false unless ends
+		branch = list[i + 1...ends]
+		gamepad = branch.index { |c| c.code == 402 && c.parameters[0] == 1 }
+		cont = branch.index { |c| c.code == 402 && c.parameters[0] == 3 }
+		return false unless gamepad && cont
+		list[i].parameters = [[RetrodexControls.pick(CHOICE), 'Continue'], 2]
+		branch[cont].parameters = [1, 'Continue']
+		list[i + 1...ends] = branch[0...gamepad] + branch[cont..-1]
+		ends = list.index.with_index { |c, k| k > i && c.code == 404 && c.indent == indent }
+		note = list[ends + 1]
+		if note && note.code == 101 && list[ends + 2] && list[ends + 2].code == 401
+			text = RetrodexControls.pick(AFTER)
+			note.parameters = [text[0]]
+			list[ends + 2].parameters = [text[1]]
 		end
-		b.font.bold = true rescue nil
-		b.font.size = 24
-		b.font.color = ink
-		b.draw_text(x, y + 4, 40, 40, label, 1)
-		b.font.bold = false rescue nil
-		b.font.size = 24
+		true
 	end
 
-	def self.dpad(b, x, y)
-		b.fill_rect(x + 14, y, 16, 40, SHADOW)
-		b.fill_rect(x, y + 12, 44, 16, SHADOW)
-		b.fill_rect(x + 16, y + 2, 12, 36, INNER)
-		b.fill_rect(x + 2, y + 14, 40, 12, INNER)
-		# arrows
-		3.times do |k|
-			b.fill_rect(x + 20 - k * 2, y + 5 + k * 2, 4 + k * 4, 2, MINT)
-			b.fill_rect(x + 20 - k * 2, y + 33 - k * 2, 4 + k * 4, 2, MINT)
-			b.fill_rect(x + 5 + k * 2, y + 18 - k * 2, 2, 4 + k * 4, MINT)
-			b.fill_rect(x + 37 - k * 2, y + 18 - k * 2, 2, 4 + k * 4, MINT)
+	def self.run
+		return unless game?
+		Input.singleton_class.prepend(Buttons)
+		RetrodexSource.patch_file('Scene_Map.rb', 'Reborn: X/START menu, L quick save, R items', SCENE_MAP)
+		RetrodexSource.patch_file('Walk_Run.rb', 'Reborn: hold B to run', WALK_RUN)
+		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: A confirms typed text', TEXT_ENTRY)
+		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: typing help names A and B', TEXT_HELP)
+		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: B cancels typed text', TEXT_CANCEL)
+		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: A and B in free text', FREE_TEXT)
+		RetrodexSource.patch_file('Controls.rb', 'Reborn: phone controls page', [], CONTROLS)
+		RetrodexSource.on_load_data(/Map051\.rxdata\z/i) do |map|
+			RetrodexSource.log(fix_intro(map) ? 'Reborn: opening choice is now Phone controls' : 'Reborn: opening choice differs, left as it is')
 		end
+		RetrodexSource.log('Reborn: phone buttons ready, Y = turbo')
+	rescue Exception => e
+		RetrodexSource.log("Reborn controls not set: #{e.class}: #{e.message}")
 	end
 end
 
+# <<< retrodex-reborn
+
+# >>> retrodex-fireash
+# Pokemon Fire Ash (Essentials 19, Data/Scripts.rxdata): X/START open the
+# menu (was B), B runs when held (was X/Z), Y changes the game speed (was R),
+# R opens the Ready menu (was Y/D), L quick save as before; the professor's
+# four orange PC pages become one page with the phone buttons.
+module RetrodexFireAsh
+	ROWS = {
+		'it' => [
+			[:dpad, 'Muoviti e scorri gli elenchi'],
+			['A', 'Interagisci e conferma'],
+			['B', 'Indietro. Tienilo premuto per correre'],
+			['X', 'Apri il menu (anche START)'],
+			['Y', "Velocit\u00e0 del gioco (1x, 2x, 3x)"],
+			['L', 'Salvataggio rapido'],
+			['R', 'Menu rapido degli oggetti registrati'],
+			['SELECT', 'Salta in cima agli elenchi'],
+		],
+		'en' => [
+			[:dpad, 'Move and scroll through lists'],
+			['A', 'Interact and confirm'],
+			['B', 'Back. Hold it to run'],
+			['X', 'Open the menu (START too)'],
+			['Y', 'Game speed (1x, 2x, 3x)'],
+			['L', 'Quick save'],
+			['R', 'Ready menu of registered items'],
+			['SELECT', 'Jump to the top of lists'],
+		],
+	}
+	HELP_PICTURE = %r{(\A|[/\\])Controls help[/\\]help_bg(\.png)?\z}i
+	NAMING_PICTURE = %r{(\A|[/\\])Naming[/\\]overlay_controls(\.png)?\z}i
+	# Name screen: the labels over the tabs and the BACK and OK buttons named
+	# PC controls (SPECIAL, BACK, ACTION): they become the phone buttons.
+	# [x, y, w, h, bar colour, label], in the 480x206 picture.
+	NAMING_LABELS = [
+		[118, 5, 66, 12, [80, 176, 200], 'R'],
+		[300, 5, 68, 12, [208, 136, 192], 'B'],
+		[380, 5, 72, 12, [184, 144, 224], 'X'],
+	]
+	CREAM = [248, 240, 208]
+
+	def self.draw_naming(b)
+		return unless b.width == 480 && b.height == 206
+		NAMING_LABELS.each do |x, y, w, h, bar, label|
+			b.fill_rect(x, y, w, h, Color.new(*bar))
+			b.font.bold = true rescue nil
+			b.font.size = 14
+			b.font.color = Color.new(*CREAM)
+			b.draw_text(x, y + RetrodexControls.ink_offset(b, h), w, h, label, 1)
+		end
+	end
+
+	INPUT = [
+		# Input::SPECIAL (Ready menu...) on R, Input::AUX2 (speed) on phone Y.
+		["      end\n      \n      return key\n",
+		 "      end\n      key = RetrodexFireAsh.swap(key)\n      return key\n"],
+	]
+	SCENE_MAP = [
+		["elsif Input.def_trigger?(Input::BACK) # bypass swapped back/action inputs",
+		 "elsif Input.def_trigger?(Input::ACTION) # bypass swapped back/action inputs"],
+	]
+	PLAYER = [
+		["^ Input.def_press?(Input::ACTION)", "^ Input.def_press?(Input::BACK)"],
+	]
+	PAUSE_MENU = [
+		# X/START close the menu they opened, like B.
+		["if Input.trigger?(Input::BACK) || Input.def_trigger?(Input::BACK)",
+		 "if Input.trigger?(Input::BACK) || Input.def_trigger?(Input::BACK) || Input.def_trigger?(Input::ACTION)"],
+	]
+	CONTROLS = <<~'RUBY'
+		# Retrodex: the four PC pages become one page with the phone buttons
+		# (Graphics/Pictures/Controls help/help_bg, drawn by Retrodex).
+		class ButtonEventScene < EventScene
+			def initialize(viewport = nil)
+				super
+				Graphics.freeze
+				addImage(0, 0, "Graphics/Pictures/Controls help/help_bg")
+				Graphics.transition(20)
+				onCTrigger.set(method(:pbOnScreenEnd))
+			end
+
+			def pbOnScreenEnd(scene, *args)
+				Graphics.freeze
+				Graphics.transition(20, "fadetoblack")
+				scene.dispose
+			end
+		end
+	RUBY
+
+	def self.game?
+		RetrodexControls.game_title =~ /\AFire Ash/i ? true : false
+	end
+
+	def self.swap(key)
+		return Input::R if key == Input::Z
+		return Input::Z if key == Input::R
+		key
+	end
+
+	def self.run
+		return unless game?
+		RetrodexSource.patch_script('Input', 'Fire Ash: Y speed, R Ready menu', INPUT)
+		RetrodexSource.patch_script('Scene_Map', 'Fire Ash: X/START menu', SCENE_MAP)
+		RetrodexSource.patch_script('Game_Player_Visuals', 'Fire Ash: hold B to run', PLAYER)
+		RetrodexSource.patch_script('UI_PauseMenu', 'Fire Ash: X/START close the menu', PAUSE_MENU)
+		if RetrodexSource.patch_script('UI_Controls', 'Fire Ash: phone controls page', replace: CONTROLS)
+			RetrodexControls.replace_picture(HELP_PICTURE, 512, 384) do |b|
+				RetrodexControls.draw_page(b, RetrodexControls.pick(ROWS), :continue)
+			end
+		end
+		RetrodexControls.modify_picture(NAMING_PICTURE) { |b| draw_naming(b) }
+	rescue Exception => e
+		RetrodexSource.log("Fire Ash controls not set: #{e.class}: #{e.message}")
+	end
+end
+# <<< retrodex-fireash
+
+# >>> retrodex-ut
+# Pokemon Unbreakable Ties (Essentials 19.1, scripts in Data/Scripts/**/*.rb
+# read with File.open + read, plugins in Data/PluginScripts.rxdata, map
+# texts in Spanish with Data/english.dat for English). Phone buttons like the
+# other games: X/START menu (was B), B runs when held (was X), Y turbo (was
+# L), R Ready menu (was Y); A also confirms typed names; one controls page;
+# game texts that name PC keys name the phone buttons.
+module RetrodexUT
+	ROWS = {
+		'it' => [
+			[:dpad, 'Muoviti e scorri gli elenchi'],
+			['A', 'Interagisci e conferma (anche i testi)'],
+			['B', 'Indietro. Tienilo premuto per correre'],
+			['X', 'Apri il menu (anche START)'],
+			['Y', 'Turbo: accelera il gioco'],
+			['R', 'Menu rapido degli oggetti registrati'],
+			['SELECT', 'Salta in cima agli elenchi'],
+		],
+		'en' => [
+			[:dpad, 'Move and scroll through lists'],
+			['A', 'Interact and confirm (typed text too)'],
+			['B', 'Back. Hold it to run'],
+			['X', 'Open the menu (START too)'],
+			['Y', 'Turbo: speed up the game'],
+			['R', 'Ready menu of registered items'],
+			['SELECT', 'Jump to the top of lists'],
+		],
+	}
+	TYPE_HELP = {
+		'it' => ["Scrivi con la tastiera del telefono.\nA o Invio per confermare.", "Scrivi con la tastiera del telefono.\nA o Invio per confermare."],
+		'en' => ["Type with the phone keyboard.\nA or Enter to confirm.", "Type with the phone keyboard.\nA or Enter to confirm."],
+	}
+	TURBO_TEXT = {
+		'it' => "Per attivare il <b>turbo</b> premi il tasto <b>Y</b>. Consigliato solo in lotta e fuori dalle scene. Si disattiva premendolo di nuovo.",
+		'en' => "To activate <b>turbo</b> mode, press the <b>Y</b> button. It's only recommended in battle and outside cutscenes. It deactivates by pressing it a second time.",
+	}
+	SHOOT_TEXT = {
+		'it' => "Il tuo stato cambier\u00e0 temporaneamente in \"trasformato\" e potrai \\c[2]sparare\\c[0] con il \\c[2]tasto A\\c[0].",
+		'en' => "Your state will temporarily change to \"transformed\" and you'll be able to \\c[2]shoot\\c[0] with the \\c[2]A button\\c[0].",
+	}
+	HELP_PICTURE = %r{(\A|[/\\])Controls help[/\\]help_bg(\.png)?\z}i
+	NAMING_PICTURE = %r{(\A|[/\\])Naming[/\\]overlay_controls(\.png)?\z}i
+	DITTO_MAPS = /Map(567|568|570|571|572)\.rxdata\z/i
+
+	SCENE_MAP = [
+		["      elsif Input.trigger?(Input::BACK)\n        unless $game_system.menu_disabled || $game_player.moving?\n",
+		 "      elsif Input.trigger?(Input::ACTION)\n        unless $game_system.menu_disabled || $game_player.moving?\n"],
+	]
+	PLAYER = [["    run_key = Input::ACTION\n", "    run_key = Input::BACK\n"]]
+	SPEED_UP = [["trigger?(Input::AUX1) && (!$game_switches", "trigger?(Input::AUX2) && (!$game_switches"]]
+	TEXT_ENTRY = [
+		["_INTL(\"Enter text using the keyboard. Press\\nEnter to confirm, or Esc to cancel.\")",
+		 "RetrodexControls.pick(RetrodexUT::TYPE_HELP)[0]"],
+		["_INTL(\"Enter text using the keyboard.\\nPress Enter to confirm.\")",
+		 "RetrodexControls.pick(RetrodexUT::TYPE_HELP)[1]"],
+		["      elsif Input.triggerex?(:RETURN) && @sprites[\"entry\"].text.length>=@minlength\n",
+		 "      elsif (Input.triggerex?(:RETURN) || RetrodexControls.confirm_text?) && @sprites[\"entry\"].text.length>=@minlength\n"],
+	]
+	FREE_TEXT = [
+		["    elsif Input.triggerex?(:RETURN)\n      ret=window.text\n",
+		 "    elsif Input.triggerex?(:RETURN) || RetrodexControls.confirm_text?\n      ret=window.text\n"],
+	]
+	SUMMARY = [
+		["Press <c3=C60000,FF7373>D or SPECIAL<c3=404040,B0B0B0> for more info", "Press <c3=C60000,FF7373>R<c3=404040,B0B0B0> for more info"],
+	]
+	SUMMARY_BACK = [
+		["Press <c3=C60000,FF7373>X or ESC<c3=404040,B0B0B0> to go back", "Press <c3=C60000,FF7373>B<c3=404040,B0B0B0> to go back"],
+	]
+	MENU = [
+		# X/START close the pause menu they opened, like B.
+		["        break if @scene.close || Input.trigger?(Input::B)\n",
+		 "        break if @scene.close || Input.trigger?(Input::B) || Input.trigger?(Input::A)\n"],
+	]
+	CONTROLS = <<~'RUBY'
+		# Retrodex: the four PC pages become one page with the phone buttons
+		# (Graphics/Pictures/Controls help/help_bg, drawn by Retrodex).
+		class ButtonEventScene < EventScene
+			def initialize(viewport = nil)
+				super
+				Graphics.freeze
+				addImage(0, 0, "Graphics/Pictures/Controls help/help_bg")
+				Graphics.transition(20)
+				onCTrigger.set(method(:pbOnScreenEnd))
+			end
+
+			def pbOnScreenEnd(scene, *args)
+				Graphics.freeze
+				Graphics.transition(20, "fadetoblack")
+				scene.dispose
+			end
+		end
+	RUBY
+
+	def self.game?
+		RetrodexControls.game_title =~ /Unbreakable Ties/i ? true : false
+	end
+
+	# Phone Y sends Input::Z (SPECIAL) and phone R Input::R (AUX2): swapped, so
+	# Y is the turbo key (AUX2 after the change below) and R the Ready menu.
+	module Buttons
+		%i[trigger? press? repeat? release?].each do |m|
+			define_method(m) { |b, *rest| super(RetrodexUT.swap(b), *rest) }
+		end
+	end
+
+	def self.swap(key)
+		return Input::R if key == Input::Z
+		return Input::Z if key == Input::R
+		key
+	end
+
+	def self.fix_turbo_text(map)
+		RetrodexSource.each_list(map) do |list|
+			list.each do |c|
+				next unless c.code == 101 && c.parameters[0].is_a?(String) && c.parameters[0].start_with?('Para activar el <b>turbo</b>')
+				c.parameters[0] = RetrodexControls.pick(TURBO_TEXT)
+				RetrodexSource.log('Unbreakable Ties: turbo text names Y')
+			end
+		end
+	end
+
+	# Ditto minigame: "transform with the run button" read the X button
+	# (11 = Input::A) in the events; running is on B (12) now. Shooting is A.
+	def self.fix_ditto(map)
+		RetrodexSource.each_list(map) do |list|
+			list.each do |c|
+				if c.code == 111 && c.parameters == [11, 11]
+					c.parameters = [11, 12]
+				elsif c.code == 101 && c.parameters[0].is_a?(String) && c.parameters[0].include?("('C' / 'Espacio'")
+					c.parameters[0] = RetrodexControls.pick(SHOOT_TEXT)
+				end
+			end
+		end
+		RetrodexSource.log('Unbreakable Ties: Ditto minigame on B')
+	end
+
+	def self.run
+		return unless game?
+		Input.singleton_class.prepend(Buttons)
+		RetrodexSource.patch_file('002_Scene_Map.rb', 'Unbreakable Ties: X/START menu', SCENE_MAP)
+		RetrodexSource.patch_file('010_Game_Player_Visuals.rb', 'Unbreakable Ties: hold B to run', PLAYER)
+		RetrodexSource.patch_file('002_Speed_Up.rb', 'Unbreakable Ties: Y turbo', SPEED_UP)
+		RetrodexSource.patch_file('024_UI_TextEntry.rb', 'Unbreakable Ties: A confirms typed text', TEXT_ENTRY)
+		RetrodexSource.patch_file('011_Messages.rb', 'Unbreakable Ties: A confirms free text', FREE_TEXT)
+		RetrodexSource.patch_file('002_UI_Controls.rb', 'Unbreakable Ties: phone controls page', :replace, CONTROLS)
+		RetrodexSource.on_load_data(/PluginScripts\.rxdata\z/i) do |data|
+			RetrodexSource.patch_plugins(data, [
+				['Unbreakable Ties: A confirms typed text', TEXT_ENTRY],
+				['Unbreakable Ties: summary names R', SUMMARY],
+				['Unbreakable Ties: summary names B', SUMMARY_BACK],
+				['Unbreakable Ties: X/START close the menu', MENU],
+			])
+		end
+		RetrodexSource.on_load_data(/Map022\.rxdata\z/i) { |map| fix_turbo_text(map) }
+		RetrodexSource.on_load_data(DITTO_MAPS) { |map| fix_ditto(map) }
+		RetrodexControls.replace_picture(HELP_PICTURE, 512, 384) do |b|
+			RetrodexControls.draw_page(b, RetrodexControls.pick(ROWS), :continue)
+		end
+		RetrodexControls.modify_picture(NAMING_PICTURE) { |b| RetrodexFireAsh.draw_naming(b) }
+		RetrodexSource.log('Unbreakable Ties: phone buttons ready')
+	rescue Exception => e
+		RetrodexSource.log("Unbreakable Ties controls not set: #{e.class}: #{e.message}")
+	end
+end
+# <<< retrodex-ut
+
 RetrodexOpalo.run
+RetrodexReborn.run
+RetrodexFireAsh.run
+RetrodexUT.run

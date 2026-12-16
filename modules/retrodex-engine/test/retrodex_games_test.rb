@@ -1,0 +1,367 @@
+# Tests for the per-game changes in the engine preload
+# (modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb,
+# sections retrodex-controls, retrodex-source, retrodex-reborn,
+# retrodex-fireash). The script lines below are the few lines of each game
+# that the preload expects, as they are in Reborn 19.5.0 and Fire Ash 3.7.1.
+# Run: ruby modules/retrodex-engine/test/retrodex_games_test.rb
+require "minitest/autorun"
+require "tmpdir"
+require "fileutils"
+
+module System
+  LOG = []
+  def self.puts(s) LOG << s.to_s end
+end
+class Color
+  attr_reader :red, :green, :blue
+  def initialize(r, g, b, a = 255) @red, @green, @blue = r, g, b end
+end
+module Input
+  A = 11; B = 12; C = 13; X = 14; Y = 15; Z = 16; L = 17; R = 18; D = 31; E = 32
+  @down = []
+  @fresh = []
+  # Each confirm_text? call is one frame: a key triggers on the first frame
+  # it is down.
+  def self.down=(keys) @fresh = keys - @down; @down = keys end
+  @held_since_before = false
+  def self.held_since_before=(v) @held_since_before = v end
+  def self.trigger?(b)
+    hit = @fresh.include?(b) && !@held_since_before
+    @fresh = []
+    hit
+  end
+  def self.press?(b) @down.include?(b) end
+  def self.repeat?(b) @down.include?(b) end
+  def self.release?(b) false end
+  def self.time?(b) @down.include?(b) ? 1.0 : 0 end
+end
+class Bitmap
+  def initialize(*a) @args = a end
+  attr_reader :args
+end
+module RPG
+  class EventCommand
+    attr_accessor :code, :indent, :parameters
+    def initialize(code, indent, parameters) @code, @indent, @parameters = code, indent, parameters end
+  end
+end
+
+PRELOAD = File.expand_path("../android/src/main/assets/retrodex/win32_wrap.rb", __dir__)
+SRC = File.read(PRELOAD)
+%w[retrodex-controls retrodex-source retrodex-reborn retrodex-fireash retrodex-ut].each do |name|
+  section = SRC[/^# >>> #{name}.*?^# <<< #{name}$/m] or raise "#{name} section not found"
+  eval(section, TOPLEVEL_BINDING, PRELOAD)
+end
+
+class RetrodexGamesTest < Minitest::Test
+  REBORN_SCENE_MAP = <<~'RUBY'
+    class Scene_Map
+      def update
+        # Pause Menu
+        if Input.trigger?(Input::B)
+          unless pbMapInterpreterRunning? || $game_system.menu_disabled || $game_player.moving?
+            $game_temp.menu_calling = true
+          end
+        end
+
+        # Autorun / Smart Travel
+        if Input.time?(Input::A) >= 0.5
+          unless pbMapInterpreterRunning?
+            smartTravel()
+          end
+        elsif Input.release?(Input::A) && !Input.press?(Input::A)
+          unless pbMapInterpreterRunning?
+            $Settings.autorunning = 1
+          end
+        end
+
+        # Coordinates / Quicksave
+        if Input.time?(Input::Z) >= 0.5
+          coordinates
+        elsif Input.release?(Input::Z) && !Input.press?(Input::Z)
+          quicksave
+        end
+
+        # Ready menu
+        if Input.trigger?(Input::Y)
+          ready
+        end
+      end
+    end
+  RUBY
+
+  def test_reborn_scene_map
+    out = RetrodexSource.apply(REBORN_SCENE_MAP, RetrodexReborn::SCENE_MAP, "test")
+    refute_nil out
+    assert_includes out, "# Pause Menu\n    if Input.trigger?(Input::A)"
+    assert_includes out, "elsif Input.trigger?(Input::L)\n      quicksave"
+    assert_includes out, "# Ready menu\n    if Input.trigger?(Input::R)"
+    refute_includes out, "Input.time?(Input::A)"
+    refute_includes out, "Input.time?(Input::Z)"
+  end
+
+  def test_missing_text_leaves_script_as_it_is
+    assert_nil RetrodexSource.apply("class Scene_Map; end\n", RetrodexReborn::SCENE_MAP, "test")
+    assert System::LOG.any? { |l| l.include?("left as it is") }
+  end
+
+  def test_crlf_scripts
+    src = "    # def_press?() bypasses swapped back/action inputs\r\n    input = ($PokemonSystem.runstyle == 1) ^ Input.def_press?(Input::ACTION)\r\n"
+    out = RetrodexSource.apply(src, RetrodexFireAsh::PLAYER, "test")
+    assert_equal src.sub("Input::ACTION", "Input::BACK"), out
+  end
+
+  def test_reborn_files_are_changed_when_read
+    Dir.mktmpdir do |dir|
+      Dir.mkdir(File.join(dir, "Scripts"))
+      path = File.join(dir, "Scripts", "Walk_Run.rb")
+      File.write(path, "    autorunning = $Settings.autorunning == 0 ? true : false\n\n    # Flip autorunning if Gamepad R2 button is pressed.\n    if !$joiplay && (Input::Controller.axes_trigger[1] >= 0.1 || Input.press?(Input::D))\n      autorunning = !autorunning\n    end\n")
+      RetrodexSource.patch_file("Walk_Run.rb", "test run", RetrodexReborn::WALK_RUN)
+      assert_includes File.read(path), "Input.press?(Input::B))"
+      assert_includes File.read(path), "    autorunning = false\n"
+      assert_includes File.open(path) { |f| f.read }, "Input.press?(Input::B))"
+      other = File.join(dir, "Walk_Run.rb")
+      File.write(other, "Input::D")
+      assert_equal "Input::D", File.read(other)
+    end
+  end
+
+  def test_reborn_controls_page_is_appended
+    Dir.mktmpdir do |dir|
+      Dir.mkdir(File.join(dir, "Scripts"))
+      path = File.join(dir, "Scripts", "Controls.rb")
+      File.write(path, "def controlsDialogue\nend\n")
+      RetrodexSource.patch_file("Controls.rb", "test controls", [], RetrodexReborn::CONTROLS)
+      text = File.read(path)
+      assert_includes text, "class RetrodexRebornControlsScene"
+      eval("def pbFadeOutIn(*); end", TOPLEVEL_BINDING)
+      # The appended code must at least compile.
+      RubyVM::InstructionSequence.compile(text)
+    end
+  end
+
+  def test_reborn_text_entry
+    src = "      elsif (Input.triggerex?(Input::KEY_RETURN) || ($joiplay && Input.trigger?(Input::C))) && @sprites[\"entry\"].text.length >= @minlength\n"
+    out = RetrodexSource.apply(src, RetrodexReborn::TEXT_ENTRY, "test")
+    assert_includes out, "RetrodexReborn.confirm_text?"
+  end
+
+  # Reborn 19.5.0 TextEntry.rb:845 and :850 (the \n is two characters there).
+  def test_reborn_text_help
+    src = <<~'SRC'
+      _INTL("Enter text using the keyboard.  Press\nESC to cancel, or ENTER to confirm."),
+      _INTL("Enter text using the keyboard.\nPress ENTER to confirm."),
+    SRC
+    out = RetrodexSource.apply(src, RetrodexReborn::TEXT_HELP, "test")
+    refute_nil out
+    assert_includes out, 'keyboard.\nPress B to cancel, or A to confirm.'
+    assert_includes out, 'keyboard.\nPress A to confirm.'
+    refute_includes out, "ENTER"
+  end
+
+  # Reborn 19.5.0 TextEntry.rb:771-778 (Kernel.pbFreeText).
+  def test_reborn_free_text
+    src = <<~'SRC'
+      if Input.triggerex?(Input::KEY_ESCAPE) || ($joiplay && Input.trigger?(Input::B))
+        ret = currenttext
+      end
+      if Input.triggerex?(Input::KEY_RETURN) || ($joiplay && Input.trigger?(Input::C))
+        ret = window.text
+      end
+      elsif (Input.triggerex?(Input::KEY_RETURN) || ($joiplay && Input.trigger?(Input::C))) && @sprites["entry"].text.length >= @minlength
+    SRC
+    out = RetrodexSource.apply(src, RetrodexReborn::FREE_TEXT, "test")
+    assert_includes out, "|| RetrodexControls.cancel_text?\n  ret = currenttext"
+    assert_includes out, "|| RetrodexReborn.confirm_text?\n  ret = window.text"
+    assert_includes out, "($joiplay && Input.trigger?(Input::C))) && @sprites"
+  end
+
+  # A letter typed on the phone keyboard presses C for one frame only.
+  def test_reborn_confirm_needs_a_held_for_two_frames
+    Input.down = [Input::C]
+    refute RetrodexReborn.confirm_text?
+    Input.down = []
+    refute RetrodexReborn.confirm_text?
+    Input.down = [Input::C]
+    refute RetrodexReborn.confirm_text?
+    assert RetrodexReborn.confirm_text?
+    refute RetrodexReborn.confirm_text?, "once per press"
+  ensure
+    Input.down = []
+    RetrodexReborn.confirm_text?
+  end
+
+  # A held since before the name screen opened does not confirm.
+  def test_confirm_needs_a_new_press
+    Input.down = [Input::C]
+    Input.held_since_before = true
+    5.times { refute RetrodexControls.confirm_text? }
+  ensure
+    Input.held_since_before = false
+    Input.down = []
+    RetrodexReborn.confirm_text?
+  end
+
+  def test_reborn_buttons
+    mod = Module.new do
+      def self.trigger?(b) [Input::Z].include?(b) end
+      def self.time?(b) b == Input::Z ? 2.0 : 0 end
+    end
+    mod.singleton_class.prepend(RetrodexReborn::Buttons)
+    assert mod.trigger?(Input::E), "phone Y is turbo"
+    refute mod.trigger?(Input::Z), "phone Y no longer quick saves"
+    assert_equal 0, mod.time?(Input::Z)
+  end
+
+  def cmd(code, indent, params) RPG::EventCommand.new(code, indent, params) end
+
+  def test_reborn_opening_choice
+    list = [
+      cmd(118, 0, ["Controls"]),
+      cmd(111, 0, [12, "!$joiplay"]),
+      cmd(101, 1, ["Do you wish to view any information about the "]),
+      cmd(401, 1, ["game?"]),
+      cmd(102, 1, [["Keyboard Controls", "Gamepad Controls", "Discord Activity", "Continue"], 4]),
+      cmd(402, 1, [0, "Keyboard Controls"]),
+      cmd(355, 2, ["s = DefaultKeyboardControlsScene.new"]),
+      cmd(655, 2, ["pbFadeOutIn(99999) { s.pbRender }"]),
+      cmd(119, 2, ["Controls"]),
+      cmd(0, 2, []),
+      cmd(402, 1, [1, "Gamepad Controls"]),
+      cmd(355, 2, ["s = DefaultGamepadControlsScene.new"]),
+      cmd(119, 2, ["Controls"]),
+      cmd(0, 2, []),
+      cmd(402, 1, [2, "Discord Activity"]),
+      cmd(101, 2, ["Reborn has Discord integration"]),
+      cmd(119, 2, ["Controls"]),
+      cmd(0, 2, []),
+      cmd(402, 1, [3, "Continue"]),
+      cmd(0, 2, []),
+      cmd(404, 1, []),
+      cmd(101, 1, ["Controls can be reconfigured from the menu or by "]),
+      cmd(401, 1, ["pressing F1."]),
+      cmd(0, 1, []),
+      cmd(411, 0, []),
+    ]
+    page = Struct.new(:list).new(list)
+    map = Struct.new(:events).new({ 1 => Struct.new(:pages).new([page]) })
+    $RETRODEX_LANG = "it"
+    assert RetrodexReborn.fix_intro(map)
+    choice = list.find { |c| c.code == 102 }
+    assert_equal [["Comandi telefono", "Continue"], 2], choice.parameters
+    assert_equal [[0, "Keyboard Controls"], [1, "Continue"]], list.select { |c| c.code == 402 }.map(&:parameters)
+    refute list.any? { |c| c.parameters.to_s.include?("Gamepad") || c.parameters.to_s.include?("Discord") }
+    assert_includes list.map(&:parameters).flatten.join, "alla voce Controls."
+    refute RetrodexReborn.fix_intro(map), "second time: nothing left to change"
+  ensure
+    $RETRODEX_LANG = nil
+  end
+
+  def test_fire_ash_input_swap
+    src = "      if $PokemonSystem && $PokemonSystem.swap_back_action == 1\r\n        if key == ACTION\r\n          key = BACK\r\n        end\r\n      end\r\n      \r\n      return key\r\n    end\r\n"
+    out = RetrodexSource.apply(src, RetrodexFireAsh::INPUT, "test")
+    assert_includes out, "key = RetrodexFireAsh.swap(key)\r\n      return key"
+    assert_equal Input::R, RetrodexFireAsh.swap(Input::Z)
+    assert_equal Input::Z, RetrodexFireAsh.swap(Input::R)
+    assert_equal Input::C, RetrodexFireAsh.swap(Input::C)
+  end
+
+  def test_fire_ash_scripts
+    $RGSS_SCRIPTS = [
+      [1, "Scene_Map", "", "      elsif Input.def_trigger?(Input::BACK) # bypass swapped back/action inputs\r\n"],
+      [2, "UI_Controls", "", "class ButtonEventScene < EventScene\r\nend\r\n"],
+    ]
+    assert RetrodexSource.patch_script("Scene_Map", "test", RetrodexFireAsh::SCENE_MAP)
+    assert_includes $RGSS_SCRIPTS[0][3], "Input.def_trigger?(Input::ACTION)"
+    assert RetrodexSource.patch_script("UI_Controls", "test", replace: RetrodexFireAsh::CONTROLS)
+    RubyVM::InstructionSequence.compile($RGSS_SCRIPTS[1][3])
+    refute RetrodexSource.patch_script("Nope", "test", [])
+  end
+
+  def test_ut_scripts_in_subfolders
+    Dir.mktmpdir do |dir|
+      sub = File.join(dir, "Data", "Scripts", "004_Game classes")
+      FileUtils.mkdir_p(sub)
+      path = File.join(sub, "010_Game_Player_Visuals.rb")
+      File.write(path, "    return false if pbTerrainTag.must_walk\r\n    run_key = Input::ACTION\r\n")
+      RetrodexSource.patch_file("010_Game_Player_Visuals.rb", "test ut run", RetrodexUT::PLAYER)
+      text = File.open(path, "r") { |file| file.read }
+      assert_includes text, "run_key = Input::BACK\r\n"
+      ctl = File.join(dir, "Data", "Scripts", "002_UI_Controls.rb")
+      File.write(ctl, "class ButtonEventScene < EventScene\r\nend\r\n")
+      RetrodexSource.patch_file("002_UI_Controls.rb", "test ut controls", :replace, RetrodexUT::CONTROLS)
+      assert_includes File.read(ctl), "addImage(0, 0, \"Graphics/Pictures/Controls help/help_bg\")"
+    end
+  end
+
+  def test_ut_plugins
+    require "zlib"
+    entry = <<~'RUBY'.gsub("\n", "\r\n")
+      class PokemonEntryScene
+        def pbStartScene
+          if minlength==0
+            @sprites["helpwindow"]=Window_UnformattedTextPokemon.newWithSize(
+               _INTL("Enter text using the keyboard. Press\nEnter to confirm, or Esc to cancel."),
+               32,Graphics.height-96,Graphics.width-64,96,@viewport
+            )
+          else
+            @sprites["helpwindow"]=Window_UnformattedTextPokemon.newWithSize(
+               _INTL("Enter text using the keyboard.\nPress Enter to confirm."),
+               32,Graphics.height-96,Graphics.width-64,96,@viewport
+            )
+          end
+          loop do
+            if Input.triggerex?(:ESCAPE) && @minlength==0
+              ret=""
+              break
+            elsif Input.triggerex?(:RETURN) && @sprites["entry"].text.length>=@minlength
+              ret=@sprites["entry"].text
+              break
+            end
+          end
+        end
+      end
+    RUBY
+    other = "puts 1\r\n"
+    data = [["BW Text Entry", {}, [["Plugins/BW/BW_TextEntry.rb", Zlib::Deflate.deflate(entry)], ["Plugins/BW/x.rb", Zlib::Deflate.deflate(other)]]]]
+    RetrodexSource.patch_plugins(data, [["test", RetrodexUT::TEXT_ENTRY], ["test menu", RetrodexUT::MENU]])
+    out = Zlib::Inflate.inflate(data[0][2][0][1])
+    assert_includes out, "RetrodexControls.pick(RetrodexUT::TYPE_HELP)[0]"
+    assert_includes out, "|| RetrodexControls.confirm_text?)"
+    assert_equal other, Zlib::Inflate.inflate(data[0][2][1][1])
+    RubyVM::InstructionSequence.compile(out)
+  end
+
+  def test_ut_maps
+    list = [cmd(111, 0, [0, 1002, 1]), cmd(111, 1, [11, 11]), cmd(111, 0, [11, 12]),
+            cmd(101, 0, ["Tu estado cambiar\u00e1 temporalmente ... ('C' / 'Espacio' / 'A' en caso de Joyplay)."]),
+            cmd(101, 0, ["Para activar el <b>turbo</b>, pulsa la tecla \"Q\"</b>. S\u00f3lo recomendado."])]
+    page = Struct.new(:list).new(list)
+    map = Struct.new(:events).new({ 2 => Struct.new(:pages).new([page]) })
+    $RETRODEX_LANG = "it"
+    RetrodexUT.fix_ditto(map)
+    RetrodexUT.fix_turbo_text(map)
+    assert_equal [11, 12], list[1].parameters
+    assert_includes list[3].parameters[0], "tasto A"
+    assert_includes list[4].parameters[0], "<b>Y</b>"
+  ensure
+    $RETRODEX_LANG = nil
+  end
+
+  # The engine evaluates the preload without an encoding comment: keep it
+  # ASCII (non-ASCII text is written with \u escapes).
+  def test_preload_is_ascii
+    assert SRC.b.ascii_only?, "win32_wrap.rb must stay ASCII"
+  end
+
+  def test_pages_follow_the_app_language
+    $RETRODEX_LANG = "it"
+    assert_equal "Salvataggio rapido", RetrodexControls.pick(RetrodexFireAsh::ROWS)[5][1]
+    $RETRODEX_LANG = "fr"
+    assert_equal "Quick save", RetrodexControls.pick(RetrodexFireAsh::ROWS)[5][1]
+    $RETRODEX_LANG = nil
+    assert_equal "CONTROLS", RetrodexControls.texts[:title]
+  ensure
+    $RETRODEX_LANG = nil
+  end
+end

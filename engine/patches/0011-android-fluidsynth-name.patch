@@ -1,0 +1,17 @@
+diff --git a/src/audio/fluid-fun.cpp b/src/audio/fluid-fun.cpp
+index 3d89733..9ac7b75 100644
+--- a/src/audio/fluid-fun.cpp
++++ b/src/audio/fluid-fun.cpp
+@@ -6,7 +6,11 @@
+ 
+ #include "debugwriter.h"
+ 
+-#if __LINUX__ || __ANDROID__
++#if __ANDROID__
++// Retrodex: Android only unpacks native libraries named lib*.so, so the
++// APK carries FluidSynth as libfluidsynth.so (built without a version).
++#define FLUID_LIB "libfluidsynth.so"
++#elif __LINUX__
+ #define FLUID_LIB "libfluidsynth.so.3"
+ #elif MKXPZ_BUILD_XCODE
+ #define FLUID_LIB "@rpath/libfluidsynth.dylib"

@@ -1,7 +1,7 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   applyPatch,
@@ -43,7 +43,8 @@ export default function AddGameScreen() {
   const params = useLocalSearchParams<{ target?: string }>();
   const [installed, setInstalled] = useState<InstalledGame[]>([]);
   const [busy, setBusy] = useState<{ label: string; percent: number } | null>(null);
-  const [checking, setChecking] = useState(false);
+  // Which slot's zip is being read right now (its index can take a while).
+  const [checking, setChecking] = useState<'game' | 'patch' | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -63,7 +64,7 @@ export default function AddGameScreen() {
       if (which === 'game') setGame(entry);
       else setPatch(entry);
       if (patches) {
-        setChecking(true);
+        setChecking(which);
         const info = await inspectZip(zip);
         if (which === 'game') setGame({ zip, info });
         else setPatch({ zip, info });
@@ -71,7 +72,7 @@ export default function AddGameScreen() {
     } catch (e) {
       showError(t('add.readErrorTitle'), e);
     } finally {
-      setChecking(false);
+      setChecking(null);
     }
   };
 
@@ -158,8 +159,9 @@ export default function AddGameScreen() {
         hint={t('add.gameZipHint')}
         picked={game}
         problem={gameProblem}
-        onChoose={engine && !busy ? () => pick('game') : undefined}
-        onClear={game && !busy ? () => setGame(null) : undefined}
+        checking={checking === 'game'}
+        onChoose={engine && !busy && !checking ? () => pick('game') : undefined}
+        onClear={game && !busy && !checking ? () => setGame(null) : undefined}
       />
 
       <FileSlot
@@ -168,8 +170,9 @@ export default function AddGameScreen() {
         hint={patches ? t('add.patchZipHint') : t('add.patchSoon')}
         picked={patch}
         problem={patchProblem}
-        onChoose={patches && !busy ? () => pick('patch') : undefined}
-        onClear={patch && !busy ? () => setPatch(null) : undefined}
+        checking={checking === 'patch'}
+        onChoose={patches && !busy && !checking ? () => pick('patch') : undefined}
+        onClear={patch && !busy && !checking ? () => setPatch(null) : undefined}
       />
 
       {patchOnly && (
@@ -205,7 +208,9 @@ export default function AddGameScreen() {
       ) : (
         (game || patch) && (
           <Button
-            label={patchOnly ? t('add.applyPatch') : t('add.import')}
+            label={
+              checking ? t('add.checkingButton') : patchOnly ? t('add.applyPatch') : t('add.import')
+            }
             disabled={!canStart}
             onPress={start}
           />
@@ -229,6 +234,7 @@ function FileSlot({
   hint,
   picked,
   problem,
+  checking,
   onChoose,
   onClear,
 }: {
@@ -237,6 +243,7 @@ function FileSlot({
   hint: string;
   picked: Picked | null;
   problem: string | null;
+  checking: boolean;
   onChoose?: () => void;
   onClear?: () => void;
 }) {
@@ -264,6 +271,12 @@ function FileSlot({
             {picked.zip.name}
           </Text>
           <Text style={styles.slotHint}>{details.join(' · ')}</Text>
+          {checking && (
+            <View style={styles.checking} accessibilityLiveRegion="polite">
+              <ActivityIndicator size="small" color={Colors.accent} />
+              <Text style={styles.checkingText}>{t('add.checking')}</Text>
+            </View>
+          )}
           {problem && <Text style={styles.problem}>{problem}</Text>}
         </View>
       )}
@@ -307,6 +320,8 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   pickedName: { color: Colors.text, fontSize: 15, fontWeight: '600' },
+  checking: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.xs },
+  checkingText: { color: Colors.accent, fontSize: 14, fontWeight: '600' },
   problem: { color: '#FF8A8A', fontSize: 14, marginTop: Spacing.xs },
   row: { flexDirection: 'row', gap: Spacing.sm },
   choice: {

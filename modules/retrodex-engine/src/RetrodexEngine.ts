@@ -237,12 +237,17 @@ export async function deleteGame(path: string): Promise<void> {
   await native.deleteGame(path);
 }
 
-/** Starts the engine on the given game folder (opens a full-screen activity). */
-export function launchGame(path: string): void {
+/**
+ * Starts the engine on the given game folder (opens a full-screen activity).
+ * `language` is the app's language (e.g. "it"): pages that Retrodex draws
+ * inside the game, such as the phone controls, use it.
+ */
+export function launchGame(path: string, language?: string): void {
   if (!native) throw new Error('Engine not available in this build');
   // Hand the engine the preload script from this JS bundle, so fixes to it
   // arrive with EAS Update. Older APKs without setPreload use their own copy.
-  native.setPreload?.(PRELOAD_SOURCE);
+  const lang = /^[a-z]{2,3}$/.test(language ?? '') ? language : 'en';
+  native.setPreload?.(`$RETRODEX_LANG = '${lang}'\n${PRELOAD_SOURCE}`);
   native.launchGame(path);
 }
 

@@ -1,0 +1,227 @@
+diff --git a/binding/audio-binding.cpp b/binding/audio-binding.cpp
+--- a/binding/audio-binding.cpp	2026-12-15 19:30:59.000000000 +0000
++++ b/binding/audio-binding.cpp	2026-12-16 09:38:12.886818538 +0000
+@@ -162,6 +162,22 @@
+ 
+ DEF_PLAY_STOP( se )
+ 
++/* Audio.se_play_position(name, volume = 100, pitch = 100, x = 0, y = 0, z = 0)
++ * Positional SE as in Pokemon Reborn's mkxp-z: plays the SE with its OpenAL
++ * source at (x, y, z) around the listener (x = -1 left, x = 1 right). */
++RB_METHOD_GUARD(audio_sePlayPosition)
++{
++	RB_UNUSED_PARAM;
++	const char *filename;
++	int volume = 100;
++	int pitch = 100;
++	double x = 0, y = 0, z = 0;
++	rb_get_args(argc, argv, "z|iifff", &filename, &volume, &pitch, &x, &y, &z RB_ARG_END);
++	shState->audio().sePlayPosition(filename, volume, pitch, (float)x, (float)y, (float)z);
++	return Qnil;
++}
++RB_METHOD_GUARD_END
++
+ RB_METHOD(audioSetupMidi)
+ {
+ 	RB_UNUSED_PARAM;
+@@ -213,6 +229,7 @@
+ 	_rb_define_module_function(module, "setup_midi", audioSetupMidi);
+ 
+ 	BIND_PLAY_STOP( se )
++	_rb_define_module_function(module, "se_play_position", audio_sePlayPosition);
+ 
+ 	_rb_define_module_function(module, "__reset__", audioReset);
+ }
+diff --git a/binding/input-binding.cpp b/binding/input-binding.cpp
+--- a/binding/input-binding.cpp	2026-12-15 19:30:59.000000000 +0000
++++ b/binding/input-binding.cpp	2026-12-16 09:37:42.135345992 +0000
+@@ -552,6 +552,9 @@
+     {"Y", Input::Y},
+     {"L", Input::L},
+     {"R", Input::R},
++    {"D", Input::D},
++    {"E", Input::E},
++    {"F", Input::F},
+     {"SHIFT", Input::Shift},
+     {"CTRL", Input::Ctrl},
+     {"ALT", Input::Alt},
+diff --git a/src/audio/al-util.h b/src/audio/al-util.h
+--- a/src/audio/al-util.h	2026-12-15 19:30:59.000000000 +0000
++++ b/src/audio/al-util.h	2026-12-16 09:38:12.883644750 +0000
+@@ -205,6 +205,14 @@
+ 		alSourcef(id.al, AL_PITCH, value);
+ 	}
+ 
++	/* Position relative to the listener, which stays at the origin:
++	 * (0,0,0) is centered, x = -1 full left, x = 1 full right.
++	 * OpenAL only pans mono buffers; stereo ones stay centered. */
++	inline void setPosition(Source::ID id, float x, float y, float z)
++	{
++		alSource3f(id.al, AL_POSITION, x, y, z);
++	}
++
+ 	inline void play(Source::ID id)
+ 	{
+ 		alSourcePlay(id.al);
+diff --git a/src/audio/audio.cpp b/src/audio/audio.cpp
+--- a/src/audio/audio.cpp	2026-12-15 19:30:59.000000000 +0000
++++ b/src/audio/audio.cpp	2026-12-16 09:38:12.886049674 +0000
+@@ -397,6 +397,13 @@
+ 	p->se.play(filename, volume, pitch);
+ }
+ 
++void Audio::sePlayPosition(const char *filename,
++                           int volume, int pitch,
++                           float x, float y, float z)
++{
++	p->se.play(filename, volume, pitch, x, y, z);
++}
++
+ void Audio::seStop()
+ {
+ 	p->se.stop();
+diff --git a/src/audio/audio.h b/src/audio/audio.h
+--- a/src/audio/audio.h	2026-12-15 19:30:59.000000000 +0000
++++ b/src/audio/audio.h	2026-12-16 09:38:12.885640979 +0000
+@@ -64,6 +64,9 @@
+ 	void sePlay(const char *filename,
+ 	            int volume = 100,
+ 	            int pitch = 100);
++	void sePlayPosition(const char *filename,
++	                    int volume, int pitch,
++	                    float x, float y, float z);
+ 	void seStop();
+ 
+ 	void setupMidi();
+diff --git a/src/audio/soundemitter.cpp b/src/audio/soundemitter.cpp
+--- a/src/audio/soundemitter.cpp	2026-12-15 19:30:59.000000000 +0000
++++ b/src/audio/soundemitter.cpp	2026-12-16 09:38:12.885299928 +0000
+@@ -121,7 +121,8 @@
+ 
+ void SoundEmitter::play(const std::string &filename,
+                         int volume,
+-                        int pitch)
++                        int pitch,
++                        float x, float y, float z)
+ {
+ 	float _volume = clamp<int>(volume, 0, 100) / 100.0f;
+ 	float _pitch  = clamp<int>(pitch, 50, 150) / 100.0f;
+@@ -174,6 +175,8 @@
+ 
+ 	AL::Source::setVolume(src, _volume);
+ 	AL::Source::setPitch(src, _pitch);
++	/* Always set: sources are reused, a plain se_play must be centered */
++	AL::Source::setPosition(src, x, y, z);
+ 
+ 	AL::Source::play(src);
+ }
+diff --git a/src/audio/soundemitter.h b/src/audio/soundemitter.h
+--- a/src/audio/soundemitter.h	2026-12-15 19:30:59.000000000 +0000
++++ b/src/audio/soundemitter.h	2026-12-16 09:38:12.884183422 +0000
+@@ -54,7 +54,8 @@
+ 
+ 	void play(const std::string &filename,
+ 	          int volume,
+-	          int pitch);
++	          int pitch,
++	          float x = 0, float y = 0, float z = 0);
+ 
+ 	void stop();
+ 
+diff --git a/src/config.cpp b/src/config.cpp
+--- a/src/config.cpp	2026-12-16 09:37:51.397122506 +0000
++++ b/src/config.cpp	2026-12-16 09:37:51.399880485 +0000
+@@ -218,7 +218,10 @@
+             {"y", "Y"},
+             {"z", "Z"},
+             {"l", "L"},
+-            {"r", "R"}
++            {"r", "R"},
++            {"d", "D"},
++            {"e", "E"},
++            {"f", "F"}
+         })}
+     });
+     
+@@ -366,6 +369,9 @@
+     BINDING_NAME(z);
+     BINDING_NAME(l);
+     BINDING_NAME(r);
++    BINDING_NAME(d);
++    BINDING_NAME(e);
++    BINDING_NAME(f);
+     
+     rgssVersion = clamp(rgssVersion, 0, 3);
+     SE.sourceCount = clamp(SE.sourceCount, 1, 64);
+diff --git a/src/config.h b/src/config.h
+--- a/src/config.h	2026-12-15 19:30:59.000000000 +0000
++++ b/src/config.h	2026-12-16 09:37:42.136524004 +0000
+@@ -165,6 +165,10 @@
+         
+         std::string l;
+         std::string r;
++
++        std::string d;
++        std::string e;
++        std::string f;
+     } kbActionNames;
+     
+     std::string userConfPath;
+diff --git a/src/input/input.cpp b/src/input/input.cpp
+--- a/src/input/input.cpp	2026-12-15 19:30:59.000000000 +0000
++++ b/src/input/input.cpp	2026-12-16 09:37:42.133413504 +0000
+@@ -38,7 +38,7 @@
+ #include <string.h>
+ #include <assert.h>
+ 
+-#define BUTTON_CODE_COUNT 26
++#define BUTTON_CODE_COUNT 29
+ 
+ #define m(vk,sc) { vk, SDL_SCANCODE_##sc }
+ std::unordered_map<int, int> vKeyToScancode{
+@@ -634,7 +634,7 @@
+     13, 14, 15,
+     0,
+     16, 17, 18, 19, 20,
+-    0, 0, 0, 0, 0, 0, 0, 0,
++    0, 26, 27, 28, 0, 0, 0, 0,
+     21, 22, 23, 24, 25
+ };
+ 
+diff --git a/src/input/input.h b/src/input/input.h
+--- a/src/input/input.h	2026-12-15 19:30:59.000000000 +0000
++++ b/src/input/input.h	2026-12-16 09:37:42.131750048 +0000
+@@ -51,6 +51,10 @@
+ 
+ 		F5 = 25, F6 = 26, F7 = 27, F8 = 28, F9 = 29,
+ 
++		/* Extra game buttons (as in Pokemon Reborn's mkxp-z, which
++		 * uses them for hold-to-run, turbo and mute) */
++		D = 31, E = 32, F = 33,
++
+ 		/* Non-standard extensions */
+ 		MouseLeft = 38, MouseMiddle = 39, MouseRight = 40,
+         MouseX1 = 41, MouseX2 = 42
+diff --git a/src/input/keybindings.cpp b/src/input/keybindings.cpp
+--- a/src/input/keybindings.cpp	2026-12-15 19:30:59.000000000 +0000
++++ b/src/input/keybindings.cpp	2026-12-16 09:37:42.134785471 +0000
+@@ -82,7 +82,10 @@
+ 	{ SDL_SCANCODE_Q,      Input::L     },
+ 	{ SDL_SCANCODE_W,      Input::R     },
+ 	{ SDL_SCANCODE_A,      Input::X     },
+-	{ SDL_SCANCODE_S,      Input::Y     }
++	{ SDL_SCANCODE_S,      Input::Y     },
++	{ SDL_SCANCODE_R,      Input::D     },
++	{ SDL_SCANCODE_T,      Input::E     },
++	{ SDL_SCANCODE_M,      Input::F     }
+ };
+ 
+ /* RGSS1 */
+@@ -226,6 +229,7 @@
+ 	    Input::A, Input::B, Input::C,
+ 	    Input::X, Input::Y, Input::Z,
+ 	    Input::L, Input::R,
++	    Input::D, Input::E, Input::F,
+ 	    Input::Shift, Input::Ctrl, Input::Alt,
+ 	    Input::F5, Input::F6, Input::F7, Input::F8, Input::F9
+ 	};

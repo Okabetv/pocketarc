@@ -57,7 +57,7 @@ import {
 } from '@/lib/play-history';
 
 export default function LibraryScreen() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [games, setGames] = useState<InstalledGame[]>([]);
   const [archives, setArchives] = useState<GameArchive[]>([]);
   const [extracting, setExtracting] = useState<{
@@ -116,7 +116,7 @@ export default function LibraryScreen() {
 
   const play = (game: InstalledGame) => {
     try {
-      launchGame(game.path);
+      launchGame(game.path, i18n.language);
       session.current = startSession(game.path);
       markPlayed(game.path, session.current.start).then(setHistory);
     } catch (e) {

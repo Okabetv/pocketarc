@@ -31,6 +31,12 @@ jobs:
           java-version: 17
       - run: npm ci
       - run: npx expo prebuild --platform android --no-install
+      # A game must survive leaving the app and tapping its icon again
+      # (plugins/with-resumable-game.js): the app's activity must be singleTop.
+      - name: Check MainActivity launchMode
+        run: |
+          grep -B2 -A12 'android:name=".MainActivity"' android/app/src/main/AndroidManifest.xml | tee /tmp/main.txt
+          grep -q 'android:launchMode="singleTop"' /tmp/main.txt
       # Release, like the EAS "preview" APK: R8 shrinks the Java code there, and
       # the engine looks up Java methods by name from native code (JNI).
       - name: Assemble release (arm64 only)
@@ -40,6 +46,9 @@ jobs:
         run: |
           APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
           unzip -l "$APK" | grep -E 'lib/arm64-v8a/lib(mkxp-z|ruby|SDL2|c\+\+_shared)\.so'
+          # MIDI music (patch 0011 loads it by this exact name).
+          unzip -l "$APK" | grep -F 'lib/arm64-v8a/libfluidsynth.so'
+          unzip -l "$APK" | grep -F 'assets/retrodex/ruby/rbconfig.rb'
           mkdir -p /tmp/dex && unzip -o -q "$APK" 'classes*.dex' -d /tmp/dex
           for name in 'Lorg/libsdl/app/SDLActivity;' clipboardGetText audioWriteShortBuffer setOrientation 'Lcom/mkxpz/MainActivity;' hasVibrator inMultiWindow; do
             if ! cat /tmp/dex/classes*.dex | grep -a -q -- "$name"; then
