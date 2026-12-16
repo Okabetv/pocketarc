@@ -6,6 +6,7 @@
 # Run: ruby modules/retrodex-engine/test/retrodex_games_test.rb
 require "minitest/autorun"
 require "tmpdir"
+require "fileutils"
 
 module System
   LOG = []
@@ -38,7 +39,7 @@ end
 
 PRELOAD = File.expand_path("../android/src/main/assets/retrodex/win32_wrap.rb", __dir__)
 SRC = File.read(PRELOAD)
-%w[retrodex-controls retrodex-source retrodex-reborn retrodex-fireash].each do |name|
+%w[retrodex-controls retrodex-source retrodex-reborn retrodex-fireash retrodex-ut].each do |name|
   section = SRC[/^# >>> #{name}.*?^# <<< #{name}$/m] or raise "#{name} section not found"
   eval(section, TOPLEVEL_BINDING, PRELOAD)
 end
@@ -225,6 +226,76 @@ class RetrodexGamesTest < Minitest::Test
     assert RetrodexSource.patch_script("UI_Controls", "test", replace: RetrodexFireAsh::CONTROLS)
     RubyVM::InstructionSequence.compile($RGSS_SCRIPTS[1][3])
     refute RetrodexSource.patch_script("Nope", "test", [])
+  end
+
+  def test_ut_scripts_in_subfolders
+    Dir.mktmpdir do |dir|
+      sub = File.join(dir, "Data", "Scripts", "004_Game classes")
+      FileUtils.mkdir_p(sub)
+      path = File.join(sub, "010_Game_Player_Visuals.rb")
+      File.write(path, "    return false if pbTerrainTag.must_walk\r\n    run_key = Input::ACTION\r\n")
+      RetrodexSource.patch_file("010_Game_Player_Visuals.rb", "test ut run", RetrodexUT::PLAYER)
+      text = File.open(path, "r") { |file| file.read }
+      assert_includes text, "run_key = Input::BACK\r\n"
+      ctl = File.join(dir, "Data", "Scripts", "002_UI_Controls.rb")
+      File.write(ctl, "class ButtonEventScene < EventScene\r\nend\r\n")
+      RetrodexSource.patch_file("002_UI_Controls.rb", "test ut controls", :replace, RetrodexUT::CONTROLS)
+      assert_includes File.read(ctl), "addImage(0, 0, \"Graphics/Pictures/Controls help/help_bg\")"
+    end
+  end
+
+  def test_ut_plugins
+    require "zlib"
+    entry = <<~'RUBY'.gsub("\n", "\r\n")
+      class PokemonEntryScene
+        def pbStartScene
+          if minlength==0
+            @sprites["helpwindow"]=Window_UnformattedTextPokemon.newWithSize(
+               _INTL("Enter text using the keyboard. Press\nEnter to confirm, or Esc to cancel."),
+               32,Graphics.height-96,Graphics.width-64,96,@viewport
+            )
+          else
+            @sprites["helpwindow"]=Window_UnformattedTextPokemon.newWithSize(
+               _INTL("Enter text using the keyboard.\nPress Enter to confirm."),
+               32,Graphics.height-96,Graphics.width-64,96,@viewport
+            )
+          end
+          loop do
+            if Input.triggerex?(:ESCAPE) && @minlength==0
+              ret=""
+              break
+            elsif Input.triggerex?(:RETURN) && @sprites["entry"].text.length>=@minlength
+              ret=@sprites["entry"].text
+              break
+            end
+          end
+        end
+      end
+    RUBY
+    other = "puts 1\r\n"
+    data = [["BW Text Entry", {}, [["Plugins/BW/BW_TextEntry.rb", Zlib::Deflate.deflate(entry)], ["Plugins/BW/x.rb", Zlib::Deflate.deflate(other)]]]]
+    RetrodexSource.patch_plugins(data, [["test", RetrodexUT::TEXT_ENTRY], ["test menu", RetrodexUT::MENU]])
+    out = Zlib::Inflate.inflate(data[0][2][0][1])
+    assert_includes out, "RetrodexControls.pick(RetrodexUT::TYPE_HELP)[0]"
+    assert_includes out, "|| RetrodexControls.confirm_text?)"
+    assert_equal other, Zlib::Inflate.inflate(data[0][2][1][1])
+    RubyVM::InstructionSequence.compile(out)
+  end
+
+  def test_ut_maps
+    list = [cmd(111, 0, [0, 1002, 1]), cmd(111, 1, [11, 11]), cmd(111, 0, [11, 12]),
+            cmd(101, 0, ["Tu estado cambiar\u00e1 temporalmente ... ('C' / 'Espacio' / 'A' en caso de Joyplay)."]),
+            cmd(101, 0, ["Para activar el <b>turbo</b>, pulsa la tecla \"Q\"</b>. S\u00f3lo recomendado."])]
+    page = Struct.new(:list).new(list)
+    map = Struct.new(:events).new({ 2 => Struct.new(:pages).new([page]) })
+    $RETRODEX_LANG = "it"
+    RetrodexUT.fix_ditto(map)
+    RetrodexUT.fix_turbo_text(map)
+    assert_equal [11, 12], list[1].parameters
+    assert_includes list[3].parameters[0], "tasto A"
+    assert_includes list[4].parameters[0], "<b>Y</b>"
+  ensure
+    $RETRODEX_LANG = nil
   end
 
   # The engine evaluates the preload without an encoding comment: keep it

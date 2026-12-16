@@ -1351,6 +1351,19 @@ module RetrodexControls
 		replace_picture(re, nil, nil, &draw)
 	end
 
+	# Gamepad A confirms typed text. A letter typed on the phone keyboard also
+	# presses the C key, but only for one frame (down and up together): count
+	# A as pressed once C has been held for two frames in a row.
+	def self.confirm_text?
+		if Input.press?(Input::C)
+			@held = (@held || 0) + 1
+			@held == 2
+		else
+			@held = 0
+			false
+		end
+	end
+
 	def self.game_title
 		@game_title ||= (File.read('Game.ini') rescue '')[/^\s*Title\s*=(.*)$/i, 1].to_s.strip
 	end
@@ -1459,18 +1472,60 @@ module RetrodexSource
 
 	def self.for_path(path)
 		return nil if files.empty? || !path.is_a?(String)
-		base = path.tr('\\', '/').split('/').last(2)
-		return nil unless base.length == 2 && base[0].casecmp?('Scripts')
-		files[base[1].downcase]
+		parts = path.tr('\\', '/').split('/')
+		return nil unless parts.length >= 2 && parts[0...-1].any? { |d| d.casecmp?('Scripts') }
+		files[parts[-1].downcase]
 	end
 
 	def self.patched(path, text)
 		entry = for_path(path)
 		return text unless entry && text.is_a?(String)
 		changes, what, append = entry
+		if changes == :replace
+			log("#{what}: replaced")
+			return append
+		end
 		out = apply(text, changes, what)
 		return text unless out
 		append ? "#{out}\n#{append}\n" : out
+	end
+
+	# Hooks on load_data: [regexp, block taking the loaded data].
+	def self.data_hooks
+		@data_hooks ||= []
+	end
+
+	def self.on_load_data(re, &blk)
+		data_hooks << [re, blk]
+	end
+
+	# Plugins of Essentials' PluginManager (Data/PluginScripts.rxdata):
+	# [[name, meta, [[path, zlib code], ...]], ...]. groups: [[what, changes]];
+	# a group applies to every plugin script that holds its first old text.
+	def self.patch_plugins(data, groups)
+		require 'zlib' unless defined?(Zlib)
+		data.each do |plugin|
+			next unless plugin.is_a?(Array) && plugin[2].is_a?(Array)
+			plugin[2].each do |scr|
+				code = Zlib::Inflate.inflate(scr[1]).force_encoding(Encoding::UTF_8) rescue next
+				changed = code
+				groups.each do |what, changes|
+					first = changes[0][0]
+					next unless changed.gsub("\r\n", "\n").include?(first)
+					changed = apply(changed, changes, "#{what} (#{plugin[0]})") || changed
+				end
+				scr[1] = Zlib::Deflate.deflate(changed) unless changed.equal?(code)
+			end
+		end
+		data
+	end
+
+	# Event commands of a map (RPG::Map): yields each command list of each
+	# event page.
+	def self.each_list(map)
+		(map.events || {}).each_value do |ev|
+			(ev.pages || []).each { |page| yield page.list if page && page.list }
+		end
 	end
 
 	module FileRead
@@ -1510,6 +1565,18 @@ module RetrodexSource
 		log("#{what}: script #{name} not found")
 		false
 	end
+end
+def load_data(file, *rest)
+	data = super
+	RetrodexSource.data_hooks.each do |re, blk|
+		next unless file.to_s =~ re
+		begin
+			blk.call(data)
+		rescue Exception => e
+			RetrodexSource.log("change to #{file} not made: #{e.class}: #{e.message}")
+		end
+	end
+	data
 end
 # <<< retrodex-source
 
@@ -1616,17 +1683,8 @@ module RetrodexReborn
 		File.file?('Scripts/Reborn/Bootstrap.rb') && File.file?('Scripts/Controls.rb')
 	end
 
-	# Gamepad A confirms. A letter typed on the phone keyboard also presses
-	# the C key, but only for one frame (down and up together): count A as
-	# pressed once C has been held for two frames in a row.
 	def self.confirm_text?
-		if Input.press?(Input::C)
-			@held = (@held || 0) + 1
-			@held == 2
-		else
-			@held = 0
-			false
-		end
+		RetrodexControls.confirm_text?
 	end
 
 	# Phone Y sends Input::Z: here it is the turbo key (Input::E), and Z's own
@@ -1680,20 +1738,15 @@ module RetrodexReborn
 		RetrodexSource.patch_file('Walk_Run.rb', 'Reborn: hold B to run', WALK_RUN)
 		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: A confirms typed text', TEXT_ENTRY)
 		RetrodexSource.patch_file('Controls.rb', 'Reborn: phone controls page', [], CONTROLS)
-		$retrodex_reborn = true
+		RetrodexSource.on_load_data(/Map051\.rxdata\z/i) do |map|
+			RetrodexSource.log(fix_intro(map) ? 'Reborn: opening choice is now Phone controls' : 'Reborn: opening choice differs, left as it is')
+		end
 		RetrodexSource.log('Reborn: phone buttons ready, Y = turbo')
 	rescue Exception => e
 		RetrodexSource.log("Reborn controls not set: #{e.class}: #{e.message}")
 	end
 end
 
-def load_data(file, *rest)
-	data = super
-	if $retrodex_reborn && file.to_s =~ /Map051\.rxdata\z/i
-		RetrodexSource.log(RetrodexReborn.fix_intro(data) ? 'Reborn: opening choice is now Phone controls' : 'Reborn: opening choice differs, left as it is') rescue nil
-	end
-	data
-end
 # <<< retrodex-reborn
 
 # >>> retrodex-fireash
@@ -1812,6 +1865,173 @@ module RetrodexFireAsh
 end
 # <<< retrodex-fireash
 
+# >>> retrodex-ut
+# Pokemon Unbreakable Ties (Essentials 19.1, scripts in Data/Scripts/**/*.rb
+# read with File.open + read, plugins in Data/PluginScripts.rxdata, map
+# texts in Spanish with Data/english.dat for English). Phone buttons like the
+# other games: X/START menu (was B), B runs when held (was X), Y turbo (was
+# L), R Ready menu (was Y); A also confirms typed names; one controls page;
+# game texts that name PC keys name the phone buttons.
+module RetrodexUT
+	ROWS = {
+		'it' => [
+			[:dpad, 'Muoviti e scorri gli elenchi'],
+			['A', 'Interagisci e conferma (anche i testi)'],
+			['B', 'Indietro. Tienilo premuto per correre'],
+			['X', 'Apri il menu (anche START)'],
+			['Y', 'Turbo: accelera il gioco'],
+			['R', 'Menu rapido degli oggetti registrati'],
+			['SELECT', 'Salta in cima agli elenchi'],
+		],
+		'en' => [
+			[:dpad, 'Move and scroll through lists'],
+			['A', 'Interact and confirm (typed text too)'],
+			['B', 'Back. Hold it to run'],
+			['X', 'Open the menu (START too)'],
+			['Y', 'Turbo: speed up the game'],
+			['R', 'Ready menu of registered items'],
+			['SELECT', 'Jump to the top of lists'],
+		],
+	}
+	TYPE_HELP = {
+		'it' => ["Scrivi con la tastiera del telefono.\nA o Invio per confermare.", "Scrivi con la tastiera del telefono.\nA o Invio per confermare."],
+		'en' => ["Type with the phone keyboard.\nA or Enter to confirm.", "Type with the phone keyboard.\nA or Enter to confirm."],
+	}
+	TURBO_TEXT = {
+		'it' => "Per attivare il <b>turbo</b> premi il tasto <b>Y</b>. Consigliato solo in lotta e fuori dalle scene. Si disattiva premendolo di nuovo.",
+		'en' => "To activate <b>turbo</b> mode, press the <b>Y</b> button. It's only recommended in battle and outside cutscenes. It deactivates by pressing it a second time.",
+	}
+	SHOOT_TEXT = {
+		'it' => "Il tuo stato cambier\u00e0 temporaneamente in \"trasformato\" e potrai \\c[2]sparare\\c[0] con il \\c[2]tasto A\\c[0].",
+		'en' => "Your state will temporarily change to \"transformed\" and you'll be able to \\c[2]shoot\\c[0] with the \\c[2]A button\\c[0].",
+	}
+	HELP_PICTURE = %r{(\A|[/\\])Controls help[/\\]help_bg(\.png)?\z}i
+	NAMING_PICTURE = %r{(\A|[/\\])Naming[/\\]overlay_controls(\.png)?\z}i
+	DITTO_MAPS = /Map(567|568|570|571|572)\.rxdata\z/i
+
+	SCENE_MAP = [
+		["      elsif Input.trigger?(Input::BACK)\n        unless $game_system.menu_disabled || $game_player.moving?\n",
+		 "      elsif Input.trigger?(Input::ACTION)\n        unless $game_system.menu_disabled || $game_player.moving?\n"],
+	]
+	PLAYER = [["    run_key = Input::ACTION\n", "    run_key = Input::BACK\n"]]
+	SPEED_UP = [["trigger?(Input::AUX1) && (!$game_switches", "trigger?(Input::AUX2) && (!$game_switches"]]
+	TEXT_ENTRY = [
+		["_INTL(\"Enter text using the keyboard. Press\\nEnter to confirm, or Esc to cancel.\")",
+		 "RetrodexControls.pick(RetrodexUT::TYPE_HELP)[0]"],
+		["_INTL(\"Enter text using the keyboard.\\nPress Enter to confirm.\")",
+		 "RetrodexControls.pick(RetrodexUT::TYPE_HELP)[1]"],
+		["      elsif Input.triggerex?(:RETURN) && @sprites[\"entry\"].text.length>=@minlength\n",
+		 "      elsif (Input.triggerex?(:RETURN) || RetrodexControls.confirm_text?) && @sprites[\"entry\"].text.length>=@minlength\n"],
+	]
+	FREE_TEXT = [
+		["    elsif Input.triggerex?(:RETURN)\n      ret=window.text\n",
+		 "    elsif Input.triggerex?(:RETURN) || RetrodexControls.confirm_text?\n      ret=window.text\n"],
+	]
+	SUMMARY = [
+		["Press <c3=C60000,FF7373>D or SPECIAL<c3=404040,B0B0B0> for more info", "Press <c3=C60000,FF7373>R<c3=404040,B0B0B0> for more info"],
+	]
+	SUMMARY_BACK = [
+		["Press <c3=C60000,FF7373>X or ESC<c3=404040,B0B0B0> to go back", "Press <c3=C60000,FF7373>B<c3=404040,B0B0B0> to go back"],
+	]
+	MENU = [
+		# X/START close the pause menu they opened, like B.
+		["        break if @scene.close || Input.trigger?(Input::B)\n",
+		 "        break if @scene.close || Input.trigger?(Input::B) || Input.trigger?(Input::A)\n"],
+	]
+	CONTROLS = <<~'RUBY'
+		# Retrodex: the four PC pages become one page with the phone buttons
+		# (Graphics/Pictures/Controls help/help_bg, drawn by Retrodex).
+		class ButtonEventScene < EventScene
+			def initialize(viewport = nil)
+				super
+				Graphics.freeze
+				addImage(0, 0, "Graphics/Pictures/Controls help/help_bg")
+				Graphics.transition(20)
+				onCTrigger.set(method(:pbOnScreenEnd))
+			end
+
+			def pbOnScreenEnd(scene, *args)
+				Graphics.freeze
+				Graphics.transition(20, "fadetoblack")
+				scene.dispose
+			end
+		end
+	RUBY
+
+	def self.game?
+		RetrodexControls.game_title =~ /Unbreakable Ties/i ? true : false
+	end
+
+	# Phone Y sends Input::Z (SPECIAL) and phone R Input::R (AUX2): swapped, so
+	# Y is the turbo key (AUX2 after the change below) and R the Ready menu.
+	module Buttons
+		%i[trigger? press? repeat? release?].each do |m|
+			define_method(m) { |b, *rest| super(RetrodexUT.swap(b), *rest) }
+		end
+	end
+
+	def self.swap(key)
+		return Input::R if key == Input::Z
+		return Input::Z if key == Input::R
+		key
+	end
+
+	def self.fix_turbo_text(map)
+		RetrodexSource.each_list(map) do |list|
+			list.each do |c|
+				next unless c.code == 101 && c.parameters[0].is_a?(String) && c.parameters[0].start_with?('Para activar el <b>turbo</b>')
+				c.parameters[0] = RetrodexControls.pick(TURBO_TEXT)
+				RetrodexSource.log('Unbreakable Ties: turbo text names Y')
+			end
+		end
+	end
+
+	# Ditto minigame: "transform with the run button" read the X button
+	# (11 = Input::A) in the events; running is on B (12) now. Shooting is A.
+	def self.fix_ditto(map)
+		RetrodexSource.each_list(map) do |list|
+			list.each do |c|
+				if c.code == 111 && c.parameters == [11, 11]
+					c.parameters = [11, 12]
+				elsif c.code == 101 && c.parameters[0].is_a?(String) && c.parameters[0].include?("('C' / 'Espacio'")
+					c.parameters[0] = RetrodexControls.pick(SHOOT_TEXT)
+				end
+			end
+		end
+		RetrodexSource.log('Unbreakable Ties: Ditto minigame on B')
+	end
+
+	def self.run
+		return unless game?
+		Input.singleton_class.prepend(Buttons)
+		RetrodexSource.patch_file('002_Scene_Map.rb', 'Unbreakable Ties: X/START menu', SCENE_MAP)
+		RetrodexSource.patch_file('010_Game_Player_Visuals.rb', 'Unbreakable Ties: hold B to run', PLAYER)
+		RetrodexSource.patch_file('002_Speed_Up.rb', 'Unbreakable Ties: Y turbo', SPEED_UP)
+		RetrodexSource.patch_file('024_UI_TextEntry.rb', 'Unbreakable Ties: A confirms typed text', TEXT_ENTRY)
+		RetrodexSource.patch_file('011_Messages.rb', 'Unbreakable Ties: A confirms free text', FREE_TEXT)
+		RetrodexSource.patch_file('002_UI_Controls.rb', 'Unbreakable Ties: phone controls page', :replace, CONTROLS)
+		RetrodexSource.on_load_data(/PluginScripts\.rxdata\z/i) do |data|
+			RetrodexSource.patch_plugins(data, [
+				['Unbreakable Ties: A confirms typed text', TEXT_ENTRY],
+				['Unbreakable Ties: summary names R', SUMMARY],
+				['Unbreakable Ties: summary names B', SUMMARY_BACK],
+				['Unbreakable Ties: X/START close the menu', MENU],
+			])
+		end
+		RetrodexSource.on_load_data(/Map022\.rxdata\z/i) { |map| fix_turbo_text(map) }
+		RetrodexSource.on_load_data(DITTO_MAPS) { |map| fix_ditto(map) }
+		RetrodexControls.replace_picture(HELP_PICTURE, 512, 384) do |b|
+			RetrodexControls.draw_page(b, RetrodexControls.pick(ROWS), :continue)
+		end
+		RetrodexControls.modify_picture(NAMING_PICTURE) { |b| RetrodexFireAsh.draw_naming(b) }
+		RetrodexSource.log('Unbreakable Ties: phone buttons ready')
+	rescue Exception => e
+		RetrodexSource.log("Unbreakable Ties controls not set: #{e.class}: #{e.message}")
+	end
+end
+# <<< retrodex-ut
+
 RetrodexOpalo.run
 RetrodexReborn.run
 RetrodexFireAsh.run
+RetrodexUT.run
