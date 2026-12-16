@@ -1,0 +1,29 @@
+diff --git a/src/eventthread.cpp b/src/eventthread.cpp
+index cf89406..364573b 100644
+--- a/src/eventthread.cpp
++++ b/src/eventthread.cpp
+@@ -412,7 +412,11 @@ void EventThread::process(RGSSThreadData &rtData)
+                         break;
+                     }
+ 
+-#ifndef MKXPZ_BUILD_XCODE
++#if defined(__ANDROID__)
++                    // Retrodex: the key bindings window is a second SDL window,
++                    // which Android cannot open (crash, SIGSEGV). The app has its
++                    // own on-screen controls, so F1 does nothing here.
++#elif !defined(MKXPZ_BUILD_XCODE)
+                     if (!sMenu)
+                     {
+                         sMenu = new SettingsMenu(rtData);
+@@ -630,7 +634,10 @@ void EventThread::process(RGSSThreadData &rtData)
+                         break;
+                         
+                     case REQUEST_SETTINGS :
+-#ifndef MKXPZ_BUILD_XCODE
++#if defined(__ANDROID__)
++                        // Retrodex: System.show_settings, see F1 above.
++                        Debug() << "System.show_settings: no key bindings window on Android";
++#elif !defined(MKXPZ_BUILD_XCODE)
+                         if (!sMenu)
+                         {
+                             sMenu = new SettingsMenu(rtData);
