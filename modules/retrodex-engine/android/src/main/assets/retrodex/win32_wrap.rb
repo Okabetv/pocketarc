@@ -1356,14 +1356,24 @@ module RetrodexControls
 	# A as pressed once C has been held for two frames in a row, from a new
 	# press (A still held from the message before the name does not count).
 	def self.confirm_text?
-		if Input.trigger?(Input::C)
-			@held = 1
+		new_press?(Input::C)
+	end
+
+	# Gamepad B cancels typed text, the same way (a typed "x" presses B).
+	def self.cancel_text?
+		new_press?(Input::B)
+	end
+
+	def self.new_press?(button)
+		@held ||= {}
+		if Input.trigger?(button)
+			@held[button] = 1
 			false
-		elsif @held.to_i > 0 && Input.press?(Input::C)
-			@held += 1
-			@held == 2
+		elsif @held[button].to_i > 0 && Input.press?(button)
+			@held[button] += 1
+			@held[button] == 2
 		else
-			@held = 0
+			@held[button] = 0
 			false
 		end
 	end
@@ -1469,8 +1479,10 @@ module RetrodexSource
 		@files ||= {}
 	end
 
+	# Several groups can change the same file; each applies (or is left out)
+	# on its own.
 	def self.patch_file(name, what, changes, append = nil)
-		files[name.downcase] = [changes, what, append]
+		(files[name.downcase] ||= []) << [changes, what, append]
 		install_file_hooks
 	end
 
@@ -1482,16 +1494,19 @@ module RetrodexSource
 	end
 
 	def self.patched(path, text)
-		entry = for_path(path)
-		return text unless entry && text.is_a?(String)
-		changes, what, append = entry
-		if changes == :replace
-			log("#{what}: replaced")
-			return append
+		entries = for_path(path)
+		return text unless entries && text.is_a?(String)
+		entries.each do |changes, what, append|
+			if changes == :replace
+				log("#{what}: replaced")
+				text = append
+				next
+			end
+			out = apply(text, changes, what)
+			next unless out
+			text = append ? "#{out}\n#{append}\n" : out
 		end
-		out = apply(text, changes, what)
-		return text unless out
-		append ? "#{out}\n#{append}\n" : out
+		text
 	end
 
 	# Hooks on load_data: [regexp, block taking the loaded data].
@@ -1650,6 +1665,15 @@ module RetrodexReborn
 		["elsif (Input.triggerex?(Input::KEY_RETURN) || ($joiplay && Input.trigger?(Input::C))) && @sprites[\"entry\"].text.length >= @minlength",
 		 "elsif (Input.triggerex?(Input::KEY_RETURN) || RetrodexReborn.confirm_text?) && @sprites[\"entry\"].text.length >= @minlength"],
 	]
+	# The help under the name box names PC keys.
+	TEXT_HELP = [
+		["Press ESC to cancel, or ENTER to confirm.", "Press B to cancel, or A to confirm."],
+	]
+	TEXT_CANCEL = [
+		# Gamepad B cancels a name that may be left empty (was Esc only).
+		["if (Input.triggerex?(Input::KEY_ESCAPE) || ($joiplay && Input.trigger?(Input::B))) && @minlength == 0",
+		 "if (Input.triggerex?(Input::KEY_ESCAPE) || RetrodexControls.cancel_text?) && @minlength == 0"],
+	]
 	CONTROLS = <<~'RUBY'
 		# Retrodex: one page with the phone buttons.
 		class RetrodexRebornControlsScene
@@ -1741,6 +1765,8 @@ module RetrodexReborn
 		RetrodexSource.patch_file('Scene_Map.rb', 'Reborn: X/START menu, L quick save, R items', SCENE_MAP)
 		RetrodexSource.patch_file('Walk_Run.rb', 'Reborn: hold B to run', WALK_RUN)
 		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: A confirms typed text', TEXT_ENTRY)
+		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: typing help names A and B', TEXT_HELP)
+		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: B cancels typed text', TEXT_CANCEL)
 		RetrodexSource.patch_file('Controls.rb', 'Reborn: phone controls page', [], CONTROLS)
 		RetrodexSource.on_load_data(/Map051\.rxdata\z/i) do |map|
 			RetrodexSource.log(fix_intro(map) ? 'Reborn: opening choice is now Phone controls' : 'Reborn: opening choice differs, left as it is')
