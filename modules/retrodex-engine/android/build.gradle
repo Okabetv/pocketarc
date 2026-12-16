@@ -14,7 +14,7 @@ version = '0.1.0'
 // To test a local build instead, put the .so files in
 // src/main/jniLibs/arm64-v8a/ (that folder wins when present).
 // ---------------------------------------------------------------------------
-def engineTag = 'engine-0.1.9'
+def engineTag = 'engine-0.1.10'
 def engineAsset = 'engine-jnilibs-arm64-v8a.tar.gz'
 def engineUrl = "https://github.com/nelloascioneweb/retrodex/releases/download/${engineTag}/${engineAsset}"
 def localJniLibs = file('src/main/jniLibs')
