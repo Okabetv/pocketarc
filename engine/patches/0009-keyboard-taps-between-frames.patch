@@ -14,7 +14,7 @@ index d6e8b7f..cf89406 100644
                  }
                  
                  keyStates[event.key.keysym.scancode] = true;
-+                __atomic_store_n(&keyTapped[event.key.keysym.scancode], 1, __ATOMIC_RELEASE);
++                if (!event.key.repeat) __atomic_add_fetch(&keyTapped[event.key.keysym.scancode], 1, __ATOMIC_ACQ_REL);
                  break;
                  
              case SDL_KEYUP :
@@ -34,9 +34,9 @@ index 53f395e..5f8b3c1 100644
  	};
  
  	static uint8_t keyStates[SDL_NUM_SCANCODES];
-+	/* Set on every key down, cleared by Input::update: a key pressed and
-+	 * released between two frames still counts as pressed for one frame
-+	 * (Android's on-screen keyboard sends Enter and Backspace that way). */
++	/* Key downs not yet seen by Input::update: a key pressed and released
++	 * between two frames still counts as pressed, once per press (Android's
++	 * on-screen keyboard sends Enter and several Backspaces that way). */
 +	static uint8_t keyTapped[SDL_NUM_SCANCODES];
      static ControllerState controllerState;
  	static MouseState mouseState;
@@ -45,21 +45,44 @@ diff --git a/src/input/input.cpp b/src/input/input.cpp
 index 32edd30..0c1cd61 100644
 --- a/src/input/input.cpp
 +++ b/src/input/input.cpp
-@@ -502,6 +502,20 @@ struct Binding
+@@ -502,6 +502,43 @@
  };
  
  /* Keyboard binding */
 +/* Keyboard state seen by this frame: keys held now, plus keys that went down
-+ * and up again since the previous frame (see EventThread::keyTapped). Taken
-+ * once per Input::update so bindings and raw keys agree. */
++ * and up again since an earlier frame (see EventThread::keyTapped). Each such
++ * press shows as one frame down and one frame up, so several presses between
++ * two frames (e.g. Backspace sent 3 times by the keyboard) are all seen, one
++ * after the other. Taken once per Input::update so bindings and raw keys
++ * agree. */
 +static uint8_t frameKeyStates[SDL_NUM_SCANCODES];
++static uint8_t tapShown[SDL_NUM_SCANCODES];
 +
 +static void snapshotKeyStates()
 +{
 +    for (int i = 0; i < SDL_NUM_SCANCODES; i++)
 +    {
-+        uint8_t tapped = __atomic_exchange_n(&EventThread::keyTapped[i], 0, __ATOMIC_ACQ_REL);
-+        frameKeyStates[i] = EventThread::keyStates[i] || tapped;
++        if (EventThread::keyStates[i])
++        {
++            __atomic_store_n(&EventThread::keyTapped[i], 0, __ATOMIC_RELEASE);
++            frameKeyStates[i] = 1;
++            tapShown[i] = 0;
++        }
++        else if (tapShown[i])
++        {
++            frameKeyStates[i] = 0;
++            tapShown[i] = 0;
++        }
++        else if (__atomic_load_n(&EventThread::keyTapped[i], __ATOMIC_ACQUIRE) > 0)
++        {
++            __atomic_sub_fetch(&EventThread::keyTapped[i], 1, __ATOMIC_ACQ_REL);
++            frameKeyStates[i] = 1;
++            tapShown[i] = 1;
++        }
++        else
++        {
++            frameKeyStates[i] = 0;
++        }
 +    }
 +}
 +
