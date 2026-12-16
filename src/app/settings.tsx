@@ -8,11 +8,14 @@ import { Animated, Pressable, StyleSheet, Switch, Text, View } from 'react-nativ
 
 import { canReportErrors, getGamesDirectory, isEngineAvailable } from '../../modules/retrodex-engine';
 
+import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Screen } from '@/components/screen';
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { LANGUAGES, type LanguagePreference } from '@/i18n';
 import { useLanguage } from '@/i18n/language-context';
+import { ApkBody } from '@/components/update-prompt';
+import { checkNow, restartOnUpdate, useAppUpdates } from '@/lib/app-updates';
 import { isReportingEnabled, setReportingEnabled } from '@/lib/error-report';
 
 const SOURCE_URL = 'https://github.com/nelloascioneweb/retrodex';
@@ -77,11 +80,12 @@ export default function SettingsScreen() {
         </>
       )}
 
+      <Text style={styles.section}>{t('updates.section')}</Text>
+      <UpdatesCard />
+
       <Text style={styles.section}>{t('settings.about')}</Text>
       <Card style={styles.list}>
-        <InfoRow label={t('settings.version')} value={Constants.expoConfig?.version ?? '-'} />
-        <InfoRow label={t('settings.update')} value={updateLabel(t('settings.updateEmbedded'))} divider />
-        <InfoRow label={t('settings.license')} value="GPL v3" divider />
+        <InfoRow label={t('settings.license')} value="GPL v3" />
         <Pressable onPress={() => Linking.openURL(SOURCE_URL)} accessibilityRole="link">
           <InfoRow label={t('settings.sourceCode')} value="GitHub ↗" divider link />
         </Pressable>
@@ -179,6 +183,41 @@ function PixelDivider() {
   );
 }
 
+/** Installed version, running update and "Check for updates". */
+function UpdatesCard() {
+  const { t } = useTranslation();
+  const { apk, apkDownload, checking, checkResult } = useAppUpdates();
+  const { isUpdatePending } = Updates.useUpdates();
+  return (
+    <Card style={styles.list}>
+      <InfoRow label={t('settings.version')} value={Constants.expoConfig?.version ?? '-'} />
+      <InfoRow label={t('settings.update')} value={updateLabel(t('settings.updateEmbedded'))} divider />
+      <View style={[styles.rowDivider, styles.updatesBody]}>
+        {apk ? (
+          <ApkBody apk={apk} download={apkDownload} />
+        ) : isUpdatePending ? (
+          <>
+            <Text style={styles.updatesStatus}>{t('updates.otaTitle')}</Text>
+            <Text style={styles.folderBody}>{t('updates.otaBody')}</Text>
+            <Button label={t('updates.restartNow')} onPress={restartOnUpdate} />
+          </>
+        ) : (
+          <>
+            {checkResult === 'upToDate' && <Text style={styles.updatesStatus}>✓ {t('updates.upToDate')}</Text>}
+            {checkResult === 'error' && <Text style={styles.folderBody}>{t('updates.checkError')}</Text>}
+            <Button
+              label={checking ? t('updates.checking') : t('updates.checkNow')}
+              variant="secondary"
+              disabled={checking}
+              onPress={() => void checkNow()}
+            />
+          </>
+        )}
+      </View>
+    </Card>
+  );
+}
+
 /** Which JS bundle is running: the one inside the APK or an EAS Update. */
 function updateLabel(embedded: string): string {
   if (Updates.isEmbeddedLaunch || !Updates.updateId) return embedded;
@@ -231,6 +270,8 @@ const styles = StyleSheet.create({
   radioSelected: { borderColor: Colors.accent },
   radioDot: { width: 10, height: 10, backgroundColor: Colors.accent },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  updatesBody: { paddingVertical: Spacing.md, gap: Spacing.md },
+  updatesStatus: { color: Colors.accent, fontFamily: Fonts.labelBold, fontSize: 15, textAlign: 'center' },
   expertBody: { paddingVertical: Spacing.md, gap: Spacing.sm },
   expertTitle: { color: Colors.text, fontFamily: Fonts.labelBold, fontSize: 14 },
   folderBody: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20 },
