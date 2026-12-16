@@ -1667,7 +1667,11 @@ module RetrodexReborn
 	]
 	# The help under the name box names PC keys.
 	TEXT_HELP = [
-		["Press ESC to cancel, or ENTER to confirm.", "Press B to cancel, or A to confirm."],
+		# The source writes the line break as backslash + n inside the string.
+		['Enter text using the keyboard.  Press\nESC to cancel, or ENTER to confirm.',
+		 'Enter text using the keyboard.\nPress B to cancel, or A to confirm.'],
+		['Enter text using the keyboard.\nPress ENTER to confirm.',
+		 'Enter text using the keyboard.\nPress A to confirm.'],
 	]
 	TEXT_CANCEL = [
 		# Gamepad B cancels a name that may be left empty (was Esc only).

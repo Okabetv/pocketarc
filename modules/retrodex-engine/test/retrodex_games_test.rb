@@ -146,6 +146,19 @@ class RetrodexGamesTest < Minitest::Test
     assert_includes out, "RetrodexReborn.confirm_text?"
   end
 
+  # Reborn 19.5.0 TextEntry.rb:845 and :850 (the \n is two characters there).
+  def test_reborn_text_help
+    src = <<~'SRC'
+      _INTL("Enter text using the keyboard.  Press\nESC to cancel, or ENTER to confirm."),
+      _INTL("Enter text using the keyboard.\nPress ENTER to confirm."),
+    SRC
+    out = RetrodexSource.apply(src, RetrodexReborn::TEXT_HELP, "test")
+    refute_nil out
+    assert_includes out, 'keyboard.\nPress B to cancel, or A to confirm.'
+    assert_includes out, 'keyboard.\nPress A to confirm.'
+    refute_includes out, "ENTER"
+  end
+
   # A letter typed on the phone keyboard presses C for one frame only.
   def test_reborn_confirm_needs_a_held_for_two_frames
     Input.down = [Input::C]
