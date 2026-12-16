@@ -5,11 +5,11 @@ import { canManageArt, downloadArt, type InstalledGame } from '../../modules/ret
 /**
  * Cover art from SteamGridDB (community artwork, the same source used by
  * Playnite and LaunchBox). Images are downloaded to the phone, never hosted
- * by Retrodex. Needs an API key, set at build time in the EAS environment
- * variable EXPO_PUBLIC_STEAMGRIDDB_KEY; without it this does nothing.
+ * by Retrodex. Calls go through Retrodex's Supabase function "retrodex-steamgriddb"
+ * (supabase/functions/retrodex-steamgriddb), which holds the API key: the key is never
+ * inside the app.
  */
-const KEY = process.env.EXPO_PUBLIC_STEAMGRIDDB_KEY ?? '';
-const API = 'https://www.steamgriddb.com/api/v2';
+const PROXY = 'https://ycwtscqmegwdqnyuhpvk.supabase.co/functions/v1/retrodex-steamgriddb';
 const STATE_KEY = 'retrodex.coverArt.v2';
 /** Wait this long before searching again for a game that had no art. */
 const RETRY_MS = 3 * 24 * 3600 * 1000;
@@ -18,11 +18,11 @@ type Image = { url: string; width: number; height: number; author?: { name?: str
 type ArtState = Record<string, { tried: number; index: number; id?: number }>;
 
 export function onlineArtAvailable(): boolean {
-  return KEY.length > 0 && canManageArt();
+  return canManageArt();
 }
 
 async function api<T>(path: string): Promise<T[]> {
-  const res = await fetch(`${API}${path}`, { headers: { Authorization: `Bearer ${KEY}` } });
+  const res = await fetch(`${PROXY}?path=${encodeURIComponent(path)}`);
   if (!res.ok) throw new Error(`SteamGridDB: HTTP ${res.status}`);
   const body = (await res.json()) as { success: boolean; data?: T[] };
   return body.success && Array.isArray(body.data) ? body.data : [];
