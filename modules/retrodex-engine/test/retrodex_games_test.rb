@@ -105,9 +105,10 @@ class RetrodexGamesTest < Minitest::Test
     Dir.mktmpdir do |dir|
       Dir.mkdir(File.join(dir, "Scripts"))
       path = File.join(dir, "Scripts", "Walk_Run.rb")
-      File.write(path, "    if !$joiplay && (Input::Controller.axes_trigger[1] >= 0.1 || Input.press?(Input::D))\n      autorunning = !autorunning\n    end\n")
+      File.write(path, "    autorunning = $Settings.autorunning == 0 ? true : false\n\n    # Flip autorunning if Gamepad R2 button is pressed.\n    if !$joiplay && (Input::Controller.axes_trigger[1] >= 0.1 || Input.press?(Input::D))\n      autorunning = !autorunning\n    end\n")
       RetrodexSource.patch_file("Walk_Run.rb", "test run", RetrodexReborn::WALK_RUN)
       assert_includes File.read(path), "Input.press?(Input::B))"
+      assert_includes File.read(path), "    autorunning = false\n"
       assert_includes File.open(path) { |f| f.read }, "Input.press?(Input::B))"
       other = File.join(dir, "Walk_Run.rb")
       File.write(other, "Input::D")
@@ -133,6 +134,21 @@ class RetrodexGamesTest < Minitest::Test
     src = "      elsif (Input.triggerex?(Input::KEY_RETURN) || ($joiplay && Input.trigger?(Input::C))) && @sprites[\"entry\"].text.length >= @minlength\n"
     out = RetrodexSource.apply(src, RetrodexReborn::TEXT_ENTRY, "test")
     assert_includes out, "RetrodexReborn.confirm_text?"
+  end
+
+  # A letter typed on the phone keyboard presses C for one frame only.
+  def test_reborn_confirm_needs_a_held_for_two_frames
+    Input.down = [Input::C]
+    refute RetrodexReborn.confirm_text?
+    Input.down = []
+    refute RetrodexReborn.confirm_text?
+    Input.down = [Input::C]
+    refute RetrodexReborn.confirm_text?
+    assert RetrodexReborn.confirm_text?
+    refute RetrodexReborn.confirm_text?, "once per press"
+  ensure
+    Input.down = []
+    RetrodexReborn.confirm_text?
   end
 
   def test_reborn_buttons

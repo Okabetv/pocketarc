@@ -1225,10 +1225,35 @@ module RetrodexControls
 	end
 
 	def self.text(b, x, y, w, h, str, color, align)
+		y += ink_offset(b, h)
 		b.font.color = SHADOW
 		b.draw_text(x + 2, y + 2, w, h, str, align)
 		b.font.color = color
 		b.draw_text(x, y, w, h, str, align)
+	end
+
+	# Each game has its own fonts, and many pixel fonts draw letters well
+	# above the middle of the box draw_text centers them in. Draw capitals
+	# once in a scratch bitmap, find where the ink is, and return how far to
+	# move the text down (or up) so it sits in the middle of a box h high.
+	def self.ink_offset(b, h)
+		@ink ||= {}
+		font = b.font
+		key = [font.name.to_s, font.size, !!(font.bold rescue false), h]
+		return @ink[key] if @ink.key?(key)
+		w = font.size * 3
+		tmp = Bitmap.new(w, h)
+		tmp.font.name = font.name rescue nil
+		tmp.font.size = font.size
+		tmp.font.bold = font.bold rescue nil
+		tmp.font.color = Color.new(255, 255, 255)
+		tmp.draw_text(0, 0, w, h, 'HXE', 0)
+		top = (0...h).find { |row| (0...w).step(1).any? { |col| tmp.get_pixel(col, row).alpha > 100 } }
+		bottom = (0...h).to_a.reverse.find { |row| (0...w).any? { |col| tmp.get_pixel(col, row).alpha > 100 } }
+		tmp.dispose
+		@ink[key] = top && bottom ? ((h - 1) / 2.0 - (top + bottom) / 2.0).round : 0
+	rescue Exception
+		@ink[key] = 0
 	end
 
 	def self.frame(b, x, y, w, h, t, c)
@@ -1257,7 +1282,7 @@ module RetrodexControls
 		b.font.bold = true rescue nil
 		b.font.size = (size * 0.6).round
 		b.font.color = ink
-		b.draw_text(x, y, size, size, label, 1)
+		b.draw_text(x, y + ink_offset(b, size), size, size, label, 1)
 		b.font.bold = false rescue nil
 	end
 
@@ -1277,7 +1302,7 @@ module RetrodexControls
 			size -= 1
 			b.font.size = size
 		end
-		b.draw_text(x, y, w, h - 2, label, 1)
+		b.draw_text(x, y + ink_offset(b, h - 2), w, h - 2, label, 1)
 		b.font.bold = false rescue nil
 	end
 
@@ -1303,7 +1328,7 @@ module RetrodexControls
 			if args.length == 1 && args[0].is_a?(String)
 				RetrodexControls.pictures.each do |re, (w, h, draw)|
 					next unless args[0] =~ re
-					super(w, h)
+					w ? super(w, h) : super
 					draw.call(self) rescue System.puts("[Retrodex] picture not drawn: #{$!.message}")
 					return
 				end
@@ -1319,6 +1344,11 @@ module RetrodexControls
 	def self.replace_picture(re, w, h, &draw)
 		Bitmap.prepend(Pictures) unless Bitmap.ancestors.include?(Pictures)
 		pictures[re] = [w, h, draw]
+	end
+
+	# Loads the game's picture, then lets draw change parts of it.
+	def self.modify_picture(re, &draw)
+		replace_picture(re, nil, nil, &draw)
 	end
 
 	def self.game_title
@@ -1537,7 +1567,10 @@ module RetrodexReborn
 		 "    # Ready menu\n    if Input.trigger?(Input::R)\n"],
 	]
 	WALK_RUN = [
-		# Hold B to run (was the D key / R2).
+		# Hold B to run (was the D key / R2), like in the other games. Reborn
+		# runs by itself by default (autorunning 0): here B alone decides.
+		["    autorunning = $Settings.autorunning == 0 ? true : false\n",
+		 "    autorunning = false\n"],
 		["Input.press?(Input::D))\n      autorunning = !autorunning",
 		 "Input.press?(Input::B))\n      autorunning = !autorunning"],
 	]
@@ -1583,8 +1616,17 @@ module RetrodexReborn
 		File.file?('Scripts/Reborn/Bootstrap.rb') && File.file?('Scripts/Controls.rb')
 	end
 
+	# Gamepad A confirms. A letter typed on the phone keyboard also presses
+	# the C key, but only for one frame (down and up together): count A as
+	# pressed once C has been held for two frames in a row.
 	def self.confirm_text?
-		Input.trigger?(Input::C)
+		if Input.press?(Input::C)
+			@held = (@held || 0) + 1
+			@held == 2
+		else
+			@held = 0
+			false
+		end
 	end
 
 	# Phone Y sends Input::Z: here it is the turbo key (Input::E), and Z's own
@@ -1683,6 +1725,27 @@ module RetrodexFireAsh
 		],
 	}
 	HELP_PICTURE = %r{(\A|[/\\])Controls help[/\\]help_bg(\.png)?\z}i
+	NAMING_PICTURE = %r{(\A|[/\\])Naming[/\\]overlay_controls(\.png)?\z}i
+	# Name screen: the labels over the tabs and the BACK and OK buttons named
+	# PC controls (SPECIAL, BACK, ACTION): they become the phone buttons.
+	# [x, y, w, h, bar colour, label], in the 480x206 picture.
+	NAMING_LABELS = [
+		[118, 5, 66, 12, [80, 176, 200], 'R'],
+		[300, 5, 68, 12, [208, 136, 192], 'B'],
+		[380, 5, 72, 12, [184, 144, 224], 'X'],
+	]
+	CREAM = [248, 240, 208]
+
+	def self.draw_naming(b)
+		return unless b.width == 480 && b.height == 206
+		NAMING_LABELS.each do |x, y, w, h, bar, label|
+			b.fill_rect(x, y, w, h, Color.new(*bar))
+			b.font.bold = true rescue nil
+			b.font.size = 14
+			b.font.color = Color.new(*CREAM)
+			b.draw_text(x, y + RetrodexControls.ink_offset(b, h), w, h, label, 1)
+		end
+	end
 
 	INPUT = [
 		# Input::SPECIAL (Ready menu...) on R, Input::AUX2 (speed) on phone Y.
@@ -1742,6 +1805,7 @@ module RetrodexFireAsh
 				RetrodexControls.draw_page(b, RetrodexControls.pick(ROWS), :continue)
 			end
 		end
+		RetrodexControls.modify_picture(NAMING_PICTURE) { |b| draw_naming(b) }
 	rescue Exception => e
 		RetrodexSource.log("Fire Ash controls not set: #{e.class}: #{e.message}")
 	end
