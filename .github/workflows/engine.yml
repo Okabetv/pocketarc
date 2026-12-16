@@ -23,6 +23,7 @@ env:
   RELEASE_TAG: engine-build
   # Keep in sync with node_modules/react-native/gradle/libs.versions.toml
   NDK_VERSION: 27.1.12297006
+  FLUIDSYNTH_REF: v2.5.1
 
 concurrency:
   group: engine-${{ github.ref }}
@@ -94,6 +95,32 @@ jobs:
           cd mkxp-z/android
           ABIS=arm64-v8a ./build.sh 2>&1 | tee ../../build.log
           exit ${PIPESTATUS[0]}
+      - name: Build FluidSynth (MIDI music)
+        # mkxp-z loads FluidSynth at run time (SDL_LoadObject, see patch 0011)
+        # to play .mid music with the game's SoundFont. Built without glib
+        # (osal=cpp11) and without audio drivers: mkxp-z only asks it for
+        # samples. LGPL 2.1, shipped as its own libfluidsynth.so.
+        run: |
+          git clone -q --depth 1 --branch "$FLUIDSYNTH_REF" --recurse-submodules --shallow-submodules \
+            https://github.com/FluidSynth/fluidsynth.git fluidsynth
+          tar --exclude=.git -czf engine-fluidsynth-src.tar.gz fluidsynth
+          cmake -S fluidsynth -B fluidsynth/build-android \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PLATFORM_NO_VERSIONED_SONAME=ON \
+            -DBUILD_SHARED_LIBS=on -Dosal=cpp11 -Denable-threads=on \
+            -Denable-alsa=off -Denable-aufile=off -Denable-dbus=off -Denable-jack=off \
+            -Denable-ladspa=off -Denable-libinstpatch=off -Denable-libsndfile=off \
+            -Denable-midishare=off -Denable-opensles=off -Denable-oboe=off \
+            -Denable-network=off -Denable-oss=off -Denable-sdl3=off -Denable-pulseaudio=off \
+            -Denable-pipewire=off -Denable-readline=off -Denable-openmp=off \
+            -Denable-systemd=off -Denable-native-dls=off
+          cmake --build fluidsynth/build-android --target libfluidsynth -j"$(nproc)"
+          SO=fluidsynth/build-android/src/libfluidsynth.so
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d "$SO" | grep -E "NEEDED|SONAME"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$SO"
+          cp "$SO" mkxp-z/android/app/src/main/jniLibs/arm64-v8a/libfluidsynth.so
+          ls -la mkxp-z/android/app/src/main/jniLibs/arm64-v8a/libfluidsynth.so
       - name: Save dependency cache
         if: always()
         uses: actions/cache/save@v4
@@ -116,4 +143,5 @@ jobs:
           files="build-tail.log"
           [ -s engine-jnilibs-arm64-v8a.tar.gz ] && files="$files engine-jnilibs-arm64-v8a.tar.gz"
           [ -s engine-ruby-stdlib.tar.gz ] && files="$files engine-ruby-stdlib.tar.gz"
+          [ -s engine-fluidsynth-src.tar.gz ] && files="$files engine-fluidsynth-src.tar.gz"
           gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber $files
