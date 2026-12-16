@@ -1,0 +1,106 @@
+diff --git a/src/eventthread.cpp b/src/eventthread.cpp
+index d6e8b7f..cf89406 100644
+--- a/src/eventthread.cpp
++++ b/src/eventthread.cpp
+@@ -123,6 +123,7 @@ static bool androidFpsOverlayEnabled()
+ #endif
+ 
+ uint8_t EventThread::keyStates[];
++uint8_t EventThread::keyTapped[];
+ EventThread::ControllerState EventThread::controllerState;
+ EventThread::MouseState EventThread::mouseState;
+ EventThread::TouchState EventThread::touchState;
+@@ -470,6 +471,7 @@ void EventThread::process(RGSSThreadData &rtData)
+                 }
+                 
+                 keyStates[event.key.keysym.scancode] = true;
++                __atomic_store_n(&keyTapped[event.key.keysym.scancode], 1, __ATOMIC_RELEASE);
+                 break;
+                 
+             case SDL_KEYUP :
+@@ -765,6 +767,7 @@ void EventThread::cleanup()
+ void EventThread::resetInputStates()
+ {
+     memset(&keyStates, 0, sizeof(keyStates));
++    memset(&keyTapped, 0, sizeof(keyTapped));
+     memset(&controllerState, 0, sizeof(controllerState));
+     memset(&mouseState.buttons, 0, sizeof(mouseState.buttons));
+     memset(&touchState, 0, sizeof(touchState));
+diff --git a/src/eventthread.h b/src/eventthread.h
+index 53f395e..5f8b3c1 100644
+--- a/src/eventthread.h
++++ b/src/eventthread.h
+@@ -73,6 +73,10 @@ public:
+ 	};
+ 
+ 	static uint8_t keyStates[SDL_NUM_SCANCODES];
++	/* Set on every key down, cleared by Input::update: a key pressed and
++	 * released between two frames still counts as pressed for one frame
++	 * (Android's on-screen keyboard sends Enter and Backspace that way). */
++	static uint8_t keyTapped[SDL_NUM_SCANCODES];
+     static ControllerState controllerState;
+ 	static MouseState mouseState;
+ 	static TouchState touchState;
+diff --git a/src/input/input.cpp b/src/input/input.cpp
+index 32edd30..0c1cd61 100644
+--- a/src/input/input.cpp
++++ b/src/input/input.cpp
+@@ -502,6 +502,20 @@ struct Binding
+ };
+ 
+ /* Keyboard binding */
++/* Keyboard state seen by this frame: keys held now, plus keys that went down
++ * and up again since the previous frame (see EventThread::keyTapped). Taken
++ * once per Input::update so bindings and raw keys agree. */
++static uint8_t frameKeyStates[SDL_NUM_SCANCODES];
++
++static void snapshotKeyStates()
++{
++    for (int i = 0; i < SDL_NUM_SCANCODES; i++)
++    {
++        uint8_t tapped = __atomic_exchange_n(&EventThread::keyTapped[i], 0, __ATOMIC_ACQ_REL);
++        frameKeyStates[i] = EventThread::keyStates[i] || tapped;
++    }
++}
++
+ struct KbBinding : public Binding
+ {
+     KbBinding() {}
+@@ -515,14 +529,14 @@ struct KbBinding : public Binding
+     {
+         /* Special case aliases */
+         if (source == SDL_SCANCODE_LSHIFT)
+-            return EventThread::keyStates[source]
+-            || EventThread::keyStates[SDL_SCANCODE_RSHIFT];
++            return frameKeyStates[source]
++            || frameKeyStates[SDL_SCANCODE_RSHIFT];
+         
+         if (source == SDL_SCANCODE_RETURN)
+-            return EventThread::keyStates[source]
+-            || EventThread::keyStates[SDL_SCANCODE_KP_ENTER];
++            return frameKeyStates[source]
++            || frameKeyStates[SDL_SCANCODE_KP_ENTER];
+         
+-        return EventThread::keyStates[source];
++        return frameKeyStates[source];
+     }
+     
+     bool sourceRepeatable() const
+@@ -1055,7 +1069,7 @@ struct InputPrivate
+     void updateRaw()
+     {
+         
+-        memcpy(rawStates, shState->eThread().keyStates, SDL_NUM_SCANCODES);
++        memcpy(rawStates, frameKeyStates, SDL_NUM_SCANCODES);
+         
+         for (int i = 0; i < SDL_NUM_SCANCODES; i++)
+         {
+@@ -1213,6 +1227,8 @@ void Input::update()
+     
+     ButtonCode repeatCand = None;
+     
++    snapshotKeyStates();
++    
+     /* Poll all bindings */
+     p->pollBindings(repeatCand);
+     
