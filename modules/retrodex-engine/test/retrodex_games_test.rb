@@ -348,6 +348,22 @@ class RetrodexGamesTest < Minitest::Test
     $RETRODEX_LANG = nil
   end
 
+  # Every text table has the four app languages, with the same buttons in
+  # the same order as the English one.
+  def test_every_language_has_every_text
+    langs = RetrodexControls::TEXTS.keys
+    assert_equal %w[it en es fr], langs
+    # Opalo's module needs the whole game; only its texts are read here.
+    opalo = eval(SRC[/^module RetrodexOpalo\n.*?^\tROWS = (\{.*?^\t\})/m, 1] || raise("Opalo ROWS not found"))
+    tables = [opalo, RetrodexReborn::ROWS, RetrodexFireAsh::ROWS, RetrodexUT::ROWS]
+    tables.each do |rows|
+      assert_equal langs, rows.keys
+      rows.each_value { |list| assert_equal rows["en"].map(&:first), list.map(&:first) }
+    end
+    [RetrodexReborn::CHOICE, RetrodexReborn::AFTER, RetrodexUT::TYPE_HELP,
+     RetrodexUT::TURBO_TEXT, RetrodexUT::SHOOT_TEXT].each { |t| assert_equal langs, t.keys }
+  end
+
   # The engine evaluates the preload without an encoding comment: keep it
   # ASCII (non-ASCII text is written with \u escapes).
   def test_preload_is_ascii
@@ -357,7 +373,12 @@ class RetrodexGamesTest < Minitest::Test
   def test_pages_follow_the_app_language
     $RETRODEX_LANG = "it"
     assert_equal "Salvataggio rapido", RetrodexControls.pick(RetrodexFireAsh::ROWS)[5][1]
+    $RETRODEX_LANG = "es"
+    assert_equal "Guardado r\u00e1pido", RetrodexControls.pick(RetrodexFireAsh::ROWS)[5][1]
     $RETRODEX_LANG = "fr"
+    assert_equal "Sauvegarde rapide", RetrodexControls.pick(RetrodexFireAsh::ROWS)[5][1]
+    assert_equal "COMMANDES", RetrodexControls.texts[:title]
+    $RETRODEX_LANG = "de"
     assert_equal "Quick save", RetrodexControls.pick(RetrodexFireAsh::ROWS)[5][1]
     $RETRODEX_LANG = nil
     assert_equal "CONTROLS", RetrodexControls.texts[:title]

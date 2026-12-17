@@ -21,10 +21,11 @@ import { isReportingEnabled, setReportingEnabled } from '@/lib/error-report';
 const SOURCE_URL = 'https://github.com/nelloascioneweb/retrodex';
 
 export default function SettingsScreen() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { preference, setPreference } = useLanguage();
   const [reports, setReports] = useState<boolean | null>(null);
   const [expertOpen, setExpertOpen] = useState(false);
+  const [languageOpen, setLanguageOpen] = useState(false);
 
   useEffect(() => {
     isReportingEnabled().then(setReports);
@@ -39,27 +40,46 @@ export default function SettingsScreen() {
     { value: 'system', name: t('settings.languageSystem') },
     ...LANGUAGES.map((l) => ({ value: l.code, name: l.name })),
   ];
+  // Closed: only the current choice; "Same as phone" also names the language in use.
+  const inUse = LANGUAGES.find((l) => l.code === i18n.language)?.name;
+  const currentLanguage =
+    preference === 'system'
+      ? [t('settings.languageSystem'), inUse].filter(Boolean).join(' · ')
+      : (options.find((o) => o.value === preference)?.name ?? '');
 
   return (
     <Screen title={t('settings.title')}>
       <Text style={styles.section}>{t('settings.language')}</Text>
       <Card style={styles.list}>
-        {options.map((option, i) => {
-          const selected = option.value === preference;
-          return (
-            <Pressable
-              key={option.value}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selected }}
-              onPress={() => setPreference(option.value)}
-              style={[styles.row, i > 0 && styles.rowDivider]}>
-              <Text style={styles.rowLabel}>{option.name}</Text>
-              <View style={[styles.radio, selected && styles.radioSelected]}>
-                {selected && <View style={styles.radioDot} />}
-              </View>
-            </Pressable>
-          );
-        })}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('settings.language')}
+          accessibilityState={{ expanded: languageOpen }}
+          onPress={() => setLanguageOpen((v) => !v)}
+          style={styles.row}>
+          <Text style={styles.rowLabel}>{currentLanguage}</Text>
+          <Text style={styles.rowValue}>{languageOpen ? '▲' : '▼'}</Text>
+        </Pressable>
+        {languageOpen &&
+          options.map((option) => {
+            const selected = option.value === preference;
+            return (
+              <Pressable
+                key={option.value}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: selected }}
+                onPress={() => {
+                  setPreference(option.value);
+                  setLanguageOpen(false);
+                }}
+                style={[styles.row, styles.rowDivider]}>
+                <Text style={styles.rowLabel}>{option.name}</Text>
+                <View style={[styles.radio, selected && styles.radioSelected]}>
+                  {selected && <View style={styles.radioDot} />}
+                </View>
+              </Pressable>
+            );
+          })}
       </Card>
 
       {canReportErrors() && reports !== null && (

@@ -5,6 +5,8 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
 import en from './locales/en.json';
+import es from './locales/es.json';
+import fr from './locales/fr.json';
 import it from './locales/it.json';
 
 /**
@@ -14,6 +16,8 @@ import it from './locales/it.json';
 export const resources = {
   it: { translation: it },
   en: { translation: en },
+  es: { translation: es },
+  fr: { translation: fr },
 } as const;
 
 export type LanguageCode = keyof typeof resources;
@@ -22,6 +26,8 @@ export type LanguageCode = keyof typeof resources;
 export const LANGUAGES: { code: LanguageCode; name: string }[] = [
   { code: 'it', name: 'Italiano' },
   { code: 'en', name: 'English' },
+  { code: 'es', name: 'Español' },
+  { code: 'fr', name: 'Français' },
 ];
 
 /** `system` means "follow the phone language". */
