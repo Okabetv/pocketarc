@@ -1,0 +1,224 @@
+diff --git a/src/audio/soundemitter.cpp b/src/audio/soundemitter.cpp
+index 3d18af5..252db77 100644
+--- a/src/audio/soundemitter.cpp
++++ b/src/audio/soundemitter.cpp
+@@ -30,8 +30,17 @@
+ 
+ #include <SDL_sound.h>
+ 
++#include "alstream.h"
++
+ #define SE_CACHE_MEM (10*1024*1024) // 10 MB
+ 
++/* Retrodex: sound effects longer than this are streamed like music instead
++ * of being decoded whole before they start (some games use songs as SEs). */
++#define SE_STREAM_MS 8000
++
++/* Retrodex: at most this many streamed SEs play at the same time. */
++#define SE_STREAM_MAX 4
++
+ struct SoundBuffer
+ {
+ 	/* Uniquely identifies this or equal buffer */
+@@ -117,6 +126,9 @@ SoundEmitter::~SoundEmitter()
+ 	BufferHash::const_iterator iter;
+ 	for (iter = bufferHash.cbegin(); iter != bufferHash.cend(); ++iter)
+ 		SoundBuffer::deref(iter->second);
++
++	for (size_t i = 0; i < streams.size(); i++)
++		delete streams[i];
+ }
+ 
+ void SoundEmitter::play(const std::string &filename,
+@@ -127,7 +139,21 @@ void SoundEmitter::play(const std::string &filename,
+ 	float _volume = clamp<int>(volume, 0, 100) / 100.0f;
+ 	float _pitch  = clamp<int>(pitch, 50, 150) / 100.0f;
+ 
+-	SoundBuffer *buffer = allocateBuffer(filename);
++	if (longFiles.count(filename))
++	{
++		playStream(filename, _volume, _pitch, x, y, z);
++		return;
++	}
++
++	bool isLong = false;
++	SoundBuffer *buffer = allocateBuffer(filename, isLong);
++
++	if (isLong)
++	{
++		longFiles.insert(filename);
++		playStream(filename, _volume, _pitch, x, y, z);
++		return;
++	}
+ 
+ 	if (!buffer)
+ 		return;
+@@ -185,14 +211,65 @@ void SoundEmitter::stop()
+ {
+ 	for (size_t i = 0; i < srcCount; i++)
+ 		AL::Source::stop(alSrcs[i]);
++
++	for (size_t i = 0; i < streams.size(); i++)
++		delete streams[i];
++	streams.clear();
++}
++
++void SoundEmitter::playStream(const std::string &filename,
++                              float volume, float pitch,
++                              float x, float y, float z)
++{
++	/* Free the streams that have finished */
++	for (size_t i = 0; i < streams.size();)
++	{
++		if (streams[i]->queryState() != ALStream::Playing)
++		{
++			delete streams[i];
++			streams.erase(streams.begin() + i);
++		}
++		else
++		{
++			++i;
++		}
++	}
++
++	/* Too many at once: the oldest one makes room */
++	if (streams.size() >= SE_STREAM_MAX)
++	{
++		delete streams[0];
++		streams.erase(streams.begin());
++	}
++
++	ALStream *stream = new ALStream(ALStream::NotLooped, "se_stream");
++
++	try
++	{
++		stream->open(filename);
++	}
++	catch (const Exception &e)
++	{
++		Debug() << "Unable to stream sound:" << filename << e.msg.c_str();
++		delete stream;
++		return;
++	}
++
++	stream->setVolume(volume);
++	stream->setPitch(pitch);
++	AL::Source::setPosition(stream->alSrc, x, y, z);
++	stream->play(0);
++
++	streams.push_back(stream);
+ }
+ 
+ struct SoundOpenHandler : FileSystem::OpenHandler
+ {
+ 	SoundBuffer *buffer;
++	bool isLong;
+ 
+ 	SoundOpenHandler()
+-	    : buffer(0)
++	    : buffer(0), isLong(false)
+ 	{}
+ 
+ 	bool tryRead(SDL_RWops &ops, const char *ext)
+@@ -205,10 +282,35 @@ struct SoundOpenHandler : FileSystem::OpenHandler
+ 			return false;
+ 		}
+ 
+-		/* Do all of the decoding in the handler so we don't have
+-		 * to keep the source ops around */
+-		uint32_t decBytes = Sound_DecodeAll(sample);
+ 		uint8_t sampleSize = formatSampleSize(sample->actual.format);
++
++		/* Retrodex: a long sound is played as a stream instead */
++		Sint32 duration = Sound_GetDuration(sample);
++		if (duration > SE_STREAM_MS)
++		{
++			isLong = true;
++			Sound_FreeSample(sample);
++			return true;
++		}
++
++		/* Do all of the decoding in the handler so we don't have
++		 * to keep the source ops around.
++		 * Retrodex: not with Sound_DecodeAll, which grows its buffer
++		 * one decoded chunk at a time and so copies the whole sound
++		 * again for every chunk (minutes for a song-length SE). */
++		std::vector<uint8_t> data;
++		if (duration > 0)
++			data.reserve((size_t)((double)duration / 1000.0 * sample->actual.rate
++			                      * sample->actual.channels * sampleSize) + STREAM_BUF_SIZE);
++
++		while (!(sample->flags & (SOUND_SAMPLEFLAG_EOF | SOUND_SAMPLEFLAG_ERROR)))
++		{
++			uint32_t br = Sound_Decode(sample);
++			const uint8_t *chunk = (const uint8_t *)sample->buffer;
++			data.insert(data.end(), chunk, chunk + br);
++		}
++
++		uint32_t decBytes = (uint32_t)data.size();
+ 		uint32_t sampleCount = decBytes / sampleSize;
+ 
+ 		buffer = new SoundBuffer;
+@@ -216,7 +318,7 @@ struct SoundOpenHandler : FileSystem::OpenHandler
+ 
+ 		ALenum alFormat = chooseALFormat(sampleSize, sample->actual.channels);
+ 
+-		AL::Buffer::uploadData(buffer->alBuffer, alFormat, sample->buffer,
++		AL::Buffer::uploadData(buffer->alBuffer, alFormat, data.data(),
+ 							   buffer->bytes, sample->actual.rate);
+ 
+ 		Sound_FreeSample(sample);
+@@ -225,7 +327,7 @@ struct SoundOpenHandler : FileSystem::OpenHandler
+ 	}
+ };
+ 
+-SoundBuffer *SoundEmitter::allocateBuffer(const std::string &filename)
++SoundBuffer *SoundEmitter::allocateBuffer(const std::string &filename, bool &isLong)
+ {
+ 	SoundBuffer *buffer = bufferHash.value(filename, 0);
+ 
+@@ -245,6 +347,12 @@ SoundBuffer *SoundEmitter::allocateBuffer(const std::string &filename)
+ 		shState->fileSystem().openRead(handler, filename.c_str());
+ 		buffer = handler.buffer;
+ 
++		if (handler.isLong)
++		{
++			isLong = true;
++			return 0;
++		}
++
+ 		if (!buffer)
+ 		{
+ 			char buf[512];
+diff --git a/src/audio/soundemitter.h b/src/audio/soundemitter.h
+index ec53870..282e99c 100644
+--- a/src/audio/soundemitter.h
++++ b/src/audio/soundemitter.h
+@@ -28,8 +28,10 @@
+ 
+ #include <string>
+ #include <vector>
++#include <unordered_set>
+ 
+ struct SoundBuffer;
++struct ALStream;
+ struct Config;
+ 
+ struct SoundEmitter
+@@ -60,7 +62,15 @@ struct SoundEmitter
+ 	void stop();
+ 
+ private:
+-	SoundBuffer *allocateBuffer(const std::string &filename);
++	/* Retrodex: long sound effects, played as streams */
++	std::unordered_set<std::string> longFiles;
++	std::vector<ALStream*> streams;
++
++	void playStream(const std::string &filename,
++	                float volume, float pitch,
++	                float x, float y, float z);
++
++	SoundBuffer *allocateBuffer(const std::string &filename, bool &isLong);
+ };
+ 
+ #endif // SOUNDEMITTER_H
