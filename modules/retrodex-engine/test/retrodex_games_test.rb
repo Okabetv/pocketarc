@@ -1,10 +1,11 @@
 # Tests for the per-game changes in the engine preload
 # (modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb,
-# sections retrodex-controls, retrodex-source, retrodex-reborn,
+# sections retrodex-controls, retrodex-source, retrodex-snapshot, retrodex-reborn,
 # retrodex-fireash). The script lines below are the few lines of each game
 # that the preload expects, as they are in Reborn 19.5.0 and Fire Ash 3.7.1.
 # Run: ruby modules/retrodex-engine/test/retrodex_games_test.rb
 require "minitest/autorun"
+require "minitest/mock"
 require "tmpdir"
 require "fileutils"
 
@@ -39,6 +40,9 @@ class Bitmap
   def initialize(*a) @args = a end
   attr_reader :args
 end
+module Graphics
+  def self.snap_to_bitmap; :engine; end
+end
 module RPG
   class EventCommand
     attr_accessor :code, :indent, :parameters
@@ -48,7 +52,7 @@ end
 
 PRELOAD = File.expand_path("../android/src/main/assets/retrodex/win32_wrap.rb", __dir__)
 SRC = File.read(PRELOAD)
-%w[retrodex-controls retrodex-source retrodex-reborn retrodex-fireash retrodex-ut].each do |name|
+%w[retrodex-controls retrodex-source retrodex-snapshot retrodex-reborn retrodex-fireash retrodex-ut].each do |name|
   section = SRC[/^# >>> #{name}.*?^# <<< #{name}$/m] or raise "#{name} section not found"
   eval(section, TOPLEVEL_BINDING, PRELOAD)
 end
@@ -362,6 +366,30 @@ class RetrodexGamesTest < Minitest::Test
     end
     [RetrodexReborn::CHOICE, RetrodexReborn::AFTER, RetrodexUT::TYPE_HELP,
      RetrodexUT::TURBO_TEXT, RetrodexUT::SHOOT_TEXT].each { |t| assert_equal langs, t.keys }
+  end
+
+  # Opalo "Map - Klein": a screen capture made of Windows calls gave an empty
+  # image to every effect that starts from a picture of the screen.
+  def test_windows_screen_capture_becomes_the_engines
+    klein = <<~'RUBY'
+      module SnapTest
+        def self.width; 512; end
+        def self.height; 384; end
+        BitBlt = nil
+          def self.snap_to_bitmap
+            bitmap = [width, height]
+            BitBlt.call(bitmap)
+            bitmap
+        end
+      end
+    RUBY
+    out = RetrodexSnapshot.fix(klein)
+    eval(out, TOPLEVEL_BINDING)
+    RetrodexSnapshot.stub(:capture, ->(w, h) { [:engine, w, h] }) do
+      assert_equal [:engine, 512, 384], SnapTest.snap_to_bitmap
+    end
+    assert_nil RetrodexSnapshot.fix("def self.snap_to_bitmap; return nil; end")
+    assert_nil RetrodexSnapshot.fix("bmp = Graphics.snap_to_bitmap")
   end
 
   # The engine evaluates the preload without an encoding comment: keep it
