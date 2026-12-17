@@ -542,6 +542,107 @@ begin
 rescue Exception
 end
 
+# >>> retrodex-names (tested by modules/retrodex-engine/test/retrodex_names_test.rb)
+# Retrodex: zips made on Windows store accented names in the old DOS encoding.
+# On recent Android versions, app versions up to 0.2.8 imported them with the
+# accented letter lost ("Propri�taire.png"), so characters were invisible
+# and maps black. The right name is still written in the game's own data
+# ("Propriétaire"): find it there and rename the file, so nobody has to
+# import a 4 GB zip again. Runs once after each import or patch.
+module RetrodexNames
+	LOST = "�".b.freeze
+	LETTER = "(?:[\\xC2-\\xDF][\\x80-\\xBF]|[\\xE0-\\xEF][\\x80-\\xBF]{2})".b.freeze
+	MARKER = ".retrodex-names"
+
+	def self.log(msg)
+		System.puts("[Retrodex] #{msg}")
+	rescue Exception
+	end
+
+	# Changes with every import or patch (the app rewrites retrodex.json).
+	def self.stamp
+		File.exist?("retrodex.json") ? File.mtime("retrodex.json").to_i.to_s : "none"
+	end
+
+	# Files and folders whose name lost a letter, deepest first.
+	def self.broken(dir = ".", found = [])
+		Dir.children(dir).each do |n|
+			path = "#{dir}/#{n}"
+			broken(path, found) if File.directory?(path) && !File.symlink?(path)
+			found << [dir, n] if n.b.include?(LOST)
+		end
+		found
+	end
+
+	def self.pattern(stem)
+		parts = stem.b.split(LOST, -1).map { |s| Regexp.escape(s).b }
+		Regexp.new(parts.join(LETTER).b, Regexp::NOENCODING)
+	end
+
+	# Calls the block with the bytes of each data file, then with the
+	# decompressed scripts (file names can also be written in the code).
+	def self.each_source
+		Dir.children("Data").sort.each do |n|
+			path = "Data/#{n}"
+			next unless File.file?(path)
+			raw = File.binread(path)
+			yield raw
+			next unless n =~ /scripts/i
+			begin
+				inflate_all(Marshal.load(raw)) { |s| yield s }
+			rescue Exception => e
+				log("names: #{n} not read: #{e.class}")
+			end
+		end
+	end
+
+	def self.inflate_all(obj, &block)
+		case obj
+		when Array then obj.each { |o| inflate_all(o, &block) }
+		when String
+			b = obj.b
+			block.call(Zlib::Inflate.inflate(b)) if b.getbyte(0) == 0x78
+		end
+	rescue Zlib::Error
+	end
+
+	def self.repair
+		return if File.exist?(MARKER) && File.read(MARKER) == stamp
+		require 'zlib' unless defined?(Zlib)
+		list = broken
+		unless list.empty?
+			# A name with nothing but lost letters would match any text.
+			wanted = list.map { |_, n| File.basename(n, ".*").b }.uniq
+				.select { |s| s.gsub(LOST, "".b).length >= 2 }
+			patterns = wanted.map { |s| [s, pattern(s)] }
+			names = Hash.new { |h, k| h[k] = {} }
+			each_source do |bytes|
+				patterns.each { |s, re| bytes.scan(re) { |m| names[s][m] = true } }
+			end
+			fixed = 0
+			list.each do |dir, n|
+				stem = File.basename(n, ".*").b
+				# Only when the game's data leave no doubt.
+				next unless names.key?(stem) && names[stem].size == 1
+				right = (names[stem].keys.first + n.b[stem.bytesize..-1]).force_encoding("UTF-8")
+				next unless right.valid_encoding?
+				next if File.exist?("#{dir}/#{right}")
+				File.rename("#{dir}/#{n}", "#{dir}/#{right}")
+				fixed += 1
+				log("name repaired: #{dir}/#{right}")
+			end
+			log("names: #{fixed} of #{list.size} repaired")
+			# The engine listed the files before this script ran.
+			System.reload_cache if fixed > 0 && System.respond_to?(:reload_cache)
+		end
+		File.write(MARKER, stamp)
+	rescue Exception => e
+		log("names not repaired: #{e.class}: #{e.message}")
+	end
+end
+RetrodexNames.repair
+# <<< retrodex-names
+
 # >>> retrodex-path (tested by modules/retrodex-engine/test/retrodex_path_test.rb)
 # Retrodex: Windows does not distinguish upper and lower case in file names,
 # Android does. mkxp-z's pathCache already covers what the engine loads
