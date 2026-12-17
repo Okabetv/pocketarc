@@ -1247,6 +1247,8 @@ module RetrodexControls
 	TEXTS = {
 		'it' => { title: 'COMANDI', back: 'Premi A o B per tornare al gioco', continue: 'Premi A per continuare' },
 		'en' => { title: 'CONTROLS', back: 'Press A or B to go back to the game', continue: 'Press A to continue' },
+		'es' => { title: 'CONTROLES', back: 'Pulsa A o B para volver al juego', continue: 'Pulsa A para continuar' },
+		'fr' => { title: 'COMMANDES', back: 'Appuie sur A ou B pour revenir au jeu', continue: 'Appuie sur A pour continuer' },
 	}
 
 	def self.lang
@@ -1254,7 +1256,8 @@ module RetrodexControls
 		TEXTS.key?(code) ? code : 'en'
 	end
 
-	# table: { 'it' => ..., 'en' => ... }; the app's language, else English.
+	# table: { 'it' => ..., 'en' => ..., 'es' => ..., 'fr' => ... }; the app's
+	# language, else English.
 	def self.pick(table)
 		table[lang] || table['en']
 	end
@@ -1511,6 +1514,20 @@ module RetrodexOpalo
 			['X', 'Open the menu (START too)'],
 			['Y', 'Turbo: speed up the game'],
 		],
+		'es' => [
+			[:dpad, "Mu\u00e9vete y recorre las listas"],
+			['A', "Interact\u00faa y confirma"],
+			['B', "Atr\u00e1s. Mantenlo pulsado para correr"],
+			['X', "Abre el men\u00fa (tambi\u00e9n START)"],
+			['Y', "Turbo: acelera el juego"],
+		],
+		'fr' => [
+			[:dpad, "D\u00e9place-toi et parcours les listes"],
+			['A', "Interagis et confirme"],
+			['B', "Retour. Maintiens-le pour courir"],
+			['X', "Ouvre le menu (START aussi)"],
+			['Y', "Turbo : acc\u00e9l\u00e8re le jeu"],
+		],
 	}
 
 	def self.game?
@@ -1728,11 +1745,38 @@ module RetrodexReborn
 			['R', 'Registered items (Use Item)'],
 			['SELECT', 'Mega Evolution and special battle actions'],
 		],
+		'es' => [
+			[:dpad, "Mu\u00e9vete y recorre las listas"],
+			['A', "Interact\u00faa y confirma (textos tambi\u00e9n)"],
+			['B', "Atr\u00e1s. Mantenlo pulsado para correr"],
+			['X', "Abre el men\u00fa (tambi\u00e9n START)"],
+			['Y', "Turbo: acelera el juego"],
+			['L', "Guardado r\u00e1pido"],
+			['R', "Objetos registrados (Usar objeto)"],
+			['SELECT', "Megaevoluci\u00f3n y acciones en combate"],
+		],
+		'fr' => [
+			[:dpad, "D\u00e9place-toi et parcours les listes"],
+			['A', "Interagis et confirme (textes aussi)"],
+			['B', "Retour. Maintiens-le pour courir"],
+			['X', "Ouvre le menu (START aussi)"],
+			['Y', "Turbo : acc\u00e9l\u00e8re le jeu"],
+			['L', "Sauvegarde rapide"],
+			['R', "Objets enregistr\u00e9s (Utiliser un objet)"],
+			['SELECT', "M\u00e9ga-\u00e9volution et actions en combat"],
+		],
 	}
-	CHOICE = { 'it' => 'Comandi telefono', 'en' => 'Phone controls' }
+	CHOICE = {
+		'it' => 'Comandi telefono',
+		'en' => 'Phone controls',
+		'es' => "Controles del tel\u00e9fono",
+		'fr' => "Commandes du t\u00e9l\u00e9phone",
+	}
 	AFTER = {
 		'it' => ['Puoi rivedere i comandi quando vuoi dal menu, ', 'alla voce Controls.'],
 		'en' => ['You can see the controls again anytime from the ', 'menu, under Controls.'],
+		'es' => ["Puedes volver a ver los controles cuando quieras ", "desde el men\u00fa, en Controls."],
+		'fr' => ["Tu peux revoir les commandes quand tu veux depuis ", "le menu, dans Controls."],
 	}
 	PC_CHOICES = ['Keyboard Controls', 'Gamepad Controls', 'Discord Activity', 'Continue']
 
@@ -1919,6 +1963,26 @@ module RetrodexFireAsh
 			['R', 'Ready menu of registered items'],
 			['SELECT', 'Jump to the top of lists'],
 		],
+		'es' => [
+			[:dpad, "Mu\u00e9vete y recorre las listas"],
+			['A', "Interact\u00faa y confirma"],
+			['B', "Atr\u00e1s. Mantenlo pulsado para correr"],
+			['X', "Abre el men\u00fa (tambi\u00e9n START)"],
+			['Y', "Velocidad del juego (1x, 2x, 3x)"],
+			['L', "Guardado r\u00e1pido"],
+			['R', "Men\u00fa r\u00e1pido de objetos registrados"],
+			['SELECT', "Ir al principio de las listas"],
+		],
+		'fr' => [
+			[:dpad, "D\u00e9place-toi et parcours les listes"],
+			['A', "Interagis et confirme"],
+			['B', "Retour. Maintiens-le pour courir"],
+			['X', "Ouvre le menu (START aussi)"],
+			['Y', "Vitesse du jeu (1x, 2x, 3x)"],
+			['L', "Sauvegarde rapide"],
+			['R', "Menu rapide des objets enregistr\u00e9s"],
+			['SELECT', "Remonte en haut des listes"],
+		],
 	}
 	HELP_PICTURE = %r{(\A|[/\\])Controls help[/\\]help_bg(\.png)?\z}i
 	NAMING_PICTURE = %r{(\A|[/\\])Naming[/\\]overlay_controls(\.png)?\z}i
@@ -2035,18 +2099,42 @@ module RetrodexUT
 			['R', 'Ready menu of registered items'],
 			['SELECT', 'Jump to the top of lists'],
 		],
+		'es' => [
+			[:dpad, "Mu\u00e9vete y recorre las listas"],
+			['A', "Interact\u00faa y confirma (textos tambi\u00e9n)"],
+			['B', "Atr\u00e1s. Mantenlo pulsado para correr"],
+			['X', "Abre el men\u00fa (tambi\u00e9n START)"],
+			['Y', "Turbo: acelera el juego"],
+			['R', "Men\u00fa r\u00e1pido de objetos registrados"],
+			['SELECT', "Ir al principio de las listas"],
+		],
+		'fr' => [
+			[:dpad, "D\u00e9place-toi et parcours les listes"],
+			['A', "Interagis et confirme (textes aussi)"],
+			['B', "Retour. Maintiens-le pour courir"],
+			['X', "Ouvre le menu (START aussi)"],
+			['Y', "Turbo : acc\u00e9l\u00e8re le jeu"],
+			['R', "Menu rapide des objets enregistr\u00e9s"],
+			['SELECT', "Remonte en haut des listes"],
+		],
 	}
 	TYPE_HELP = {
 		'it' => ["Scrivi con la tastiera del telefono.\nA o Invio per confermare.", "Scrivi con la tastiera del telefono.\nA o Invio per confermare."],
 		'en' => ["Type with the phone keyboard.\nA or Enter to confirm.", "Type with the phone keyboard.\nA or Enter to confirm."],
+		'es' => ["Escribe con el teclado del tel\u00e9fono.\nA o Intro para confirmar.", "Escribe con el teclado del tel\u00e9fono.\nA o Intro para confirmar."],
+		'fr' => ["\u00c9cris avec le clavier du t\u00e9l\u00e9phone.\nA ou Entr\u00e9e pour confirmer.", "\u00c9cris avec le clavier du t\u00e9l\u00e9phone.\nA ou Entr\u00e9e pour confirmer."],
 	}
 	TURBO_TEXT = {
 		'it' => "Per attivare il <b>turbo</b> premi il tasto <b>Y</b>. Consigliato solo in lotta e fuori dalle scene. Si disattiva premendolo di nuovo.",
 		'en' => "To activate <b>turbo</b> mode, press the <b>Y</b> button. It's only recommended in battle and outside cutscenes. It deactivates by pressing it a second time.",
+		'es' => "Para activar el <b>turbo</b> pulsa el bot\u00f3n <b>Y</b>. Solo se recomienda en combate y fuera de las escenas. Se desactiva puls\u00e1ndolo otra vez.",
+		'fr' => "Pour activer le <b>turbo</b>, appuie sur le bouton <b>Y</b>. Conseill\u00e9 seulement en combat et hors des cin\u00e9matiques. Il se d\u00e9sactive en appuyant une seconde fois.",
 	}
 	SHOOT_TEXT = {
 		'it' => "Il tuo stato cambier\u00e0 temporaneamente in \"trasformato\" e potrai \\c[2]sparare\\c[0] con il \\c[2]tasto A\\c[0].",
 		'en' => "Your state will temporarily change to \"transformed\" and you'll be able to \\c[2]shoot\\c[0] with the \\c[2]A button\\c[0].",
+		'es' => "Tu estado cambiar\u00e1 temporalmente a \"transformado\" y podr\u00e1s \\c[2]disparar\\c[0] con el \\c[2]bot\u00f3n A\\c[0].",
+		'fr' => "Ton \u00e9tat passera temporairement \u00e0 \"transform\u00e9\" et tu pourras \\c[2]tirer\\c[0] avec le \\c[2]bouton A\\c[0].",
 	}
 	HELP_PICTURE = %r{(\A|[/\\])Controls help[/\\]help_bg(\.png)?\z}i
 	NAMING_PICTURE = %r{(\A|[/\\])Naming[/\\]overlay_controls(\.png)?\z}i
