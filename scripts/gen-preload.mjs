@@ -7,7 +7,9 @@ import { createHash } from 'node:crypto';
 
 const src = 'modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb';
 const out = 'modules/retrodex-engine/src/preload.generated.ts';
-const ruby = readFileSync(src, 'utf8');
+// LF whatever the checkout uses (Windows may give CRLF), so that the copy is
+// the same on every computer.
+const ruby = readFileSync(src, 'utf8').replaceAll('\r\n', '\n');
 const sha = createHash('sha256').update(ruby, 'utf8').digest('hex').slice(0, 12);
 writeFileSync(
   out,
