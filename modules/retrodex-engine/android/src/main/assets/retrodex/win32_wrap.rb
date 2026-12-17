@@ -1489,6 +1489,51 @@ end
 
 # <<< retrodex-controls
 
+# >>> retrodex-snapshot (tested by modules/retrodex-engine/test/retrodex_games_test.rb)
+# Screen captures of old games. Some RMXP scripts replace
+# Graphics.snap_to_bitmap with one made of Windows calls (Opalo: Essentials'
+# rubyscreen.dll and KleinStudio's map exporter, with BitBlt). Here those
+# calls do nothing, so every effect that starts from a picture of the screen
+# (battle intros, badges, menus) worked on an empty image. Those scripts get
+# the engine's own capture, at the size the game draws.
+module RetrodexSnapshot
+	ENGINE = Graphics.method(:snap_to_bitmap)
+	WINDOWS_CAPTURE = /rubyscreen\.dll|BitBlt\.call/
+	OLD_DEF = /^([ \t]*)def self\.snap_to_bitmap[ \t]*\r?$/
+
+	def self.capture(width, height)
+		full = ENGINE.call
+		f = $ResizeFactor.is_a?(Numeric) ? $ResizeFactor : 1
+		x = ($ResizeOffsetX.to_f * f).round
+		y = ($ResizeOffsetY.to_f * f).round
+		return full if x == 0 && y == 0 && full.width == width && full.height == height
+		part = Bitmap.new(width, height)
+		part.stretch_blt(part.rect, full, Rect.new(x, y, full.width - 2 * x, full.height - 2 * y))
+		full.dispose
+		part
+	end
+
+	# The game's script with its Windows capture renamed, or nil if it has none.
+	def self.fix(src)
+		return nil unless src.b =~ WINDOWS_CAPTURE && src =~ OLD_DEF
+		src.gsub(OLD_DEF) do
+			"#{$1}def self.snap_to_bitmap; RetrodexSnapshot.capture(width, height); end\n" \
+			"#{$1}def self.retrodex_windows_capture"
+		end
+	end
+
+	def self.run
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[3].is_a?(String)
+			out = fix(s[3]) rescue nil
+			next unless out
+			s[3] = out
+			System.puts("[Retrodex] #{s[1]}: screen captures made by the engine") rescue nil
+		end
+	end
+end
+# <<< retrodex-snapshot
+
 # Opalo (old Essentials, its own keyboard Input): phone buttons like the other
 # games. X/START (keyboard Z, unused by Opalo) open the menu on the map, B goes
 # back and runs when held (A used to), Y is the turbo key (Alt), and the yellow
@@ -2262,6 +2307,7 @@ module RetrodexUT
 end
 # <<< retrodex-ut
 
+RetrodexSnapshot.run
 RetrodexOpalo.run
 RetrodexReborn.run
 RetrodexFireAsh.run
