@@ -545,12 +545,12 @@ end
 # >>> retrodex-names (tested by modules/retrodex-engine/test/retrodex_names_test.rb)
 # Retrodex: zips made on Windows store accented names in the old DOS encoding.
 # On recent Android versions, app versions up to 0.2.8 imported them with the
-# accented letter lost ("Propri�taire.png"), so characters were invisible
+# accented letter lost ("Propri\uFFFDtaire.png"), so characters were invisible
 # and maps black. The right name is still written in the game's own data
-# ("Propriétaire"): find it there and rename the file, so nobody has to
+# ("Propri\u00E9taire"): find it there and rename the file, so nobody has to
 # import a 4 GB zip again. Runs once after each import or patch.
 module RetrodexNames
-	LOST = "�".b.freeze
+	LOST = "\uFFFD".b.freeze
 	LETTER = "(?:[\\xC2-\\xDF][\\x80-\\xBF]|[\\xE0-\\xEF][\\x80-\\xBF]{2})".b.freeze
 	MARKER = ".retrodex-names"
 
