@@ -17,6 +17,7 @@ import java.io.IOException
 import java.nio.charset.Charset
 import java.io.FilterInputStream
 import java.io.InputStream
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import org.json.JSONObject
@@ -42,6 +43,21 @@ class RetrodexEngineModule : Module() {
     } catch (e: Exception) {
       Charset.forName("IBM437")
     }
+  }
+
+  /**
+   * Name of a zip entry, with "/" separators. Up to Android 14 reading a
+   * non-UTF-8 name as UTF-8 throws IllegalArgumentException, and the callers
+   * then retry with [legacyZipCharset]. Newer versions (seen on Android 16)
+   * silently put U+FFFD in place of the accents instead, so the game no longer
+   * finds the file (Re:Union: "Propriétaire.png", "Arène_eau.png"). Throwing
+   * the same exception here makes the retry work on every version.
+   */
+  private fun zipName(entry: ZipEntry, charset: Charset): String {
+    if (charset == Charsets.UTF_8 && entry.name.contains('\uFFFD')) {
+      throw IllegalArgumentException("Zip entry name is not UTF-8: ${entry.name}")
+    }
+    return entry.name.replace('\\', '/')
   }
   private var pendingSaves: Pair<Promise, String>? = null
   private var pendingCover: Pair<Promise, String>? = null
@@ -74,7 +90,7 @@ class RetrodexEngineModule : Module() {
       var lastReport = 0L
       while (true) {
         val entry = zip.nextEntry ?: break
-        val name = entry.name.replace('\\', '/')
+        val name = zipName(entry, charset)
         val out = File(root, name).canonicalFile
         if (!out.path.startsWith(root.path + File.separator)) {
           throw IOException("Invalid path in archive: $name")
@@ -200,7 +216,7 @@ class RetrodexEngineModule : Module() {
   private fun extractZip(zip: File, dest: File, charset: Charset, onProgress: (Int, Int) -> Unit) {
     ZipFile(zip, charset).use { zf ->
       val entries = zf.entries().toList().filter { !it.isDirectory }
-      val names = entries.map { it.name.replace('\\', '/') }
+      val names = entries.map { zipName(it, charset) }
       val prefix = if (names.any { it.equals("Game.ini", ignoreCase = true) }) {
         ""
       } else {
@@ -250,7 +266,7 @@ class RetrodexEngineModule : Module() {
         resolver.openFileDescriptor(uri, "r")?.use { pfd ->
           ZipFile(File("/proc/self/fd/${pfd.fd}"), charset).use { zf ->
             return zf.entries().toList().filter { !it.isDirectory }
-              .map { ZipEntryInfo(it.name.replace('\\', '/'), maxOf(it.size, 0L)) }
+              .map { ZipEntryInfo(zipName(it, charset), maxOf(it.size, 0L)) }
           }
         }
       } catch (e: IllegalArgumentException) {
@@ -266,7 +282,7 @@ class RetrodexEngineModule : Module() {
           val list = mutableListOf<ZipEntryInfo>()
           while (true) {
             val entry = zip.nextEntry ?: break
-            if (!entry.isDirectory) list.add(ZipEntryInfo(entry.name.replace('\\', '/'), maxOf(entry.size, 0L)))
+            if (!entry.isDirectory) list.add(ZipEntryInfo(zipName(entry, charset), maxOf(entry.size, 0L)))
           }
           return list
         }
@@ -371,7 +387,7 @@ class RetrodexEngineModule : Module() {
             var lastReport = 0L
             while (true) {
               val entry = zip.nextEntry ?: break
-              val entryName = entry.name.replace('\\', '/')
+              val entryName = zipName(entry, charset)
               if (entry.isDirectory || !entryName.startsWith(prefix)) continue
               val out = File(work, entryName.removePrefix(prefix)).canonicalFile
               if (!out.path.startsWith(work.path + File.separator)) throw IOException("Invalid path in archive: $entryName")
@@ -691,7 +707,7 @@ class RetrodexEngineModule : Module() {
             written = 0
             while (true) {
               val entry = zip.nextEntry ?: break
-              val entryName = entry.name.replace('\\', '/')
+              val entryName = zipName(entry, charset)
               if (entry.isDirectory || !entryName.startsWith(prefix)) continue
               val relative = entryName.removePrefix(prefix)
               if (relative.isEmpty()) continue
