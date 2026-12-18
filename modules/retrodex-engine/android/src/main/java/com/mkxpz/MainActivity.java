@@ -262,6 +262,7 @@ public class MainActivity extends SDLActivity
         mSideMenu.setOnLoadArchiveListener(this::backToLibrary);
         mSideMenu.setOnImportSavesListener(this::pickImportSaves);
         mSideMenu.setOnExportSavesListener(this::pickExportSaves);
+        mSideMenu.setOnReportProblemListener(this::reportProblem);
 
         // Briefly hint at the grab handle on first launch.
         mSideMenu.revealHandle();
@@ -376,6 +377,17 @@ public class MainActivity extends SDLActivity
     }
 
     /** Retrodex: close the game and bring the app's Library back. */
+    /** Retrodex: saves a report asked for by the player (sent when back in the Library). */
+    private void reportProblem()
+    {
+        final String gamePath = GAME_PATH;
+        new Thread(() -> {
+            ErrorReports.saveUserReport(MainActivity.this, gamePath);
+            runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                R.string.report_saved, Toast.LENGTH_LONG).show());
+        }).start();
+    }
+
     private void backToLibrary()
     {
         Intent library = getPackageManager().getLaunchIntentForPackage(getPackageName());

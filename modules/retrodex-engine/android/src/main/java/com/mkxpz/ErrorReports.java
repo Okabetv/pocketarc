@@ -129,6 +129,56 @@ public final class ErrorReports {
         return sb.toString();
     }
 
+    /** Graphics driver lines mkxp-z logs at start (renderer, GL version…). */
+    private static String glInfo() {
+        StringBuilder sb = new StringBuilder();
+        java.lang.Process p = null;
+        try {
+            p = new ProcessBuilder("logcat", "-d", "-v", "brief", "--pid=" + Process.myPid(),
+                    "-e", "Backend|Renderer|Vendor|Version|GLSL|Max").redirectErrorStream(true).start();
+            try (BufferedReader r = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                int n = 0;
+                while ((line = r.readLine()) != null && n < 20) {
+                    sb.append(line).append('\n');
+                    n++;
+                }
+            }
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (p != null)
+                p.destroy();
+        }
+        return sb.toString();
+    }
+
+    /**
+     * A problem the player reports from the in-game menu (something wrong
+     * that is not a crash, e.g. a black map): engine log, graphics driver and
+     * game, sent like the other reports.
+     */
+    public static void saveUserReport(Context ctx, String gamePath) {
+        try {
+            JSONObject r = new JSONObject();
+            r.put("kind", "user_report");
+            r.put("message", "Problem reported by the player");
+            r.put("game_path", gamePath);
+            r.put("log_tail", logTail());
+            JSONObject extra = new JSONObject();
+            String gl = glInfo();
+            if (gl != null)
+                extra.put("gl", gl);
+            extra.put("hardware", Build.HARDWARE);
+            extra.put("soc", Build.VERSION.SDK_INT >= 31 ? Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL : Build.BOARD);
+            r.put("extra", extra);
+            save(ctx, r);
+        } catch (Exception e) {
+            Log.w(TAG, "cannot save user report", e);
+        }
+    }
+
     /** An error dialog of the engine (mkxp-z shows Ruby exceptions this way). */
     public static void saveEngineMessage(Context ctx, String gamePath, int flags, String title, String message) {
         try {
@@ -197,6 +247,11 @@ public final class ErrorReports {
             case ApplicationExitInfo.REASON_ANR:
             case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE:
                 return true;
+            case ApplicationExitInfo.REASON_EXIT_SELF:
+                // The engine closing itself with an error code (a normal
+                // exit, e.g. back to the Library, is status 0).
+                return e.getStatus() != 0 && e.getProcessName() != null
+                        && e.getProcessName().endsWith(":engine");
             case ApplicationExitInfo.REASON_SIGNALED:
                 // SIGKILL (9) is how Android ends processes it no longer needs.
                 return e.getStatus() != 9;
@@ -226,6 +281,7 @@ public final class ErrorReports {
             case ApplicationExitInfo.REASON_ANR: return "ANR";
             case ApplicationExitInfo.REASON_SIGNALED: return "SIGNALED";
             case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "INITIALIZATION_FAILURE";
+            case ApplicationExitInfo.REASON_EXIT_SELF: return "EXIT_SELF";
             default: return "REASON_" + reason;
         }
     }
