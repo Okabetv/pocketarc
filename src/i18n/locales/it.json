@@ -55,7 +55,7 @@
     "patchIncludedDone": "Patch registrata",
     "patchIncludedError": "Non riesco a leggere la patch: {{message}}",
     "coverSearch": "Cerca copertina per nome",
-    "coverSearchHint": "Scrivi il nome del gioco com'è su SteamGridDB (es. Pokémon Re:Union DX) oppure incolla il link della sua pagina.",
+    "coverSearchHint": "Scrivi il nome del gioco com'è su SteamGridDB (es. OneShot) oppure incolla il link della sua pagina.",
     "coverSearchGo": "Cerca",
     "coverFound": "Copertina presa da: {{name}}",
     "coverNotFound": "Nessuna copertina trovata per \"{{query}}\"."

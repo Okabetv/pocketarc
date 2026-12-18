@@ -58,7 +58,7 @@
     "patchIncludedDone": "Patch enregistré",
     "patchIncludedError": "Impossible de lire le patch : {{message}}",
     "coverSearch": "Chercher une jaquette par nom",
-    "coverSearchHint": "Écris le nom du jeu tel qu'il apparaît sur SteamGridDB (ex. Pokémon Re:Union DX) ou colle le lien de sa page.",
+    "coverSearchHint": "Écris le nom du jeu tel qu'il apparaît sur SteamGridDB (ex. OneShot) ou colle le lien de sa page.",
     "coverSearchGo": "Chercher",
     "coverFound": "Jaquette prise de : {{name}}",
     "coverNotFound": "Aucune jaquette trouvée pour « {{query}} »."
