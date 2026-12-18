@@ -10,7 +10,13 @@
     "backgroundColor": "#0F0A24",
     "ios": {
       "bundleIdentifier": "io.github.nelloascioneweb.retrodex",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "UIRequiresFullScreen": true
+      }
     },
     "android": {
       "package": "io.github.nelloascioneweb.retrodex",
