@@ -219,6 +219,7 @@ RUBY_CONFIGURE_ARGS := \
 
 $(LIBDIR)/libruby-static.a: | init_dirs
 	cd ruby && (test -f configure || autoreconf -i) && ($(MAKE) distclean >/dev/null 2>&1 || true) && \
+	sed -i '' -e 's/^char \*getenv();$$/\/* getenv: <stdlib.h> (iOS SDK) *\//' dln.c && \
 	$(CONFIGURE_ENV) ./configure --host=$(HOST_TRIPLE) --build=$(BUILD_TRIPLE) --target=$(HOST_TRIPLE) \
 		--prefix="$(BUILD_PREFIX)" $(RUBY_CONFIGURE_ARGS) && \
 	$(MAKE) -j$(NPROC) && $(MAKE) install

@@ -1,6 +1,11 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "apple"],
   "android": {
     "modules": ["io.github.nelloascioneweb.retrodex.engine.RetrodexEngineModule"]
+  },
+  "apple": {
+    "podspecPath": "RetrodexEngine.podspec",
+    "modules": ["RetrodexEngineModule"],
+    "appDelegateSubscribers": ["RetrodexAppDelegateSubscriber"]
   }
 }
