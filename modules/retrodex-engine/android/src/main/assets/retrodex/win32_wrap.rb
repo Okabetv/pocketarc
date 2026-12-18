@@ -2477,6 +2477,46 @@ module RetrodexXeno
 		'fr' => ["\u00c9cris avec le clavier du t\u00e9l\u00e9phone. A confirme, B annule.", "\u00c9cris avec le clavier du t\u00e9l\u00e9phone. A pour confirmer."],
 	}
 
+	# Texts that name PC keys (Italian, and the English of english.dat), in
+	# the language the game shows them, rewritten as they are displayed:
+	# keyboard Z is X on the phone (Input::A), keyboard X is B, keyboard A
+	# is SELECT, F5 is L; running is now B held.
+	KEY_TEXTS = [
+		[/al tasto F5/, 'al tasto L'],
+		[/with the F5-key/, 'with the L button'],
+		[/premere il tasto Z(\s+)per correre/, 'tenere premuto il tasto B\1per correre'],
+		[/hold Z-key to run/, 'hold the B button to run'],
+		[/basta premere Z!/, 'basta premere X!'],
+		[/moved by pressing Z!/, 'moved by pressing X!'],
+		[/il processo premendo X\./, 'il processo premendo B.'],
+		[/press the X-key\./, 'press the B button.'],
+		[/usa il tasto A come scorciatoia/, 'usa il tasto SELECT come scorciatoia'],
+		[/click the A-key as a shortcut/, 'press the SELECT button as a shortcut'],
+		[/Premi Z per il Retrodex/, 'Premi X per il Retrodex'],
+		[/Press Z to open the Retrodex/, 'Press X to open the Retrodex'],
+		[%r{the <b>R-key</b>}, 'the <b>R button</b>'],
+	]
+
+	def self.phone_keys(text)
+		return text unless text.is_a?(String)
+		out = text
+		KEY_TEXTS.each { |re, to| out = out.gsub(re, to) if out =~ re }
+		out
+	rescue Exception
+		text
+	end
+
+	MESSAGES = [
+		["def Kernel.pbMessageDisplay(msgwindow,message,letterbyletter=true,commandProc=nil)\n  return if !msgwindow\n",
+		 "def Kernel.pbMessageDisplay(msgwindow,message,letterbyletter=true,commandProc=nil)\n  return if !msgwindow\n  message=RetrodexXeno.phone_keys(message)\n"],
+	]
+	FULLBOX = [
+		["  def self.executeText(string)\n", "  def self.executeText(string)\n    string = RetrodexXeno.phone_keys(string)\n"],
+		["def Kernel.pbMessageDisplayFullbox(msgwindow,message,letterbyletter=true,commandProc=nil)\n\treturn if !msgwindow\n",
+		 "def Kernel.pbMessageDisplayFullbox(msgwindow,message,letterbyletter=true,commandProc=nil)\n\treturn if !msgwindow\n\tmessage=RetrodexXeno.phone_keys(message)\n"],
+	]
+	POKEWES = [['_INTL("Press Z to open the Retrodex")', 'RetrodexXeno.phone_keys(_INTL("Press Z to open the Retrodex"))']]
+
 	# Its own fix for mkxp (249_Comp) asks the engine for a method that this
 	# mkxp-z does not have: battle intros start from the engine's capture.
 	COMP_SNAP = [["    def self.snap_to_bitmap\n      return Graphics.mkxp_snap_to_bitmap\n    end\n", ""]]
@@ -2543,6 +2583,13 @@ module RetrodexXeno
 		RetrodexSource.patch_file('046_TextEntry.rb', 'Xenoverse: A confirms typed text', TEXT_ENTRY)
 		RetrodexSource.patch_file('225_NewNameEntry.rb', 'Xenoverse: typing help', TEXT_HELP)
 		RetrodexSource.patch_file('249_Comp.rb', 'Xenoverse: engine screen captures', COMP_SNAP)
+		RetrodexSource.patch_file('045_Messages.rb', 'Xenoverse: phone keys in messages', MESSAGES)
+		RetrodexSource.patch_file('191_Advanced_Fullbox.rb', 'Xenoverse: phone keys in dialogues', FULLBOX)
+		# The file name has an accent: register it in both encodings, as the
+		# loader may hand the path over as UTF-8 or as raw bytes.
+		wes = "198_Pok\u00e9WES.rb"
+		RetrodexSource.patch_file(wes, 'Xenoverse: phone keys in the PokeWES', POKEWES)
+		RetrodexSource.patch_file(wes.b, 'Xenoverse: phone keys in the PokeWES', POKEWES)
 	rescue Exception => e
 		RetrodexSource.log("Xenoverse fixes not set: #{e.class}: #{e.message}")
 	end

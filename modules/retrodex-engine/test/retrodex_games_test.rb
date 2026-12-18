@@ -396,6 +396,34 @@ class RetrodexGamesTest < Minitest::Test
     RubyVM::InstructionSequence.compile(out)
   end
 
+  def test_xenoverse_phone_keys
+    k = ->(t) { RetrodexXeno.phone_keys(t) }
+    assert_equal "Qui c'\u00e8 scritto di tenere premuto il tasto B\nper correre pi\u00f9 veloce!",
+      k.call("Qui c'\u00e8 scritto di premere il tasto Z\nper correre pi\u00f9 veloce!")
+    assert_includes k.call("they say to hold Z-key to run faster"), "hold the B button to run"
+    assert_includes k.call("[old]Puoi assegnare uno Strumento Base al tasto F5 per"), "al tasto L per"
+    assert_includes k.call("[old]Per spostare gli strumenti nella Borsa, basta premere Z! Facile"), "basta premere X!"
+    assert_includes k.call("bloccare il processo premendo X. Rimanendo"), "premendo B."
+    assert_includes k.call("oppure usa il tasto A come scorciatoia!"), "tasto SELECT come"
+    assert_equal "Premi X per il Retrodex", k.call("Premi Z per il Retrodex")
+    assert_includes k.call("Just hit the <b>R-key</b> to call it!"), "the <b>R button</b>"
+    # the menu is already on X, other texts and other types stay as they are
+    menu = "segreto: Se premi il tasto X puoi aprire\nil men\u00f9 e salvare il gioco."
+    assert_equal menu, k.call(menu)
+    assert_equal "Premi.", k.call("Premi.")
+    assert_nil k.call(nil)
+    once = k.call("premendo X.")
+    assert_equal once, k.call(once)
+    msg = "def Kernel.pbMessageDisplay(msgwindow,message,letterbyletter=true,commandProc=nil)\r\n  return if !msgwindow\r\n  x=1\r\n"
+    out = RetrodexSource.apply(msg, RetrodexXeno::MESSAGES, "test")
+    assert_includes out, "  message=RetrodexXeno.phone_keys(message)\r\n"
+    fb = "  def self.executeText(string)\n    x\n  end\n" \
+      "def Kernel.pbMessageDisplayFullbox(msgwindow,message,letterbyletter=true,commandProc=nil)\n\treturn if !msgwindow\n"
+    out = RetrodexSource.apply(fb, RetrodexXeno::FULLBOX, "test")
+    assert_equal 2, out.scan("RetrodexXeno.phone_keys").length
+    RubyVM::InstructionSequence.compile(out + "end\n")
+  end
+
   def test_silent_midi
     hdr = "MThd".b + [6, 1, 2, 120].pack("NnnN")[0, 10]
     trk = ->(body) { "MTrk".b + [body.bytesize].pack("N") + body }
