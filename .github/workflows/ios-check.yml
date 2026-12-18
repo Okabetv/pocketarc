@@ -81,7 +81,7 @@ jobs:
           for i in $(seq -w 1 20); do sleep 2.5; xcrun simctl io "$DEVICE" screenshot "shots/test-$i.png" >/dev/null 2>&1 || true; done
           kill $LOGPID || true
           echo "--- result"; cat "$DATA/Library/Application Support/retrodex/saves/TestGame/retrodex-test.txt" || echo "no result file"
-          cp "$DATA/Library/Application Support/retrodex/saves/TestGame/retrodex-test.txt" shots/ 2>/dev/null || true
+          cp "$DATA/Library/Application Support/retrodex/saves/TestGame/"* shots/ 2>/dev/null || true
           echo "--- engine stdout"; tail -100 shots/engine-stdout.txt || true
           echo "--- engine stderr"; tail -100 shots/engine-stderr.txt || true
           echo "--- app log (filtered)"

@@ -1,0 +1,102 @@
+diff --git a/src/display/gl/gl-meta.cpp b/src/display/gl/gl-meta.cpp
+index 22f4fa5..aff56ea 100644
+--- a/src/display/gl/gl-meta.cpp
++++ b/src/display/gl/gl-meta.cpp
+@@ -30,6 +30,9 @@
+ namespace FBO
+ {
+ 	ID boundFramebufferID;
++#ifdef MKXPZ_BUILD_IOS
++	GLuint screenFramebuffer = 0;
++#endif
+ }
+ 
+ namespace GLMeta
+@@ -197,7 +200,7 @@ static void _blitBegin(FBO::ID fbo, const Vec2i &size, int scaleIsSpecial)
+ 	if (HAVE_NATIVE_BLIT)
+ 	{
+ 		FBO::boundFramebufferID = fbo;
+-		gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo.gl);
++		gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, FBO::glName(fbo));
+ 	}
+ 	else
+ 	{
+@@ -304,7 +307,7 @@ void blitSource(TEXFBO &source, int scaleIsSpecial)
+ 
+ 	if (HAVE_NATIVE_BLIT)
+ 	{
+-		gl.BindFramebuffer(GL_READ_FRAMEBUFFER, source.fbo.gl);
++		gl.BindFramebuffer(GL_READ_FRAMEBUFFER, FBO::glName(source.fbo));
+ 	}
+ 	else
+ 	{
+diff --git a/src/display/gl/gl-util.h b/src/display/gl/gl-util.h
+index 099edb9..bbef32f 100644
+--- a/src/display/gl/gl-util.h
++++ b/src/display/gl/gl-util.h
+@@ -119,6 +119,22 @@ namespace FBO
+ 
+ 	extern ID boundFramebufferID;
+ 
++#ifdef MKXPZ_BUILD_IOS
++	/* Retrodex (iOS): there is no framebuffer 0 on iOS. The screen is SDL's
++	 * view framebuffer, set by setScreen() when the game thread takes the GL
++	 * context; "framebuffer 0" means that one. */
++	extern GLuint screenFramebuffer;
++	static inline GLuint glName(ID id) { return id.gl ? id.gl : screenFramebuffer; }
++	static inline void setScreen()
++	{
++		GLint fb = 0;
++		gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, &fb);
++		screenFramebuffer = (GLuint) fb;
++	}
++#else
++	static inline GLuint glName(ID id) { return id.gl; }
++#endif
++
+ 	inline ID gen()
+ 	{
+ 		ID id;
+@@ -135,7 +151,7 @@ namespace FBO
+ 	static inline void bind(ID id)
+ 	{
+ 		boundFramebufferID = id;
+-		gl.BindFramebuffer(GL_FRAMEBUFFER, id.gl);
++		gl.BindFramebuffer(GL_FRAMEBUFFER, glName(id));
+ 	}
+ 
+ 	static inline void unbind()
+diff --git a/src/main.cpp b/src/main.cpp
+index 953a93d..9677cad 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -44,6 +44,10 @@
+ #include "util/exception.h"
+ #include "display/gl/gl-debug.h"
+ #include "display/gl/gl-fun.h"
++#ifdef MKXPZ_BUILD_IOS
++#include "display/gl/gl-util.h"
++#include <SDL_syswm.h>
++#endif
+ 
+ #include "filesystem/filesystem.h"
+ 
+@@ -132,6 +136,18 @@ int rgssThreadFun(void *userdata) {
+     return 0;
+ #else
+   SDL_GL_MakeCurrent(threadData->window, threadData->glContext.load());
++#ifdef MKXPZ_BUILD_IOS
++  /* Retrodex (iOS): draw "to the screen" into SDL's view framebuffer. */
++  {
++    SDL_SysWMinfo wm;
++    SDL_VERSION(&wm.version);
++    if (SDL_GetWindowWMInfo(threadData->window, &wm))
++      FBO::screenFramebuffer = wm.info.uikit.framebuffer;
++    else
++      FBO::setScreen();
++    Debug() << "iOS screen framebuffer:" << FBO::screenFramebuffer;
++  }
++#endif
+ #endif
+ 
+   /* Setup AL context */

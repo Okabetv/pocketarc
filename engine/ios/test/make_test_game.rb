@@ -49,6 +49,14 @@ main = <<~'RUBY'
       Graphics.update
       Input.update
       frames += 1
+      if i == 300
+        # What the engine drew (independent of what iOS shows).
+        snap = Graphics.snap_to_bitmap
+        c = snap.get_pixel(320, 240)
+        log << "snap center #{c.red.to_i},#{c.green.to_i},#{c.blue.to_i}"
+        dir = ENV['RETRODEX_SAVE_DIR'].to_s
+        snap.to_file(File.join(dir.empty? ? '.' : dir, 'snap.png')) rescue log << "to_file #{$!.message}"
+      end
     end
     log << "frames #{frames} in #{(Time.now - t0).round(2)} s"
     log << "screen #{Graphics.width}x#{Graphics.height}"
