@@ -1,6 +1,6 @@
 import * as Updates from 'expo-updates';
 import { useTranslation } from 'react-i18next';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { canInstallApkUpdates } from '../../modules/retrodex-engine';
 
@@ -35,7 +35,7 @@ export function UpdatePrompt() {
     if (isDismissed(key) && !busy) return null;
     return (
       <PromptFrame onClose={() => !busy && dismiss(key)}>
-        <ApkBody apk={apk} download={apkDownload} onLater={() => dismiss(key)} />
+        <ApkBody apk={apk} download={apkDownload} onLater={() => dismiss(key)} scrollNotes />
       </PromptFrame>
     );
   }
@@ -67,9 +67,22 @@ function OtaBody({ onLater }: { onLater: () => void }) {
 }
 
 /** Content for a new APK, also used in Settings. */
-export function ApkBody(props: { apk: ApkRelease; download: ApkDownload; onLater?: () => void }) {
+export function ApkBody(props: {
+  apk: ApkRelease;
+  download: ApkDownload;
+  onLater?: () => void;
+  /** In the popup: long notes scroll, so the buttons always stay on screen. */
+  scrollNotes?: boolean;
+}) {
   const { t } = useTranslation();
-  const { apk, download, onLater } = props;
+  const { height } = useWindowDimensions();
+  const { apk, download, onLater, scrollNotes } = props;
+  const noteRows = apk.notes.map((n) => (
+    <View key={n} style={styles.noteRow}>
+      <View style={styles.bullet} />
+      <Text style={styles.note}>{n}</Text>
+    </View>
+  ));
   const mb = Math.max(1, Math.round(apk.size / (1024 * 1024)));
   return (
     <>
@@ -77,12 +90,16 @@ export function ApkBody(props: { apk: ApkRelease; download: ApkDownload; onLater
       {apk.notes.length > 0 && (
         <View style={styles.notes}>
           <Text style={styles.notesTitle}>{t('updates.whatsNew')}</Text>
-          {apk.notes.map((n) => (
-            <View key={n} style={styles.noteRow}>
-              <View style={styles.bullet} />
-              <Text style={styles.note}>{n}</Text>
-            </View>
-          ))}
+          {scrollNotes ? (
+            <ScrollView
+              style={{ maxHeight: Math.round(height * 0.3) }}
+              contentContainerStyle={styles.noteList}
+              persistentScrollbar>
+              {noteRows}
+            </ScrollView>
+          ) : (
+            noteRows
+          )}
         </View>
       )}
       {download.phase === 'downloading' ? (
@@ -187,6 +204,7 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   notesTitle: { color: Colors.accent, fontFamily: Fonts.labelBold, fontSize: 13, textTransform: 'uppercase' },
+  noteList: { gap: Spacing.sm },
   noteRow: { flexDirection: 'row', gap: Spacing.sm, alignItems: 'flex-start' },
   bullet: { width: 6, height: 6, backgroundColor: Colors.primary, marginTop: 7 },
   note: { flex: 1, color: Colors.text, fontSize: 14, lineHeight: 20 },
