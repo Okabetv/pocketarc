@@ -459,8 +459,22 @@ class RetrodexEngineModule : Module() {
    * game, for the patch slot the first one that is not a game; otherwise the
    * largest. Then copies it out to the cache with progress ("unpack").
    */
-  private fun extractInnerZip(uri: Uri, candidates: List<ZipEntryInfo>, want: String, key: String, dest: File): String =
-    withZipFile(uri) { zf, charset ->
+  private fun extractInnerZip(uri: Uri, candidates: List<ZipEntryInfo>, want: String, key: String, dest: File): String {
+    if (uri.scheme != "file") {
+      // A picked document can be opened as a seekable file only on some
+      // phones: on Android 11+ /proc/self/fd of a file in Download is often
+      // refused (EACCES). Then read it as a stream, in one pass.
+      val seekable = try {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+          java.io.FileInputStream(File("/proc/self/fd/${pfd.fd}")).close()
+          true
+        } ?: false
+      } catch (e: Exception) {
+        false
+      }
+      if (!seekable) return extractInnerZipStream(uri, candidates, want, key, dest)
+    }
+    return withZipFile(uri) { zf, charset ->
       val entries = zf.entries().toList().filter { !it.isDirectory }
       val byName = entries.associateBy { zipName(it, charset) }
       val sorted = candidates.sortedByDescending { it.size }.mapNotNull { c -> byName[c.name]?.let { c.name to it } }
@@ -475,25 +489,88 @@ class RetrodexEngineModule : Module() {
       }
       val entry = chosen.second
       val total = maxOf(entry.size, 0L)
-      zf.getInputStream(entry).use { input ->
-        dest.outputStream().use { output ->
-          val buffer = ByteArray(1024 * 1024)
-          var done = 0L
-          var last = 0L
-          while (true) {
-            val n = input.read(buffer)
-            if (n < 0) break
-            output.write(buffer, 0, n)
-            done += n
-            if (done - last > 4L * 1024 * 1024) {
-              last = done
-              sendEvent("onExtractProgress", mapOf("path" to key, "phase" to "unpack", "done" to done.toDouble(), "total" to total.toDouble()))
-            }
-          }
-        }
-      }
+      zf.getInputStream(entry).use { copyWithProgress(it, dest, key, total) }
       chosen.first.substringAfterLast('/')
     }
+  }
+
+  /** Copies [input] to [dest], sending "unpack" progress for [key]. */
+  private fun copyWithProgress(input: java.io.InputStream, dest: File, key: String, total: Long) {
+    dest.outputStream().use { output ->
+      val buffer = ByteArray(1024 * 1024)
+      var done = 0L
+      var last = 0L
+      while (true) {
+        val n = input.read(buffer)
+        if (n < 0) break
+        output.write(buffer, 0, n)
+        done += n
+        if (done - last > 4L * 1024 * 1024) {
+          last = done
+          sendEvent("onExtractProgress", mapOf("path" to key, "phase" to "unpack", "done" to done.toDouble(), "total" to total.toDouble()))
+        }
+      }
+    }
+  }
+
+  /**
+   * [extractInnerZip] for a document that can only be read as a stream: one
+   * pass over the archive, copying each candidate out and keeping the first
+   * that fits [want] (or else the largest), so at most two copies exist.
+   */
+  private fun extractInnerZipStream(uri: Uri, candidates: List<ZipEntryInfo>, want: String, key: String, dest: File): String {
+    val wanted = candidates.map { it.name }.toSet()
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+      var best: Pair<String, File>? = null
+      val temp = File(dest.path + ".part")
+      try {
+        val raw = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
+        ZipInputStream(raw.buffered(1024 * 1024), charset).use { zip ->
+          while (true) {
+            val entry = zip.nextEntry ?: break
+            if (entry.isDirectory) continue
+            val name = zipName(entry, charset)
+            if (name !in wanted) continue
+            val size = candidates.first { it.name == name }.size
+            copyWithProgress(zip, temp, key, size)
+            val fits = candidates.size == 1 || run {
+              val kind = classify(zipNamesOf(temp))
+              if (want == "patch") kind == "files" || kind == "installer" else kind == "game"
+            }
+            val kept = best
+            if (fits || kept == null || temp.length() > kept.second.length()) {
+              dest.delete()
+              if (!temp.renameTo(dest)) throw IOException("Cannot keep the inner zip")
+              best = name to dest
+            }
+            if (fits) break
+          }
+        }
+        temp.delete()
+        val found = best ?: throw IOException("Inner zip not found")
+        return found.first.substringAfterLast('/')
+      } catch (e: IllegalArgumentException) {
+        temp.delete()
+        dest.delete()
+        continue
+      }
+    }
+    throw IOException("Cannot read the archive")
+  }
+
+  /** Names inside a local zip file (empty when it can't be read). */
+  private fun zipNamesOf(file: File): List<String> {
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+      try {
+        return ZipFile(file, charset).use { zf -> zf.entries().toList().filter { !it.isDirectory }.map { zipName(it, charset) } }
+      } catch (e: IllegalArgumentException) {
+        continue
+      } catch (e: Exception) {
+        return emptyList()
+      }
+    }
+    return emptyList()
+  }
 
   /** Language of a translation patch from the archive and readme names (e.g. "ITA"). */
   private fun guessLanguage(archiveName: String, names: List<String>): String? {
