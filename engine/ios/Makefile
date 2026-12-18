@@ -222,9 +222,11 @@ RUBY_CONFIGURE_ARGS := \
 	--with-out-ext=readline,dbm,gdbm,win32,win32ole,fiddle,pty,openssl,syslog,etc \
 	ac_cv_func_fork_works=yes ac_cv_func_vfork_works=no ac_cv_func_daemon=no \
 	ac_cv_func_getcontext=no ac_cv_func_setcontext=no \
-	ac_cv_func_getentropy=no ac_cv_func_syscall=no ac_cv_func___syscall=no
+	ac_cv_func_getentropy=no ac_cv_func_syscall=no ac_cv_func___syscall=no \
+	ac_cv_prog_cc_c23=no
 
-# Ruby 3.1 predates clang 16, which turned these warnings into errors.
+# Ruby 3.1 predates clang 16, which turned these warnings into errors, and C23
+# (which autoconf 2.72 turns on: ac_cv_prog_cc_c23=no keeps C17).
 # Its K&R declarations of getenv()/strerror() clash with the iOS SDK headers,
 # the old-style reserved_word() declaration of the parser does not match its
 # definition, and dir.c wants <sys/vnode.h>, which only the macOS SDK has (just the
