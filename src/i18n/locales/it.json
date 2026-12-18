@@ -127,7 +127,10 @@
     "creditsCode": "Codice scritto insieme a",
     "creditsThanks": "E grazie a te che giochi",
     "creditsEnd": "NOVITÀ IN ARRIVO",
-    "expert": "Per esperti"
+    "expert": "Per esperti",
+    "help": "Guida",
+    "openGuide": "Rivedi la guida",
+    "testedGames": "Giochi provati"
   },
   "updates": {
     "section": "Aggiornamenti",
@@ -150,5 +153,31 @@
     "checking": "Cerco…",
     "upToDate": "Hai l'ultima versione",
     "checkError": "Impossibile controllare adesso. Riprova più tardi."
+  },
+  "guide": {
+    "skip": "Salta",
+    "back": "Indietro",
+    "next": "Avanti",
+    "start": "Inizia!",
+    "welcomeTitle": "Benvenuto in Retrodex",
+    "welcomeBody": "Con Retrodex giochi sul telefono ai fan game fatti con RPG Maker, anche con le patch di traduzione. Ti spiego tutto in un minuto.",
+    "gamesTitle": "Prima: il tuo gioco c'è?",
+    "gamesBody": "Questi giochi li abbiamo provati da cima a fondo e funzionano. Controlla che il tuo sia nella lista.",
+    "gamesNote": "Altri giochi fatti con RPG Maker XP possono funzionare, ma non li abbiamo ancora provati. La lista è anche in Impostazioni.",
+    "downloadTitle": "1. Scarica lo zip",
+    "downloadBody": "Scarica il gioco come file .zip sul telefono, e anche la patch di traduzione se c'è. Lasciali nella cartella Download: non serve estrarli, ci pensa Retrodex.",
+    "downloadWarn": "Prima scaricalo! Uno zip aperto direttamente da Drive, Discord o WhatsApp è lentissimo o non si apre.",
+    "downloadFolder": "Download",
+    "addTitle": "2. Aggiungi il gioco",
+    "addBody": "Tocca Aggiungi, poi Scegli file e seleziona lo zip del gioco. Se hai la patch, sceglila nel secondo riquadro. Poi tocca Importa.",
+    "addTip": "Non chiudere l'app durante l'importazione: un gioco grande può metterci qualche minuto.",
+    "playTitle": "3. Gioca!",
+    "playBody": "Nella Libreria tocca Gioca. I tasti sullo schermo funzionano così:",
+    "keyA": "conferma e parla",
+    "keyB": "indietro (tienilo premuto per correre)",
+    "keyX": "apre il menu",
+    "playTip": "Tieni premuto un gioco nella Libreria per salvataggi, copertina e patch.",
+    "helpTitle": "Qualcosa non va?",
+    "helpBody": "Se un gioco si blocca, Retrodex invia un rapporto anonimo così possiamo correggerlo (puoi spegnerlo in Impostazioni). Questa guida la ritrovi in Impostazioni → Guida."
   }
 }

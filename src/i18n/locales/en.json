@@ -127,7 +127,10 @@
     "creditsCode": "Code written together with",
     "creditsThanks": "And thanks to you for playing",
     "creditsEnd": "MORE COMING SOON",
-    "expert": "For experts"
+    "expert": "For experts",
+    "help": "Guide",
+    "openGuide": "See the guide again",
+    "testedGames": "Tested games"
   },
   "updates": {
     "section": "Updates",
@@ -150,5 +153,31 @@
     "checking": "Checking…",
     "upToDate": "You have the latest version",
     "checkError": "Can't check right now. Try again later."
+  },
+  "guide": {
+    "skip": "Skip",
+    "back": "Back",
+    "next": "Next",
+    "start": "Let's go!",
+    "welcomeTitle": "Welcome to Retrodex",
+    "welcomeBody": "Retrodex lets you play RPG Maker fan games on your phone, translation patches included. Here is everything in one minute.",
+    "gamesTitle": "First: is your game here?",
+    "gamesBody": "We tested these games from start to finish and they work. Check that yours is on the list.",
+    "gamesNote": "Other RPG Maker XP games may work, but we haven't tested them yet. The list is also in Settings.",
+    "downloadTitle": "1. Download the zip",
+    "downloadBody": "Download the game as a .zip file to your phone, and the translation patch too if there is one. Leave them in the Downloads folder: no need to extract them, Retrodex does it.",
+    "downloadWarn": "Download it first! A zip opened straight from Drive, Discord or WhatsApp is very slow or won't open.",
+    "downloadFolder": "Downloads",
+    "addTitle": "2. Add the game",
+    "addBody": "Tap Add, then Choose file and pick the game zip. If you have a patch, choose it in the second box. Then tap Import.",
+    "addTip": "Don't close the app while importing: a big game can take a few minutes.",
+    "playTitle": "3. Play!",
+    "playBody": "In the Library tap Play. The on-screen buttons work like this:",
+    "keyA": "confirm and talk",
+    "keyB": "back (hold it to run)",
+    "keyX": "opens the menu",
+    "playTip": "Press and hold a game in the Library for saves, cover and patch.",
+    "helpTitle": "Something wrong?",
+    "helpBody": "If a game crashes, Retrodex sends an anonymous report so we can fix it (you can turn it off in Settings). You'll find this guide again in Settings → Guide."
   }
 }

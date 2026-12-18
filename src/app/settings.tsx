@@ -15,6 +15,7 @@ import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { LANGUAGES, type LanguagePreference } from '@/i18n';
 import { useLanguage } from '@/i18n/language-context';
 import { ApkBody } from '@/components/update-prompt';
+import { openGuide, TestedGamesList } from '@/components/welcome-guide';
 import { checkNow, restartOnUpdate, useAppUpdates } from '@/lib/app-updates';
 import { isReportingEnabled, setReportingEnabled } from '@/lib/error-report';
 
@@ -26,6 +27,7 @@ export default function SettingsScreen() {
   const [reports, setReports] = useState<boolean | null>(null);
   const [expertOpen, setExpertOpen] = useState(false);
   const [languageOpen, setLanguageOpen] = useState(false);
+  const [gamesOpen, setGamesOpen] = useState(false);
 
   useEffect(() => {
     isReportingEnabled().then(setReports);
@@ -99,6 +101,28 @@ export default function SettingsScreen() {
           </Card>
         </>
       )}
+
+      <Text style={styles.section}>{t('settings.help')}</Text>
+      <Card style={styles.list}>
+        <Pressable accessibilityRole="button" onPress={openGuide} style={styles.row}>
+          <Text style={styles.rowLabel}>{t('settings.openGuide')}</Text>
+          <Text style={styles.rowValue}>▶</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: gamesOpen }}
+          onPress={() => setGamesOpen((v) => !v)}
+          style={[styles.row, styles.rowDivider]}>
+          <Text style={styles.rowLabel}>{t('settings.testedGames')}</Text>
+          <Text style={styles.rowValue}>{gamesOpen ? '▲' : '▼'}</Text>
+        </Pressable>
+        {gamesOpen && (
+          <View style={[styles.rowDivider, styles.gamesBody]}>
+            <TestedGamesList />
+            <Text style={styles.folderBody}>{t('guide.gamesNote')}</Text>
+          </View>
+        )}
+      </Card>
 
       <Text style={styles.section}>{t('updates.section')}</Text>
       <UpdatesCard />
@@ -268,6 +292,7 @@ const styles = StyleSheet.create({
     marginTop: Spacing.sm,
   },
   list: { paddingVertical: 0, gap: 0 },
+  gamesBody: { paddingVertical: Spacing.md, gap: Spacing.sm },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
