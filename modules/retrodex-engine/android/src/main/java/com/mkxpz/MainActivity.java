@@ -430,6 +430,22 @@ public class MainActivity extends SDLActivity
     @Override
     protected void onDestroy()
     {
+        // super.onDestroy() waits for the SDL thread to end, but while the game
+        // is still loading its scripts mkxp-z does not read the quit event: the
+        // wait never ends, the process stays alive (100% CPU) and the next game
+        // started in it freezes. If the clean exit takes too long, end the
+        // process (SIGKILL, which the error reports treat as a normal exit).
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(3000);
+            } catch (InterruptedException ignored) {
+            }
+            Log.w(TAG, "Engine did not stop in time, killing the process");
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }, "retrodex-exit-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+
         super.onDestroy();
 
         // HACK: Exiting the JVM (process) since Ruby does not like when we
