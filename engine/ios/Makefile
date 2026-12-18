@@ -232,7 +232,8 @@ RUBY_CONFIGURE_ARGS := \
 # definition, and dir.c wants <sys/vnode.h>, which only the macOS SDK has (just the
 # vnode/filesystem type numbers): borrow that one header. The bundled gems
 # (debug, rbs...) are not needed by games and their C extensions want a
-# loadable bundle, which iOS does not allow: leave them out.
+# loadable bundle, which iOS does not allow: leave them out. Extensions are
+# linked in, so no -bundle_loader either (configure sets it for Darwin).
 RUBY_WNO := -Wno-error=incompatible-function-pointer-types -Wno-incompatible-function-pointer-types \
 	-Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types
 
@@ -245,4 +246,5 @@ $(LIBDIR)/libruby-static.a: | init_dirs
 	install -m 0644 "$$(xcrun --sdk macosx --show-sdk-path)/usr/include/sys/vnode.h" $(BUILD_PREFIX)/ruby-shim/sys/vnode.h && \
 	$(CONFIGURE_ENV) CFLAGS="$(CFLAGS) $(RUBY_WNO) -I$(BUILD_PREFIX)/ruby-shim" ./configure --host=$(HOST_TRIPLE) --build=$(BUILD_TRIPLE) --target=$(HOST_TRIPLE) \
 		--prefix="$(BUILD_PREFIX)" $(RUBY_CONFIGURE_ARGS) && \
+	sed -i '' -e 's/^EXTDLDFLAGS = .*/EXTDLDFLAGS = /' Makefile && \
 	$(MAKE) -j$(NPROC) && $(MAKE) install
