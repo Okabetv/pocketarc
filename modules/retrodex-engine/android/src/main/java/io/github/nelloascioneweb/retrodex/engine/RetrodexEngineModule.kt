@@ -906,6 +906,8 @@ class RetrodexEngineModule : Module() {
     }
 
     // --- App updates (src/lib/app-updates.ts) ------------------------------
+    Function("apkUpdatesAllowed") { AppUpdater.isAllowed(context) }
+
     Function("canInstallApks") { AppUpdater.canInstall(context) }
 
     Function("openInstallPermission") { AppUpdater.openInstallPermission(context) }
