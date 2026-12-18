@@ -1,0 +1,190 @@
+import ExpoModulesCore
+import UIKit
+
+// iOS side of the engine module (see the Android RetrodexEngineModule.kt for
+// the full feature set). First step of the iPhone port: list the games, start
+// one with mkxp-z, and the preload script.
+public class RetrodexEngineModule: Module {
+  public func definition() -> ModuleDefinition {
+    Name("RetrodexEngine")
+
+    Events("onExtractProgress")
+
+    OnCreate {
+      RetrodexPaths.prepare()
+      // Automatic tests on the simulator: start a game without touching the
+      // screen (xcrun simctl launch with SIMCTL_CHILD_RETRODEX_AUTOPLAY).
+      // RETRODEX_AUTOPLAY_TIMES runs it again after it ends (tests going back
+      // to the Library and starting another game).
+      let env = ProcessInfo.processInfo.environment
+      if let auto = env["RETRODEX_AUTOPLAY"], !auto.isEmpty {
+        RetrodexEngineModule.autoplay(RetrodexPaths.resolveGame(auto), times: Int(env["RETRODEX_AUTOPLAY_TIMES"] ?? "") ?? 1)
+      }
+    }
+
+    Function("getGamesDirectory") { RetrodexPaths.games.path }
+
+    Function("isEngineInstalled") { true }
+
+    Function("engineTag") {
+      Bundle(for: RetrodexGameLauncher.self).object(forInfoDictionaryKey: "RetrodexEngineTag") as? String ?? "ios"
+    }
+
+    Function("listGames") { () -> [[String: String]] in
+      let fm = FileManager.default
+      let dirs = (try? fm.contentsOfDirectory(at: RetrodexPaths.games, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+      return dirs
+        .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        .sorted { $0.lastPathComponent.lowercased() < $1.lastPathComponent.lowercased() }
+        .compactMap { dir -> [String: String]? in
+          let ini = dir.appendingPathComponent("Game.ini")
+          guard fm.fileExists(atPath: ini.path) else { return nil }
+          var game = [
+            "folder": dir.lastPathComponent,
+            "path": dir.path,
+            "title": RetrodexPaths.readTitle(ini) ?? dir.lastPathComponent,
+          ]
+          if let cover = RetrodexPaths.findCover(dir) { game["cover"] = cover }
+          return game
+        }
+    }
+
+    // Preload script shipped inside the JS bundle (updatable with EAS Update),
+    // preferred over the copy inside the app.
+    Function("setPreload") { (source: String) in
+      let out = RetrodexPaths.support.appendingPathComponent(RetrodexPaths.preloadOtaName)
+      if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        try? FileManager.default.removeItem(at: out)
+        return
+      }
+      let data = Data(source.utf8)
+      if let old = try? Data(contentsOf: out), old == data { return }
+      try data.write(to: out, options: .atomic)
+    }
+
+    Function("launchGame") { (path: String) in
+      try RetrodexEngineModule.startGame(path: path)
+    }
+  }
+
+  static func autoplay(_ path: String, times: Int) {
+    guard times > 0 else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+      NSLog("[Retrodex] autoplay %@ (%d left)", path, times)
+      try? startGame(path: path) { autoplay(path, times: times - 1) }
+    }
+  }
+
+  static func startGame(path: String, ended: (() -> Void)? = nil) throws {
+    let dir = URL(fileURLWithPath: path)
+    guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("Game.ini").path) else {
+      throw Exception(name: "ERR_NO_GAME", description: "Game.ini not found in \(path)")
+    }
+    RetrodexPaths.installEngineFiles()
+    let saves = RetrodexPaths.saveDir(for: dir)
+    RetrodexGameLauncher.setEngineEnv("RETRODEX_SAVE_DIR", value: saves.path)
+    RetrodexAppDelegateSubscriber.gameRunning = true
+    let started = RetrodexGameLauncher.launchGame(atPath: dir.path) { _ in
+      RetrodexAppDelegateSubscriber.gameRunning = false
+      ended?()
+    }
+    if !started {
+      RetrodexAppDelegateSubscriber.gameRunning = RetrodexGameLauncher.isRunning
+      throw Exception(name: "ERR_GAME_RUNNING", description: "A game is already running")
+    }
+  }
+}
+
+/// Folders used by the engine, inside the app's own container.
+enum RetrodexPaths {
+  static let preloadOtaName = "win32_wrap.ota.rb"
+
+  /// Library/Application Support/retrodex (not visible in the Files app).
+  static var support: URL {
+    let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return base.appendingPathComponent("retrodex", isDirectory: true)
+  }
+
+  static var games: URL { support.appendingPathComponent("games", isDirectory: true) }
+
+  static func prepare() {
+    for dir in [support, games] {
+      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+  }
+
+  /// A game folder given as an absolute path or as a folder name in games/.
+  static func resolveGame(_ name: String) -> String {
+    name.hasPrefix("/") ? name : games.appendingPathComponent(name).path
+  }
+
+  static func saveDir(for game: URL) -> URL {
+    let dir = support.appendingPathComponent("saves", isDirectory: true)
+      .appendingPathComponent(game.lastPathComponent, isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  /// Copies the preload script and rbconfig.rb from the app bundle and tells
+  /// the engine where they are (RETRODEX_PRELOAD, RETRODEX_RUBYLIB).
+  static func installEngineFiles() {
+    prepare()
+    let fm = FileManager.default
+    let assets = Bundle(for: RetrodexGameLauncher.self).url(forResource: "RetrodexEngineAssets", withExtension: "bundle")
+      .flatMap { Bundle(url: $0) }
+
+    let ota = support.appendingPathComponent(preloadOtaName)
+    if let size = (try? fm.attributesOfItem(atPath: ota.path))?[.size] as? NSNumber, size.intValue > 0 {
+      RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: ota.path)
+    } else if let src = assets?.url(forResource: "win32_wrap", withExtension: "rb") {
+      let out = support.appendingPathComponent("win32_wrap.rb")
+      try? fm.removeItem(at: out)
+      if (try? fm.copyItem(at: src, to: out)) != nil {
+        RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: out.path)
+      }
+    }
+
+    if let src = assets?.url(forResource: "rbconfig", withExtension: "rb") {
+      let dir = support.appendingPathComponent("ruby", isDirectory: true)
+      try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      let out = dir.appendingPathComponent("rbconfig.rb")
+      try? fm.removeItem(at: out)
+      if (try? fm.copyItem(at: src, to: out)) != nil {
+        RetrodexGameLauncher.setEngineEnv("RETRODEX_RUBYLIB", value: dir.path)
+      }
+    }
+  }
+
+  /// Title= from Game.ini (UTF-8, or the Windows code page of old games).
+  static func readTitle(_ ini: URL) -> String? {
+    guard let data = try? Data(contentsOf: ini) else { return nil }
+    let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252) ?? ""
+    for line in text.components(separatedBy: .newlines) {
+      let parts = line.split(separator: "=", maxSplits: 1)
+      if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "title" {
+        let title = parts[1].trimmingCharacters(in: .whitespaces)
+        return title.isEmpty ? nil : title
+      }
+    }
+    return nil
+  }
+
+  /// Title-screen image (Graphics/Titles), as on Android.
+  static func findCover(_ game: URL) -> String? {
+    let fm = FileManager.default
+    func child(_ dir: URL, _ name: String) -> URL? {
+      ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+        .first { $0.lastPathComponent.lowercased() == name }
+    }
+    guard let graphics = child(game, "graphics"), let titles = child(graphics, "titles") else { return nil }
+    let images = ((try? fm.contentsOfDirectory(at: titles, includingPropertiesForKeys: [.fileSizeKey])) ?? [])
+      .filter { ["png", "jpg", "jpeg", "bmp"].contains($0.pathExtension.lowercased()) }
+    func size(_ u: URL) -> Int { (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+    func stem(_ u: URL) -> String { u.deletingPathExtension().lastPathComponent.lowercased() }
+    for a in ["poster", "cover", "keyart", "key_art", "artwork", "title"] {
+      if let hit = images.first(where: { stem($0) == a }) { return hit.path }
+    }
+    return (images.filter { stem($0).contains("title") }.max { size($0) < size($1) }
+      ?? images.max { size($0) < size($1) })?.path
+  }
+}
