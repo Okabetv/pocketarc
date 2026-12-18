@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+#
+# Builds the mkxp-z engine for iOS as one static library (mkxp-z + all of its
+# dependencies + Ruby), plus the headers-free bundle of the Ruby standard
+# library. Runs on a Mac with Xcode (GitHub Actions macOS runners).
+#
+# Usage: engine/ios/build.sh <mkxp-z source dir> <sim|device> <output dir>
+#
+# The mkxp-z sources must already carry the Retrodex patches
+# (engine/patches/*.patch, then engine/ios/patches/*.patch).
+
+set -euo pipefail
+
+SRC="$(cd "$1" && pwd)"
+PLATFORM="$2"
+OUT="$(mkdir -p "$3" && cd "$3" && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEPS="${DEPS_DIR:-$SRC/ios-deps}"
+
+mkdir -p "$DEPS"
+cd "$DEPS"
+# Same sources and versions as the Android build. iOS has libiconv in its SDK,
+# and HTTPS is off on iOS for now, so skip those two downloads.
+mkdir -p libiconv openssl
+bash "$SRC/android/deps/get_deps.sh"
+
+echo "== Dependencies ($PLATFORM)"
+make -f "$HERE/Makefile" PLATFORM="$PLATFORM" -j1
+
+PREFIX="$DEPS/build-$PLATFORM"
+CROSS="$PREFIX/meson-cross.txt"
+
+echo "== mkxp-z ($PLATFORM)"
+cd "$SRC"
+BUILD="$SRC/build-ios-$PLATFORM"
+if [[ ! -f "$BUILD/build.ninja" ]]; then
+    rm -rf "$BUILD"
+    PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" PKG_CONFIG_PATH= \
+    meson setup "$BUILD" --cross-file "$CROSS" \
+        -Denable-https=false -Dshared_fluid=false -Dmri_version=3.1
+fi
+meson compile -C "$BUILD"
+
+echo "== Combine static libraries"
+RUBY="$DEPS/ruby"
+LIBS=(
+    "$BUILD/libmkxp-z.a"
+    "$PREFIX"/lib/libSDL2.a
+    "$PREFIX"/lib/libSDL2_image.a
+    "$PREFIX"/lib/libSDL2_ttf.a
+    "$PREFIX"/lib/libSDL2_sound.a
+    "$PREFIX"/lib/libopenal.a
+    "$PREFIX"/lib/libphysfs.a
+    "$PREFIX"/lib/libpixman-1.a
+    "$PREFIX"/lib/libfreetype.a
+    "$PREFIX"/lib/libpng16.a
+    "$PREFIX"/lib/libuchardet.a
+    "$PREFIX"/lib/libtheora.a
+    "$PREFIX"/lib/libtheoradec.a
+    "$PREFIX"/lib/libvorbisfile.a
+    "$PREFIX"/lib/libvorbis.a
+    "$PREFIX"/lib/libogg.a
+    "$PREFIX"/lib/libruby-static.a
+)
+# Ruby's statically linked extensions (zlib, socket, ...) and encodings are
+# not part of libruby-static.a: the ruby executable links them separately.
+[[ -f "$RUBY/ext/extinit.o" ]] && LIBS+=("$RUBY/ext/extinit.o")
+while IFS= read -r a; do LIBS+=("$a"); done < <(find "$RUBY/ext" "$RUBY/enc" -name '*.a' | sort)
+for l in "${LIBS[@]}"; do [[ -e "$l" ]] || { echo "missing: $l" >&2; exit 1; }; done
+mkdir -p "$OUT/$PLATFORM"
+libtool -static -no_warning_for_no_symbols -o "$OUT/$PLATFORM/libretrodex-engine.a" "${LIBS[@]}"
+ls -la "$OUT/$PLATFORM/libretrodex-engine.a"
+
+# Ruby standard library (pure Ruby files, loaded at run time).
+tar -czf "$OUT/$PLATFORM/ruby-stdlib.tar.gz" -C "$PREFIX/lib/ruby" 3.1.0
+# mkxp-z's own SDL2 headers are not needed by the app: it only calls SDL_main
+# and a few SDL functions declared in the Expo module.
+echo "Done: $OUT/$PLATFORM"

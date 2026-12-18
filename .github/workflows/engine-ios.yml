@@ -1,0 +1,98 @@
+# Builds the mkxp-z engine for iOS (one static library with all dependencies
+# and Ruby) on a macOS runner and publishes it as assets of the
+# "engine-ios-build" pre-release, for the Expo module's iOS side.
+name: Build mkxp-z engine (iOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "warmwinter/mkxp-z branch, tag or commit"
+        default: "main"
+  push:
+    paths:
+      - ".github/workflows/engine-ios.yml"
+      - "engine/patches/**"
+      - "engine/ios/**"
+
+permissions:
+  contents: write
+
+env:
+  ENGINE_REPO: https://codeberg.org/warmwinter/mkxp-z.git
+  ENGINE_REF: ${{ github.event.inputs.ref || 'main' }}
+  RELEASE_TAG: engine-ios-build
+
+concurrency:
+  group: engine-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build libretrodex-engine.a (${{ matrix.platform }})
+    runs-on: macos-15
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [sim]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.1"
+      - name: Install build tools
+        run: |
+          brew install autoconf automake libtool meson ninja pkg-config bison
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          pipx install --force "cmake<4"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Versions
+        run: |
+          xcodebuild -version; xcrun --sdk iphonesimulator --show-sdk-version
+          cmake --version | head -1; meson --version; ruby --version
+      - name: Clone engine
+        run: |
+          git clone --filter=blob:none "$ENGINE_REPO" mkxp-z
+          cd mkxp-z && git checkout "$ENGINE_REF" && git log -1 --format='%H %ci %s'
+      - name: Apply Retrodex patches
+        run: |
+          shopt -s nullglob
+          for p in engine/patches/*.patch engine/ios/patches/*.patch; do
+            echo "Applying $p"; git -C mkxp-z apply --verbose "$GITHUB_WORKSPACE/$p"
+          done
+      - name: Restore dependency cache
+        uses: actions/cache/restore@v4
+        with:
+          path: mkxp-z/ios-deps
+          key: engine-ios-deps-${{ matrix.platform }}-${{ hashFiles('engine/ios/Makefile') }}-${{ github.run_id }}
+          restore-keys: engine-ios-deps-${{ matrix.platform }}-${{ hashFiles('engine/ios/Makefile') }}-
+      - name: Build
+        run: |
+          set -o pipefail
+          bash engine/ios/build.sh mkxp-z "${{ matrix.platform }}" out 2>&1 | tee build.log
+      - name: Save dependency cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: mkxp-z/ios-deps
+          key: engine-ios-deps-${{ matrix.platform }}-${{ hashFiles('engine/ios/Makefile') }}-${{ github.run_id }}
+      - name: Pack
+        if: always()
+        run: |
+          tail -c 3000000 build.log > build-ios-${{ matrix.platform }}-tail.log || true
+          if [ -f out/${{ matrix.platform }}/libretrodex-engine.a ]; then
+            tar -czf engine-ios-${{ matrix.platform }}.tar.gz -C out/${{ matrix.platform }} .
+          fi
+      - name: Upload to release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --prerelease \
+              --title "Engine build for iOS (development)" \
+              --notes "Automatic build of the mkxp-z engine for iOS (GPL v2+, source: codeberg.org/warmwinter/mkxp-z plus engine/patches and engine/ios/patches). Not a Retrodex release."
+          files="build-ios-${{ matrix.platform }}-tail.log"
+          [ -s engine-ios-${{ matrix.platform }}.tar.gz ] && files="$files engine-ios-${{ matrix.platform }}.tar.gz"
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber $files

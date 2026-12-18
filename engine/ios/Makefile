@@ -1,0 +1,224 @@
+# Cross-compiles mkxp-z's dependencies for iOS as static libraries and
+# installs them into engine/ios/deps/build-<platform>/, where Meson finds them
+# through pkg-config. iOS counterpart of the fork's android/deps/Makefile.
+#
+# Usage (from the folder that holds the dependency sources, see build.sh):
+#   make -f Makefile PLATFORM=sim      # arm64 iPhone simulator
+#   make -f Makefile PLATFORM=device   # arm64 iPhone
+#
+# Needs Xcode, CMake < 4, Meson, Ninja, autotools, pkg-config and a host Ruby
+# (Ruby's build runs Ruby scripts; it cannot run the iOS miniruby).
+
+PLATFORM ?= sim
+MIN_IOS  ?= 15.1
+
+ifeq ($(PLATFORM),sim)
+  SDK    := iphonesimulator
+  TRIPLE := arm64-apple-ios$(MIN_IOS)-simulator
+  OPENSSL_TARGET := iossimulator-xcrun
+else ifeq ($(PLATFORM),device)
+  SDK    := iphoneos
+  TRIPLE := arm64-apple-ios$(MIN_IOS)
+  OPENSSL_TARGET := ios64-xcrun
+else
+  $(error "PLATFORM must be sim or device")
+endif
+
+SYSROOT := $(shell xcrun --sdk $(SDK) --show-sdk-path)
+XCC     := $(shell xcrun --sdk $(SDK) -f clang)
+XCXX    := $(shell xcrun --sdk $(SDK) -f clang++)
+
+SRC_DIR      := $(CURDIR)
+BUILD_PREFIX := $(CURDIR)/build-$(PLATFORM)
+INCDIR       := $(BUILD_PREFIX)/include
+LIBDIR       := $(BUILD_PREFIX)/lib
+PKG_CONFIG_LIBDIR := $(LIBDIR)/pkgconfig
+NPROC        := $(shell sysctl -n hw.ncpu)
+
+ARCHFLAGS := -target $(TRIPLE) -isysroot $(SYSROOT)
+CC      := $(XCC) $(ARCHFLAGS)
+CXX     := $(XCXX) $(ARCHFLAGS)
+CFLAGS  := -O2 -fPIC -I$(INCDIR) -I$(INCDIR)/SDL2
+LDFLAGS := -L$(LIBDIR)
+
+# The build machine is an arm64 Mac too, so autotools would think it is not
+# cross-compiling and try to run the iOS test programs. Name another build
+# triple so every configure script knows it is a cross build.
+BUILD_TRIPLE := x86_64-apple-darwin
+HOST_TRIPLE  := aarch64-apple-darwin
+
+CONFIGURE_ENV := \
+	CC="$(CC)" CXX="$(CXX)" CPP="$(CC) -E" \
+	AR="$(shell xcrun -f ar)" RANLIB="$(shell xcrun -f ranlib)" \
+	CFLAGS="$(CFLAGS)" CXXFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" \
+	PKG_CONFIG_LIBDIR="$(PKG_CONFIG_LIBDIR)" PKG_CONFIG_PATH=
+CONFIGURE_ARGS := --host=$(HOST_TRIPLE) --build=$(BUILD_TRIPLE) --prefix="$(BUILD_PREFIX)" \
+	--enable-static --disable-shared
+CONFIGURE := $(CONFIGURE_ENV) ./configure $(CONFIGURE_ARGS)
+
+# CMake knows iOS natively.
+CMAKE_ARGS := \
+	-DCMAKE_SYSTEM_NAME=iOS \
+	-DCMAKE_OSX_SYSROOT=$(SYSROOT) \
+	-DCMAKE_OSX_ARCHITECTURES=arm64 \
+	-DCMAKE_OSX_DEPLOYMENT_TARGET=$(MIN_IOS) \
+	-DCMAKE_MACOSX_BUNDLE=OFF \
+	-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+	-DCMAKE_INSTALL_PREFIX="$(BUILD_PREFIX)" \
+	-DCMAKE_PREFIX_PATH="$(BUILD_PREFIX)" \
+	-DCMAKE_FIND_ROOT_PATH="$(BUILD_PREFIX)" \
+	-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
+	-DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+	-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+	-DCMAKE_BUILD_TYPE=Release \
+	-DCMAKE_C_FLAGS="$(CFLAGS)" \
+	-DCMAKE_CXX_FLAGS="$(CFLAGS)" \
+	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+	-DBUILD_SHARED_LIBS=OFF \
+	-DCMAKE_POLICY_VERSION_MINIMUM=3.10 \
+	-G "Unix Makefiles"
+CMAKE := PKG_CONFIG_LIBDIR="$(PKG_CONFIG_LIBDIR)" PKG_CONFIG_PATH= cmake .. $(CMAKE_ARGS)
+
+MESON_CROSS := $(BUILD_PREFIX)/meson-cross.txt
+
+REFRESH_CONFIG = \
+	for d in $$(brew --prefix automake)/share/automake-*; do \
+		if test -f "$$d/config.sub"; then \
+			cp -f "$$d/config.sub" config.sub; cp -f "$$d/config.guess" config.guess; break; \
+		fi; \
+	done
+
+.PHONY: all deps-core init_dirs
+all: deps-core $(LIBDIR)/libruby-static.a $(MESON_CROSS)
+
+init_dirs:
+	@mkdir -p $(LIBDIR) $(INCDIR) $(PKG_CONFIG_LIBDIR)
+
+# Meson cross file, used for pixman here and for mkxp-z itself by build.sh.
+$(MESON_CROSS): | init_dirs
+	@printf '%s\n' \
+	  "[binaries]" \
+	  "c = ['$(XCC)', '-target', '$(TRIPLE)', '-isysroot', '$(SYSROOT)']" \
+	  "cpp = ['$(XCXX)', '-target', '$(TRIPLE)', '-isysroot', '$(SYSROOT)']" \
+	  "objc = ['$(XCC)', '-target', '$(TRIPLE)', '-isysroot', '$(SYSROOT)']" \
+	  "objcpp = ['$(XCXX)', '-target', '$(TRIPLE)', '-isysroot', '$(SYSROOT)']" \
+	  "ar = '$(shell xcrun -f ar)'" \
+	  "strip = '$(shell xcrun -f strip)'" \
+	  "pkg-config = 'pkg-config'" \
+	  "" \
+	  "[properties]" \
+	  "pkg_config_libdir = '$(PKG_CONFIG_LIBDIR)'" \
+	  "" \
+	  "[built-in options]" \
+	  "c_args = ['-I$(INCDIR)', '-I$(INCDIR)/SDL2']" \
+	  "cpp_args = ['-I$(INCDIR)', '-I$(INCDIR)/SDL2']" \
+	  "c_link_args = ['-L$(LIBDIR)']" \
+	  "cpp_link_args = ['-L$(LIBDIR)']" \
+	  "" \
+	  "[host_machine]" \
+	  "system = 'darwin'" \
+	  "subsystem = 'ios'" \
+	  "cpu_family = 'aarch64'" \
+	  "cpu = 'arm64'" \
+	  "endian = 'little'" > $@
+
+# iOS ships zlib, bzip2 and libiconv in the SDK, but no zlib.pc.
+$(PKG_CONFIG_LIBDIR)/zlib.pc: | init_dirs
+	@printf 'Name: zlib\nDescription: zlib (iOS SDK)\nVersion: 1.2.12\nLibs: -lz\nCflags:\n' > $@
+
+# --- libogg ---------------------------------------------------------------
+$(LIBDIR)/libogg.a: | init_dirs
+	cd libogg && ./autogen.sh && $(REFRESH_CONFIG) && $(CONFIGURE) && $(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- libvorbis ------------------------------------------------------------
+$(LIBDIR)/libvorbis.a: $(LIBDIR)/libogg.a
+	cd libvorbis && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+	$(CMAKE) && $(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- libtheora ------------------------------------------------------------
+$(LIBDIR)/libtheora.a: $(LIBDIR)/libogg.a
+	cd libtheora && (test -f configure || ./autogen.sh) && $(REFRESH_CONFIG) && \
+	$(CONFIGURE) --with-ogg=$(BUILD_PREFIX) --disable-examples --disable-spec --disable-asm --disable-oggtest --disable-vorbistest && \
+	$(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- libpng ---------------------------------------------------------------
+$(LIBDIR)/libpng.a: $(PKG_CONFIG_LIBDIR)/zlib.pc
+	cd libpng && $(REFRESH_CONFIG) && $(CONFIGURE) && $(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- pixman (Meson) -------------------------------------------------------
+$(LIBDIR)/libpixman-1.a: $(MESON_CROSS) $(LIBDIR)/libpng.a
+	cd pixman && rm -rf _build && meson setup _build --cross-file "$(MESON_CROSS)" \
+		--prefix "$(BUILD_PREFIX)" --libdir lib --default-library static \
+		-Darm-simd=disabled -Dneon=disabled -Da64-neon=disabled -Dgtk=disabled -Dlibpng=disabled -Dtests=disabled -Ddemos=disabled
+	cd pixman && meson compile -C _build && meson install -C _build
+
+# --- PhysicsFS ------------------------------------------------------------
+$(LIBDIR)/libphysfs.a: | init_dirs
+	cd physfs && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+	$(CMAKE) -DPHYSFS_BUILD_STATIC=ON -DPHYSFS_BUILD_SHARED=OFF -DPHYSFS_BUILD_TEST=OFF -DPHYSFS_BUILD_DOCS=OFF && \
+	$(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- FreeType -------------------------------------------------------------
+$(LIBDIR)/libfreetype.a: $(LIBDIR)/libpng.a
+	cd freetype && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+	$(CMAKE) -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=OFF -DFT_DISABLE_ZLIB=OFF && \
+	$(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- SDL2 -----------------------------------------------------------------
+$(LIBDIR)/libSDL2.a: | init_dirs
+	cd SDL2 && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+	$(CMAKE) -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF && $(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- SDL2_image -----------------------------------------------------------
+$(LIBDIR)/libSDL2_image.a: $(LIBDIR)/libSDL2.a
+	cd SDL2_image && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+	$(CMAKE) -DSDL2IMAGE_VENDORED=ON -DSDL2IMAGE_JXL=OFF -DSDL2IMAGE_AVIF=OFF -DSDL2IMAGE_WEBP=OFF -DSDL2IMAGE_TIF=OFF \
+		-DSDL2IMAGE_BACKEND_IMAGEIO=OFF -DSDL2IMAGE_SAMPLES=OFF -DSDL2IMAGE_TESTS=OFF && \
+	$(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- SDL2_ttf -------------------------------------------------------------
+$(LIBDIR)/libSDL2_ttf.a: $(LIBDIR)/libSDL2.a $(LIBDIR)/libfreetype.a
+	cd SDL2_ttf && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+	$(CMAKE) -DSDL2TTF_VENDORED=OFF -DSDL2TTF_SAMPLES=OFF -DSDL2TTF_HARFBUZZ=OFF && \
+	$(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- SDL2_sound -----------------------------------------------------------
+$(LIBDIR)/libSDL2_sound.a: $(LIBDIR)/libSDL2.a $(LIBDIR)/libvorbis.a
+	cd SDL2_sound && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+	$(CMAKE) -DSDLSOUND_BUILD_SHARED=OFF -DSDLSOUND_BUILD_STATIC=ON -DSDLSOUND_BUILD_TEST=OFF -DSDLSOUND_DECODER_COREAUDIO=OFF && \
+	$(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- uchardet -------------------------------------------------------------
+$(LIBDIR)/libuchardet.a: | init_dirs
+	cd uchardet && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+	$(CMAKE) -DBUILD_BINARY=OFF -DBUILD_STATIC=ON && $(MAKE) -j$(NPROC) && $(MAKE) install
+
+# --- OpenAL Soft (CoreAudio backend) --------------------------------------
+$(LIBDIR)/libopenal.a: | init_dirs
+	cd openal && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+	$(CMAKE) -DLIBTYPE=STATIC -DALSOFT_EXAMPLES=OFF -DALSOFT_UTILS=OFF -DALSOFT_TESTS=OFF \
+		-DALSOFT_INSTALL_EXAMPLES=OFF -DALSOFT_INSTALL_UTILS=OFF -DALSOFT_REQUIRE_COREAUDIO=ON && \
+	$(MAKE) -j$(NPROC) && $(MAKE) install
+
+deps-core: $(LIBDIR)/libogg.a $(LIBDIR)/libvorbis.a $(LIBDIR)/libtheora.a $(LIBDIR)/libpng.a \
+	$(LIBDIR)/libpixman-1.a $(LIBDIR)/libphysfs.a $(LIBDIR)/libfreetype.a \
+	$(LIBDIR)/libSDL2.a $(LIBDIR)/libSDL2_image.a $(LIBDIR)/libSDL2_ttf.a \
+	$(LIBDIR)/libSDL2_sound.a $(LIBDIR)/libuchardet.a $(LIBDIR)/libopenal.a
+
+# --- Ruby (static, extensions linked in) ----------------------------------
+# iOS cannot spawn processes (fork/system), so tell configure up front.
+RUBY_CONFIGURE_ARGS := \
+	--disable-shared --enable-static --enable-install-static-library \
+	--with-static-linked-ext --disable-rubygems --disable-install-doc \
+	--disable-jit-support --disable-dtrace --without-gmp \
+	--with-baseruby="$(shell command -v ruby)" \
+	--with-out-ext=readline,dbm,gdbm,win32,win32ole,fiddle,pty,openssl,syslog,etc \
+	ac_cv_func_fork=no ac_cv_func_vfork=no ac_cv_func_daemon=no ac_cv_func_system=no \
+	ac_cv_func_execv=no ac_cv_func_execl=no ac_cv_func_execle=no ac_cv_func_execlp=no ac_cv_func_execvp=no \
+	ac_cv_func_fork_works=no ac_cv_func_vfork_works=no ac_cv_func_getcontext=no ac_cv_func_setcontext=no
+
+$(LIBDIR)/libruby-static.a: | init_dirs
+	cd ruby && (test -f configure || autoreconf -i) && ($(MAKE) distclean >/dev/null 2>&1 || true) && \
+	$(CONFIGURE_ENV) ./configure --host=$(HOST_TRIPLE) --build=$(BUILD_TRIPLE) --target=$(HOST_TRIPLE) \
+		--prefix="$(BUILD_PREFIX)" $(RUBY_CONFIGURE_ARGS) && \
+	$(MAKE) -j$(NPROC) && $(MAKE) install

@@ -1,0 +1,280 @@
+diff --git a/binding/binding-mri.cpp b/binding/binding-mri.cpp
+index eddf1b3..da0c243 100644
+--- a/binding/binding-mri.cpp
++++ b/binding/binding-mri.cpp
+@@ -439,6 +439,8 @@ RB_METHOD(mkxpPlatform) {
+     }
+ #elif MKXPZ_PLATFORM == MKXPZ_PLATFORM_ANDROID
+     std::string platform("Android");
++#elif MKXPZ_PLATFORM == MKXPZ_PLATFORM_IOS
++    std::string platform("iOS");
+ #else
+     std::string platform("Linux");
+ #endif
+@@ -705,7 +707,12 @@ RB_METHOD_GUARD(mkxpLaunch) {
+ #endif
+     }
+     
++#ifdef MKXPZ_BUILD_IOS
++    // iOS apps cannot start other programs (system() does not exist there).
++    if (true) {
++#else
+     if (std::system(command.c_str()) != 0) {
++#endif
+         throw Exception(Exception::MKXPError, "Failed to launch \"%s\"", RSTRING_PTR(cmdname));
+     }
+     
+diff --git a/meson.build b/meson.build
+index e41458d..ef7f30d 100644
+--- a/meson.build
++++ b/meson.build
+@@ -3,9 +3,9 @@ project('mkxp-z', 'c', 'cpp', version: '2.4.2', meson_version: '>=0.56.0', defau
+ host_system = host_machine.system()
+ is_android = (host_system == 'android')
+ 
+-if host_system == 'darwin'
+-    error('\nThis Meson project no longer supports macOS. Please use the Xcode project instead.')
+-endif
++# Retrodex: macOS uses the Xcode project; on Apple this Meson build is only
++# used for iOS, where mkxp-z becomes a static library linked into the app.
++is_ios = (host_system == 'darwin')
+ 
+ xxd = find_program('xxd', native: true)
+ xxd_include = find_program('xxd-include.sh', native: true)
+@@ -67,8 +67,9 @@ endif
+ 
+ # GLES
+ gfx_backend = get_option('gfx_backend')
+-if is_android
++if is_android or is_ios
+     # Android only has GLES (via EGL), so always use the GLES2 backend there.
++    # iOS has OpenGL ES too.
+     global_args += '-DGLES2_HEADER'
+ elif gfx_backend == 'gles'
+     # Needs to be manually set up for now
+@@ -114,7 +115,7 @@ if get_option('force32') == true
+ endif
+ 
+ build_static = false
+-if get_option('static_executable') == true and not is_android
++if get_option('static_executable') == true and not is_android and not is_ios
+     build_static = true
+ endif
+ 
+@@ -128,6 +129,10 @@ if is_android
+     global_args += '-DANDROID'
+ endif
+ 
++if is_ios
++    global_args += '-DMKXPZ_BUILD_IOS'
++endif
++
+ subdir('src')
+ subdir('binding')
+ subdir('shader')
+@@ -139,6 +144,8 @@ rpath = ''
+ 
+ if is_android
+     subdir('android')
++elif is_ios
++    # Packaged by the Retrodex Expo module (modules/retrodex-engine/ios).
+ elif host_system == 'windows'
+     windows_resource_directory = '../' + get_option('windows_resource_directory')
+     subdir('windows')
+@@ -198,7 +205,18 @@ if steamworks == true
+         install: (host_system != 'windows'))
+ endif
+ 
+-if is_android
++if is_ios
++    # iOS: a static library; the app links it with the static dependencies.
++    static_library('mkxp-z',
++        sources: global_sources,
++        dependencies: global_dependencies,
++        include_directories: global_include_dirs,
++        cpp_args: global_args,
++        objc_args: global_args,
++        objcpp_args: global_args,
++        install: false
++    )
++elif is_android
+     # Android produces a shared library that the wrapper application loads via
+     # SDLActivity. SDL's Java bootstrap looks up the "SDL_main" symbol (which
+     # SDL_main.h renames our main() to on Android) inside this library.
+diff --git a/src/config.cpp b/src/config.cpp
+index 95df733..c5d6f78 100644
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -195,7 +195,7 @@ void Config::read(int argc, char *argv[]) {
+         {"fontScale", 0.0f},
+         {"fontKerning", true},
+         {"fontHinting", 3}, // TTF_HINTING_NONE
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(MKXPZ_BUILD_IOS)
+         // Retrodex: on phones the RGSS-accurate defaults clip the text.
+         {"fontHeightReporting", 1},
+         {"fontOutlineCrop", false},
+@@ -287,7 +287,7 @@ try { exp } catch (...) {}
+     SET_OPT(displayFPS, boolean);
+     SET_OPT(printFPS, boolean);
+     SET_OPT(fullscreen, boolean);
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(MKXPZ_BUILD_IOS)
+     // Retrodex: always fill the phone screen (the game keeps its aspect ratio).
+     fullscreen = true;
+ #endif
+@@ -336,7 +336,7 @@ try { exp } catch (...) {}
+     SET_OPT(dumpAtlas, boolean);
+     
+     fillStringVec(opts["preloadScript"], preloadScripts);
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(MKXPZ_BUILD_IOS)
+     // Retrodex: the app's own preload script (Win32API emulation) runs first,
+     // for every game, without editing the game's mkxp.json.
+     if (const char *retrodexPreload = getenv("RETRODEX_PRELOAD")) {
+@@ -465,7 +465,7 @@ void Config::readGameINI() {
+         dataPathApp = game.title;
+     
+     customDataPath = mkxp_fs::normalizePath(prefPath(dataPathOrg.c_str(), dataPathApp.c_str()).c_str(), 0, 1);
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(MKXPZ_BUILD_IOS)
+     // Retrodex: SDL's pref path on Android is the app's files folder for
+     // every game, so saves of different games would overwrite each other.
+     // The app passes a folder per game instead.
+diff --git a/src/eventthread.cpp b/src/eventthread.cpp
+index d820d29..b28e4c9 100644
+--- a/src/eventthread.cpp
++++ b/src/eventthread.cpp
+@@ -287,7 +287,7 @@ void EventThread::process(RGSSThreadData &rtData)
+             case SDL_MOUSEBUTTONDOWN :
+             case SDL_MOUSEBUTTONUP :
+             case SDL_MOUSEMOTION :
+-#ifndef __ANDROID__
++#if !defined(__ANDROID__) && !defined(MKXPZ_BUILD_IOS)
+                 if (event.button.which == SDL_TOUCH_MOUSEID)
+                     continue;
+ #endif
+@@ -412,7 +412,7 @@ void EventThread::process(RGSSThreadData &rtData)
+                         break;
+                     }
+ 
+-#if defined(__ANDROID__)
++#if defined(__ANDROID__) || defined(MKXPZ_BUILD_IOS)
+                     // Retrodex: the key bindings window is a second SDL window,
+                     // which Android cannot open (crash, SIGSEGV). The app has its
+                     // own on-screen controls, so F1 does nothing here.
+@@ -559,7 +559,7 @@ void EventThread::process(RGSSThreadData &rtData)
+                         break;
+                         
+                     case REQUEST_WINRESIZE :
+-#ifndef __ANDROID__
++#if !defined(__ANDROID__) && !defined(MKXPZ_BUILD_IOS)
+                         SDL_SetWindowSize(win, event.window.data1, event.window.data2);
+ #endif
+                         // Retrodex: on Android the single window always fills the
+@@ -634,7 +634,7 @@ void EventThread::process(RGSSThreadData &rtData)
+                         break;
+                         
+                     case REQUEST_SETTINGS :
+-#if defined(__ANDROID__)
++#if defined(__ANDROID__) || defined(MKXPZ_BUILD_IOS)
+                         // Retrodex: System.show_settings, see F1 above.
+                         Debug() << "System.show_settings: no key bindings window on Android";
+ #elif !defined(MKXPZ_BUILD_XCODE)
+@@ -782,7 +782,7 @@ void EventThread::resetInputStates()
+ 
+ void EventThread::setFullscreen(SDL_Window *win, bool mode)
+ {
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(MKXPZ_BUILD_IOS)
+     // Retrodex: games (e.g. Essentials' screen size option) may turn
+     // fullscreen off, which on Android shows the status bar and shrinks the
+     // game. There is no windowed mode on a phone, so always stay fullscreen.
+diff --git a/src/main.cpp b/src/main.cpp
+index e310fc8..0894ae5 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -224,7 +224,7 @@ int main(int argc, char *argv[]) {
+     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(MKXPZ_BUILD_IOS)
+     // Synthesise mouse events from touch so RMXP's mouse input keeps working,
+     // but don't do the reverse (touch events from a mouse).
+     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+@@ -273,6 +273,22 @@ int main(int argc, char *argv[]) {
+     mkxp_fs::setCurrentDirectory(dataDir);
+ #endif
+ 
++#ifdef MKXPZ_BUILD_IOS
++    {
++        /* Retrodex: the app passes the game folder (inside its Documents or
++         * Application Support container) through the environment. */
++        const char *gamePath = getenv("RETRODEX_GAME_PATH");
++        if (gamePath && *gamePath) {
++            if (!mkxp_fs::directoryExists(gamePath)) {
++                showInitError(std::string("Game folder not found: ") + gamePath);
++                SDL_Quit();
++                return 0;
++            }
++            mkxp_fs::setCurrentDirectory(gamePath);
++        }
++    }
++#endif
++
+ #ifdef __ANDROID__
+     {
+         /* The Java wrapper decides where the game files live (the app's own
+diff --git a/src/meson.build b/src/meson.build
+index 290e2fb..dfd825a 100755
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -44,7 +44,7 @@ endif
+ if host_system == 'windows'
+     bz2 = dependency('bzip2', static: build_static)
+     iconv = compilers['cpp'].find_library('iconv', static: build_static)
+-elif is_android
++elif is_android or is_ios
+     # bzip2 is declared but unused by mkxp-z's sources, and Android's NDK does
+     # not ship it. iconv is provided by the cross-compiled GNU libiconv.
+     bz2 = declare_dependency()
+@@ -135,7 +135,7 @@ if is_android
+     global_link_args += ['-llog', '-ldl', '-lm', '-landroid']
+ endif
+ 
+-if get_option('shared_fluid') == true and not is_android
++if get_option('shared_fluid') == true and not is_android and not is_ios
+     fluidsynth = dependency('fluidsynth', static: build_static)
+     add_project_arguments('-DSHARED_FLUID', language: 'cpp')
+     global_dependencies += fluidsynth
+diff --git a/src/system/system.h b/src/system/system.h
+index f7fcc12..0de8add 100644
+--- a/src/system/system.h
++++ b/src/system/system.h
+@@ -14,9 +14,12 @@
+ #define MKXPZ_PLATFORM_MACOS 1
+ #define MKXPZ_PLATFORM_LINUX 2
+ #define MKXPZ_PLATFORM_ANDROID 3
++#define MKXPZ_PLATFORM_IOS 4
+ 
+ #ifdef __WIN32__
+ #define MKXPZ_PLATFORM MKXPZ_PLATFORM_WINDOWS
++#elif defined MKXPZ_BUILD_IOS
++#define MKXPZ_PLATFORM MKXPZ_PLATFORM_IOS
+ #elif defined __APPLE__
+ #define MKXPZ_PLATFORM MKXPZ_PLATFORM_MACOS
+ #elif defined __ANDROID__
+diff --git a/src/system/systemImpl.cpp b/src/system/systemImpl.cpp
+index c3e845a..85a3d21 100644
+--- a/src/system/systemImpl.cpp
++++ b/src/system/systemImpl.cpp
+@@ -75,6 +75,8 @@ std::string systemImpl::getUserName() {
+     // There is no portable way to retrieve the device owner's name on
+     // Android, so return a stable placeholder instead.
+     return std::string("Android");
++#elif defined(MKXPZ_BUILD_IOS)
++    return std::string("iPhone");
+ #else
+     char ret[30];
+     char *username = getenv("USER");
