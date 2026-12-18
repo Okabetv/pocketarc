@@ -153,6 +153,16 @@
     "upToDate": "You have the latest version",
     "checkError": "Can't check right now. Try again later."
   },
+  "online": {
+    "section": "Players online",
+    "loading": "Counting players…",
+    "now_one": "player online now",
+    "now_other": "players online now",
+    "playing_one": "{{count}} is playing",
+    "playing_other": "{{count}} are playing",
+    "countMe": "Count me too",
+    "body": "The counter updates by itself. To count you, Retrodex only sends a random code, new at every start and different from the error reports one, and whether you are in a game. Nothing else."
+  },
   "guide": {
     "skip": "Skip",
     "back": "Back",

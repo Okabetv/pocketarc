@@ -1,0 +1,132 @@
+/**
+ * "Players online now" counter shown in Settings.
+ *
+ * While the app is open it tells Retrodex's Supabase project "I'm here" once
+ * a minute; when a game starts it says "in a game" (the app is paused while
+ * the game runs, so the server counts a game for up to 3 hours unless the app
+ * comes back first). The only thing sent is a random id made at each app
+ * start: it is never saved on the phone and is not the id of the error
+ * reports. Users can turn it off in Settings; the counter stays visible.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useState } from 'react';
+import { AppState, Platform } from 'react-native';
+
+import { SUPABASE_KEY, SUPABASE_URL } from './error-report';
+
+const ENABLED_KEY = 'retrodex.online.enabled';
+const BEAT_MS = 60_000;
+const REFRESH_MS = 30_000;
+
+export type OnlineCount = { online: number; playing: number };
+
+/** New at every app start, kept only in memory. */
+const sessionId = randomUuid();
+let inGame = false;
+let timer: ReturnType<typeof setInterval> | null = null;
+let last: OnlineCount | null = null;
+const listeners = new Set<(c: OnlineCount) => void>();
+
+function randomUuid(): string {
+  const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16));
+  hex[12] = '4';
+  hex[16] = ((parseInt(hex[16], 16) & 3) | 8).toString(16);
+  const h = hex.join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+export async function isOnlineEnabled(): Promise<boolean> {
+  return (await AsyncStorage.getItem(ENABLED_KEY)) !== 'false';
+}
+
+export async function setOnlineEnabled(enabled: boolean): Promise<void> {
+  await AsyncStorage.setItem(ENABLED_KEY, enabled ? 'true' : 'false');
+  if (enabled) void beat();
+  else await rpc('retrodex_bye', { session_id: sessionId });
+  void refreshOnline();
+}
+
+async function rpc(name: string, body: object): Promise<unknown> {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null; // offline: the counter just isn't updated
+  }
+}
+
+function publish(value: unknown) {
+  const v = value as Partial<OnlineCount> | null;
+  if (!v || typeof v.online !== 'number') return;
+  last = { online: v.online, playing: typeof v.playing === 'number' ? v.playing : 0 };
+  listeners.forEach((l) => l(last!));
+}
+
+async function beat(): Promise<void> {
+  if (!(await isOnlineEnabled())) return;
+  publish(await rpc('retrodex_heartbeat', { session_id: sessionId, in_game: inGame }));
+}
+
+/** Reads the counter without counting this phone. */
+export async function refreshOnline(): Promise<void> {
+  publish(await rpc('retrodex_online', {}));
+}
+
+/** Call right after a game is launched. */
+export function markInGame(): void {
+  inGame = true;
+  void beat();
+}
+
+/** Heartbeat while the app is in the foreground. Call once at start. */
+export function startOnlinePresence(): () => void {
+  if (Platform.OS === 'web') return () => {};
+  const resume = () => {
+    inGame = false;
+    void beat();
+    if (!timer) timer = setInterval(() => void beat(), BEAT_MS);
+  };
+  const pause = () => {
+    if (timer) clearInterval(timer);
+    timer = null;
+    // Left for a game: the "in a game" row stays. Left the app: say bye now.
+    if (!inGame) {
+      void isOnlineEnabled().then((on) => on && rpc('retrodex_bye', { session_id: sessionId }));
+    }
+  };
+  if (AppState.currentState === 'active') resume();
+  const sub = AppState.addEventListener('change', (state) => {
+    if (state === 'active') resume();
+    else if (state === 'background') pause();
+  });
+  return () => {
+    sub.remove();
+    if (timer) clearInterval(timer);
+    timer = null;
+  };
+}
+
+/** Live counter for the Settings screen (null until the first answer). */
+export function useOnlineCount(): OnlineCount | null {
+  const [count, setCount] = useState<OnlineCount | null>(last);
+  useEffect(() => {
+    listeners.add(setCount);
+    void refreshOnline();
+    const id = setInterval(() => void refreshOnline(), REFRESH_MS);
+    return () => {
+      listeners.delete(setCount);
+      clearInterval(id);
+    };
+  }, []);
+  return count;
+}

@@ -24,10 +24,11 @@ import {
   type InstalledGame,
 } from '../../modules/retrodex-engine';
 
-// Public by design: it can only call retrodex_report(), which adds a row.
+// Public by design: it can only call retrodex_report(), which adds a row,
+// and the online counter functions (online-players.ts).
 // Reading reports needs the project's secret key (never in the app).
-const SUPABASE_URL = 'https://ycwtscqmegwdqnyuhpvk.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_EEne7_2f4HuOAM813AmDdA_LvNPrCsx';
+export const SUPABASE_URL = 'https://ycwtscqmegwdqnyuhpvk.supabase.co';
+export const SUPABASE_KEY = 'sb_publishable_EEne7_2f4HuOAM813AmDdA_LvNPrCsx';
 
 const INSTALL_ID_KEY = 'retrodex.installId';
 const ENABLED_KEY = 'retrodex.errorReports.enabled';

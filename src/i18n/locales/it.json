@@ -153,6 +153,16 @@
     "upToDate": "Hai l'ultima versione",
     "checkError": "Impossibile controllare adesso. Riprova più tardi."
   },
+  "online": {
+    "section": "Giocatori online",
+    "loading": "Conto i giocatori…",
+    "now_one": "giocatore online ora",
+    "now_other": "giocatori online ora",
+    "playing_one": "{{count}} sta giocando",
+    "playing_other": "{{count}} stanno giocando",
+    "countMe": "Conta anche me",
+    "body": "Il contatore si aggiorna da solo. Per essere contato Retrodex invia solo un codice casuale, nuovo a ogni avvio e diverso da quello dei rapporti di errore, e se sei in un gioco. Nient'altro."
+  },
   "guide": {
     "skip": "Salta",
     "back": "Indietro",
