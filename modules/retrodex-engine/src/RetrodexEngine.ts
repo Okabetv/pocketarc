@@ -35,7 +35,54 @@ export type GameArchive = {
   size: number;
 };
 
-export type ExtractProgress = { path: string; done: number; total: number };
+export type ExtractProgress = {
+  path: string;
+  done: number;
+  total: number;
+  /** While a picked zip is made ready: "download" (copy from a cloud) or "unpack" (zip inside the zip). */
+  phase?: 'download' | 'unpack';
+};
+
+/** What prepareZip did to a picked zip. */
+export type PreparedZip = {
+  /** Name of the zip found inside the picked one (null if none). */
+  inner: string | null;
+  /** Size in bytes of the zip that will be read. */
+  size: number;
+  /** True when the file was copied to the phone from a cloud (Drive, OneDrive…). */
+  copied: boolean;
+};
+
+/** Install state of a Google Play update. */
+export type PlayInstallStatus =
+  | 'idle'
+  | 'pending'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'installed'
+  | 'failed'
+  | 'canceled';
+
+/** What Google Play says about a newer Retrodex (Play build only). */
+export type PlayUpdateInfo = {
+  availability: 'available' | 'inProgress' | 'none';
+  versionCode: number;
+  /** Days since Play first saw the update on this phone; null when unknown. */
+  stalenessDays: number | null;
+  flexibleAllowed: boolean;
+  immediateAllowed: boolean;
+  status: PlayInstallStatus;
+  downloaded: number;
+  total: number;
+};
+
+export type PlayUpdateState = {
+  status: PlayInstallStatus;
+  downloaded: number;
+  total: number;
+  error: number;
+};
 
 export type PickedZip = { uri: string; name: string; size: number };
 
@@ -50,6 +97,8 @@ export type ZipInfo = {
   language?: string | null;
   /** Patch author guessed from the archive name ("… by Name"). */
   author?: string | null;
+  /** Name of the zip found inside the picked one, when the picked zip only wrapped it. */
+  inner?: string | null;
 };
 
 type NativeEngine = {
@@ -68,6 +117,8 @@ type NativeEngine = {
   pickZip?(): Promise<PickedZip | null>;
   importZip?(uri: string, name: string, size: number): Promise<string>;
   inspectZip?(uri: string, name: string): Promise<ZipInfo>;
+  prepareZip?(uri: string, size: number, want: 'game' | 'patch'): Promise<PreparedZip>;
+  releaseZip?(uri: string): void;
   applyPatch?(uri: string, name: string, size: number, gamePath: string): Promise<number>;
   canManageSaves?(): boolean;
   exportSaves?(gamePath: string): Promise<SavesExport | null>;
@@ -77,11 +128,16 @@ type NativeEngine = {
   downloadArt?(gamePath: string, kind: 'hero' | 'grid', url: string, credit: string | null): Promise<string | null>;
   pickCover?(gamePath: string): Promise<string | null>;
   clearArt?(gamePath: string, kind: 'custom' | 'hero' | 'grid' | 'all'): Promise<void>;
+  apkUpdatesAllowed?(): boolean;
   canInstallApks?(): boolean;
   openInstallPermission?(): void;
   downloadApk?(url: string, size: number): Promise<string>;
   installApk?(path: string): void;
+  playUpdateCheck?(): Promise<PlayUpdateInfo | null>;
+  startPlayUpdate?(immediate: boolean): Promise<boolean>;
+  completePlayUpdate?(): void;
   addListener(event: 'onExtractProgress', listener: (e: ExtractProgress) => void): EventSubscription;
+  addListener(event: 'onPlayUpdate', listener: (e: PlayUpdateState) => void): EventSubscription;
 };
 
 // Optional: the module is missing on web and in builds made before phase 2.
@@ -168,10 +224,50 @@ export function canApplyPatches(): boolean {
   return !!native?.applyPatch && !!native?.inspectZip;
 }
 
-/** Reads what a picked zip contains (game, MV/MZ game, or other files such as a patch). */
-export async function inspectZip(zip: PickedZip): Promise<ZipInfo> {
+/**
+ * Reads what a picked zip contains (game, MV/MZ game, or other files such as
+ * a patch). Builds that can do it first make the zip ready: a file in a cloud
+ * (Drive, OneDrive…) is copied to the phone once, and a zip that only wraps
+ * other zips is opened to the one with the game (want "game") or the patch.
+ * Resolves with the info and the size of the zip that will really be read.
+ */
+export async function inspectZip(
+  zip: PickedZip,
+  want: 'game' | 'patch' = 'game',
+  onProgress?: (phase: 'download' | 'unpack', done: number, total: number) => void
+): Promise<ZipInfo & { size: number }> {
   if (!native?.inspectZip) throw new Error('Engine not available in this build');
-  return native.inspectZip(zip.uri, zip.name);
+  let size = zip.size;
+  if (native.prepareZip) {
+    const sub = onProgress
+      ? native.addListener('onExtractProgress', (e) => {
+          if (e.path === zip.uri && e.phase) onProgress(e.phase, e.done, e.total);
+        })
+      : null;
+    try {
+      size = (await native.prepareZip(zip.uri, zip.size, want)).size;
+    } finally {
+      sub?.remove();
+    }
+  }
+  const info = await native.inspectZip(zip.uri, zip.name);
+  return { ...info, size };
+}
+
+/** Deletes the copies made on the phone for a picked zip (safe to call any time). */
+export function releaseZip(zip: PickedZip | null | undefined): void {
+  if (!zip) return;
+  try {
+    native?.releaseZip?.(zip.uri);
+  } catch {
+    // Only a cache.
+  }
+}
+
+/** Where a picked zip comes from, e.g. "com.google.android.apps.docs.storage" (for error reports). */
+export function zipSource(zip: PickedZip | null | undefined): string | undefined {
+  const m = zip?.uri.match(/^([a-z]+):\/\/([^/]*)/i);
+  return m ? (m[1] === 'content' ? m[2] : m[1]) : undefined;
 }
 
 /**
@@ -329,6 +425,19 @@ export function saveErrorReport(report: Record<string, unknown>): void {
 
 // --- App updates (new APKs from GitHub Releases) --------------------------
 
+/**
+ * False in the Google Play build, which is updated by the Play Store only
+ * (Play forbids apps that update themselves). Builds before 0.2.12 lack the
+ * check and are all GitHub builds.
+ */
+export function apkUpdatesAllowed(): boolean {
+  try {
+    return native?.apkUpdatesAllowed ? native.apkUpdatesAllowed() : true;
+  } catch {
+    return true;
+  }
+}
+
 /** True when this build can download and install a new APK by itself (0.2.8 and later). */
 export function canInstallApkUpdates(): boolean {
   return !!native?.downloadApk && !!native?.installApk;
@@ -371,4 +480,37 @@ export async function downloadApk(
 export function installApk(path: string): void {
   if (!native?.installApk) throw new Error('APK updates not available in this build');
   native.installApk(path);
+}
+
+/** True when this build can update itself through Google Play (0.2.15 and later). */
+export function canUsePlayUpdates(): boolean {
+  return !!native?.playUpdateCheck && !!native?.startPlayUpdate && !!native?.completePlayUpdate;
+}
+
+/** Asks Google Play about a newer version; null when not installed from Play. */
+export async function playUpdateCheck(): Promise<PlayUpdateInfo | null> {
+  if (!native?.playUpdateCheck) return null;
+  return native.playUpdateCheck();
+}
+
+/**
+ * Opens Google's update screen (flexible: small dialog and download in the
+ * background; immediate: full screen). Resolves with true when accepted.
+ */
+export async function startPlayUpdate(
+  immediate: boolean,
+  onState?: (e: PlayUpdateState) => void
+): Promise<boolean> {
+  if (!native?.startPlayUpdate) throw new Error('Play updates not available in this build');
+  if (onState) {
+    playStateSub?.remove();
+    playStateSub = native.addListener('onPlayUpdate', onState);
+  }
+  return native.startPlayUpdate(immediate);
+}
+let playStateSub: EventSubscription | null = null;
+
+/** Installs a downloaded Play update; the app restarts. */
+export function completePlayUpdate(): void {
+  native?.completePlayUpdate?.();
 }

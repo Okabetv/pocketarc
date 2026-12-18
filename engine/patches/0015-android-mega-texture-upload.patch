@@ -1,0 +1,44 @@
+diff --git a/src/display/gl/gl-fun.cpp b/src/display/gl/gl-fun.cpp
+index 3dd776b..f6c10e0 100644
+--- a/src/display/gl/gl-fun.cpp
++++ b/src/display/gl/gl-fun.cpp
+@@ -201,6 +201,17 @@ void initGLFunctions()
+     /* Misc caps */
+     if (!gles || glMajor >= 3 || HAVE_EXT(EXT_unpack_subimage))
+         gl.unpack_subimage = true;
++
++#ifdef __ANDROID__
++    /* Retrodex: images taller than GL_MAX_TEXTURE_SIZE (e.g. Opalo's
++     * tilesets, up to 42000 px) are kept in memory and uploaded in parts.
++     * With unpack_subimage those uploads rely on GL_UNPACK_ROW_LENGTH /
++     * SKIP_PIXELS / SKIP_ROWS, which some phone drivers get wrong (Samsung
++     * A53, Mali: the map stays black, only the characters show). Without
++     * it, mkxp-z copies each part to a contiguous buffer first (the same
++     * path used on OpenGL ES 2), which works on every driver. */
++    gl.unpack_subimage = false;
++#endif
+     
+     if (!gles || glMajor >= 3 || HAVE_EXT(OES_texture_npot))
+         gl.npot_repeat = true;
+diff --git a/src/display/gl/gl-meta.cpp b/src/display/gl/gl-meta.cpp
+index 22f4fa5..4e58029 100644
+--- a/src/display/gl/gl-meta.cpp
++++ b/src/display/gl/gl-meta.cpp
+@@ -39,6 +39,17 @@ void subRectImageUpload(GLint srcW, GLint srcX, GLint srcY,
+                         GLint dstX, GLint dstY, GLsizei dstW, GLsizei dstH,
+                         SDL_Surface *src, GLenum format)
+ {
++	/* Retrodex: whole rows (e.g. a 256 px wide tileset sliced into
++	 * columns): upload straight from the first row, no unpack state and
++	 * no copy needed. */
++	if (srcX == 0 && dstW == srcW && src->w == srcW &&
++	    src->pitch == srcW * src->format->BytesPerPixel)
++	{
++		TEX::uploadSubImage(dstX, dstY, dstW, dstH,
++		                    (uint8_t *)src->pixels + (size_t)srcY * src->pitch, format);
++		return;
++	}
++
+ 	if (gl.unpack_subimage)
+ 	{
+ 		gl.PixelStorei(GL_UNPACK_ROW_LENGTH, srcW);

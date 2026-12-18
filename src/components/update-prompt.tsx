@@ -1,6 +1,6 @@
 import * as Updates from 'expo-updates';
 import { useTranslation } from 'react-i18next';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { canInstallApkUpdates } from '../../modules/retrodex-engine';
 
@@ -11,12 +11,15 @@ import {
   allowInstalls,
   dismiss,
   installApkUpdate,
+  installPlayUpdate,
   isDismissed,
   restartOnUpdate,
   updateKey,
   useAppUpdates,
   type ApkDownload,
   type ApkRelease,
+  type PlayDownload,
+  type PlayUpdate,
 } from '@/lib/app-updates';
 
 /**
@@ -24,7 +27,7 @@ import {
  * ready: a new APK to install, or an EAS Update to apply with a restart.
  */
 export function UpdatePrompt() {
-  const { apk, apkDownload, loaded } = useAppUpdates();
+  const { apk, apkDownload, play, playDownload, loaded } = useAppUpdates();
   const { isUpdatePending, downloadedUpdate } = Updates.useUpdates();
   if (!loaded) return null;
 
@@ -35,7 +38,22 @@ export function UpdatePrompt() {
     if (isDismissed(key) && !busy) return null;
     return (
       <PromptFrame onClose={() => !busy && dismiss(key)}>
-        <ApkBody apk={apk} download={apkDownload} onLater={() => dismiss(key)} />
+        <ApkBody apk={apk} download={apkDownload} onLater={() => dismiss(key)} scrollNotes />
+      </PromptFrame>
+    );
+  }
+
+  // Play build: a new version on Google Play.
+  if (play) {
+    // Play downloads it in the background; Settings shows the progress.
+    if (playDownload.phase === 'downloading') return null;
+    // "Later" on the offer does not hide "Restart and install" once it is downloaded.
+    const ready = playDownload.phase === 'downloaded';
+    const key = updateKey('play', ready ? `${play.version}:ready` : play.version);
+    if (isDismissed(key)) return null;
+    return (
+      <PromptFrame onClose={() => dismiss(key)}>
+        <PlayBody play={play} download={playDownload} onLater={() => dismiss(key)} />
       </PromptFrame>
     );
   }
@@ -66,10 +84,66 @@ function OtaBody({ onLater }: { onLater: () => void }) {
   );
 }
 
-/** Content for a new APK, also used in Settings. */
-export function ApkBody(props: { apk: ApkRelease; download: ApkDownload; onLater?: () => void }) {
+/** Content for a new version on Google Play, also used in Settings. */
+export function PlayBody(props: { play: PlayUpdate; download: PlayDownload; onLater?: () => void }) {
   const { t } = useTranslation();
-  const { apk, download, onLater } = props;
+  const { play, download, onLater } = props;
+  if (download.phase === 'downloaded') {
+    return (
+      <>
+        <Text style={styles.title}>{t('updates.playDownloadedTitle')}</Text>
+        <Text style={styles.body}>{t('updates.playDownloadedBody')}</Text>
+        <View style={styles.buttons}>
+          <Button label={t('updates.restartInstall')} onPress={() => void installPlayUpdate()} />
+          {onLater && <Button label={t('updates.later')} variant="secondary" onPress={onLater} />}
+        </View>
+      </>
+    );
+  }
+  return (
+    <>
+      <Text style={styles.title}>{t('updates.apkTitle', { version: play.version })}</Text>
+      {download.phase === 'downloading' ? (
+        <View style={styles.progress}>
+          <ProgressBar percent={download.percent} />
+          <Text style={styles.hint}>{t('updates.playDownloading', { percent: download.percent })}</Text>
+        </View>
+      ) : (
+        <>
+          <Text style={styles.hint}>
+            {download.phase === 'error'
+              ? t('updates.playError')
+              : play.immediate
+                ? t('updates.playHintImmediate')
+                : t('updates.playHint')}
+          </Text>
+          <View style={styles.buttons}>
+            <Button label={t('updates.playUpdate')} onPress={() => void installPlayUpdate()} />
+            {onLater && <Button label={t('updates.later')} variant="secondary" onPress={onLater} />}
+          </View>
+        </>
+      )}
+    </>
+  );
+}
+
+/** Content for a new APK, also used in Settings. */
+export function ApkBody(props: {
+  apk: ApkRelease;
+  download: ApkDownload;
+  onLater?: () => void;
+  /** In the popup: long notes scroll, so the buttons always stay on screen. */
+  scrollNotes?: boolean;
+}) {
+  const { t } = useTranslation();
+  const { height } = useWindowDimensions();
+  const { apk, download, onLater, scrollNotes } = props;
+  const noteRows = apk.notes.map((n) => (
+    <View key={n} style={styles.noteRow}>
+      <View style={styles.bullet} />
+      <Text style={styles.note}>{n}</Text>
+    </View>
+  ));
   const mb = Math.max(1, Math.round(apk.size / (1024 * 1024)));
   return (
     <>
@@ -77,12 +151,16 @@ export function ApkBody(props: { apk: ApkRelease; download: ApkDownload; onLater
       {apk.notes.length > 0 && (
         <View style={styles.notes}>
           <Text style={styles.notesTitle}>{t('updates.whatsNew')}</Text>
-          {apk.notes.map((n) => (
-            <View key={n} style={styles.noteRow}>
-              <View style={styles.bullet} />
-              <Text style={styles.note}>{n}</Text>
-            </View>
-          ))}
+          {scrollNotes ? (
+            <ScrollView
+              style={{ maxHeight: Math.round(height * 0.3) }}
+              contentContainerStyle={styles.noteList}
+              persistentScrollbar>
+              {noteRows}
+            </ScrollView>
+          ) : (
+            noteRows
+          )}
         </View>
       )}
       {download.phase === 'downloading' ? (
@@ -187,6 +265,7 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   notesTitle: { color: Colors.accent, fontFamily: Fonts.labelBold, fontSize: 13, textTransform: 'uppercase' },
+  noteList: { gap: Spacing.sm },
   noteRow: { flexDirection: 'row', gap: Spacing.sm, alignItems: 'flex-start' },
   bullet: { width: 6, height: 6, backgroundColor: Colors.primary, marginTop: 7 },
   note: { flex: 1, color: Colors.text, fontSize: 14, lineHeight: 20 },

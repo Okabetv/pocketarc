@@ -9,10 +9,12 @@ import { useEffect } from 'react';
 
 import AppTabs from '@/components/app-tabs';
 import { UpdatePrompt } from '@/components/update-prompt';
+import { WelcomeGuide } from '@/components/welcome-guide';
 import { Colors } from '@/constants/theme';
 import { LanguageProvider } from '@/i18n/language-context';
 import { startUpdateChecks } from '@/lib/app-updates';
 import { startErrorReporting } from '@/lib/error-report';
+import { startOnlinePresence } from '@/lib/online-players';
 
 const theme = {
   ...DarkTheme,
@@ -35,6 +37,8 @@ export default function RootLayout() {
   useEffect(() => startErrorReporting(), []);
   // New APK on GitHub Releases or EAS Update ready: popup (and Settings).
   useEffect(() => startUpdateChecks(), []);
+  // "Players online now" counter in Settings.
+  useEffect(() => startOnlinePresence(), []);
 
   const [loaded, error] = useFonts({
     PressStart2P_400Regular,
@@ -49,6 +53,7 @@ export default function RootLayout() {
         <StatusBar style="light" />
         <AppTabs />
         <UpdatePrompt />
+        <WelcomeGuide />
       </ThemeProvider>
     </LanguageProvider>
   );

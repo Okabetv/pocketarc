@@ -14,7 +14,7 @@ version = '0.1.0'
 // To test a local build instead, put the .so files in
 // src/main/jniLibs/arm64-v8a/ (that folder wins when present).
 // ---------------------------------------------------------------------------
-def engineTag = 'engine-0.1.14'
+def engineTag = 'engine-0.1.16'
 def engineAsset = 'engine-jnilibs-arm64-v8a.tar.gz'
 def engineUrl = "https://github.com/nelloascioneweb/retrodex/releases/download/${engineTag}/${engineAsset}"
 def localJniLibs = file('src/main/jniLibs')
@@ -92,4 +92,6 @@ android {
 dependencies {
   // Scalable dp units used by the on-screen gamepad layout.
   implementation 'com.intuit.sdp:sdp-android:1.1.0'
+  // Google Play in-app updates (PlayUpdater.kt), used by the Play build only.
+  implementation 'com.google.android.play:app-update:2.1.0'
 }

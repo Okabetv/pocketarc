@@ -20,6 +20,7 @@ import {
   launchGame,
   listArchives,
   inspectZip,
+  releaseZip,
   listGames,
   pickCover,
   pickZip,
@@ -55,6 +56,7 @@ import {
   playTime,
   type PlayHistory,
 } from '@/lib/play-history';
+import { markInGame } from '@/lib/online-players';
 
 export default function LibraryScreen() {
   const { t, i18n } = useTranslation();
@@ -117,6 +119,7 @@ export default function LibraryScreen() {
   const play = (game: InstalledGame) => {
     try {
       launchGame(game.path, i18n.language);
+      markInGame();
       session.current = startSession(game.path);
       markPlayed(game.path, session.current.start).then(setHistory);
     } catch (e) {
@@ -193,7 +196,12 @@ export default function LibraryScreen() {
     try {
       const zip = await pickZip();
       if (!zip) return;
-      const info = await inspectZip(zip);
+      let info;
+      try {
+        info = await inspectZip(zip, 'patch');
+      } finally {
+        releaseZip(zip);
+      }
       await setPatchInfo(game.path, zip.name, info.language ?? null, info.author ?? null);
       setGames(listGames());
       Alert.alert(

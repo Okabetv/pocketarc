@@ -12,6 +12,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
+import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -43,6 +44,11 @@ public class SideMenu
         void onExportSaves();
     }
 
+    public interface OnReportProblemListener
+    {
+        void onReportProblem();
+    }
+
     public interface OnFpsOverlayToggleListener
     {
         void onFpsOverlayToggle(boolean enabled);
@@ -52,7 +58,9 @@ public class SideMenu
     private final ViewGroup mRoot;
 
     private View mScrim;
-    private LinearLayout mPanel;
+    // The sliding panel (scrolls when the buttons don't fit, e.g. in landscape).
+    private ScrollView mPanel;
+    private LinearLayout mContent;
     private View mHandle;
     private TextView mGamePathView;
     private Switch mFpsToggle;
@@ -66,6 +74,7 @@ public class SideMenu
     private OnImportSavesListener mOnImportSavesListener = () -> {};
     private OnExportSavesListener mOnExportSavesListener = () -> {};
     private OnFpsOverlayToggleListener mOnFpsOverlayToggleListener = enabled -> {};
+    private OnReportProblemListener mOnReportProblemListener;
 
     private boolean mOpen = false;
     private boolean mDidDrag = false;
@@ -105,6 +114,11 @@ public class SideMenu
         mOnExportSavesListener = listener;
     }
 
+    public void setOnReportProblemListener(OnReportProblemListener listener)
+    {
+        mOnReportProblemListener = listener;
+    }
+
     public void setOnFpsOverlayToggleListener(OnFpsOverlayToggleListener listener)
     {
         mOnFpsOverlayToggleListener = listener;
@@ -119,7 +133,8 @@ public class SideMenu
     public void setGamePath(String path)
     {
         if (mGamePathView != null)
-            mGamePathView.setText("Game folder:\n" + path);
+            // Only the game's folder name: the full path took half the panel.
+            mGamePathView.setText(new java.io.File(path).getName());
     }
 
     public boolean isOpen()
@@ -139,10 +154,14 @@ public class SideMenu
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // The panel itself.
-        mPanel = new LinearLayout(mContext);
-        mPanel.setOrientation(LinearLayout.VERTICAL);
+        mPanel = new ScrollView(mContext);
         mPanel.setBackgroundColor(Color.rgb(22, 22, 22));
-        mPanel.setPadding(dp(20), dp(24), dp(20), dp(24));
+        mPanel.setFillViewport(true);
+        mContent = new LinearLayout(mContext);
+        mContent.setOrientation(LinearLayout.VERTICAL);
+        mContent.setPadding(dp(20), dp(24), dp(20), dp(24));
+        mPanel.addView(mContent, new ScrollView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         RelativeLayout.LayoutParams panelLp = new RelativeLayout.LayoutParams(
             mPanelWidth, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -154,13 +173,15 @@ public class SideMenu
         title.setTextColor(Color.WHITE);
         title.setTextSize(22f);
         title.setTypeface(null, Typeface.BOLD);
-        mPanel.addView(title);
+        mContent.addView(title);
 
         mGamePathView = new TextView(mContext);
         mGamePathView.setTextColor(0xB0FFFFFF);
         mGamePathView.setTextSize(12f);
+        mGamePathView.setSingleLine(true);
+        mGamePathView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         mGamePathView.setPadding(0, dp(12), 0, 0);
-        mPanel.addView(mGamePathView);
+        mContent.addView(mGamePathView);
 
         // Retrodex: games are added from the app's Library, so this first
         // button takes the player back there instead of loading an archive.
@@ -175,7 +196,7 @@ public class SideMenu
             close();
             mOnLoadArchiveListener.onLoadArchive();
         });
-        mPanel.addView(loadArchive);
+        mContent.addView(loadArchive);
 
         Button importSaves = new Button(mContext);
         importSaves.setText(R.string.import_saves);
@@ -188,7 +209,7 @@ public class SideMenu
             close();
             mOnImportSavesListener.onImportSaves();
         });
-        mPanel.addView(importSaves);
+        mContent.addView(importSaves);
 
         Button exportSaves = new Button(mContext);
         exportSaves.setText(R.string.export_saves);
@@ -201,7 +222,23 @@ public class SideMenu
             close();
             mOnExportSavesListener.onExportSaves();
         });
-        mPanel.addView(exportSaves);
+        mContent.addView(exportSaves);
+
+        // Retrodex: for problems that are not crashes (e.g. a black map), the
+        // player sends the engine log and phone details with one tap.
+        Button reportProblem = new Button(mContext);
+        reportProblem.setText(R.string.report_problem);
+        reportProblem.setAllCaps(true);
+        LinearLayout.LayoutParams reportLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        reportLp.setMargins(0, dp(12), 0, 0);
+        reportProblem.setLayoutParams(reportLp);
+        reportProblem.setOnClickListener(v -> {
+            close();
+            if (mOnReportProblemListener != null)
+                mOnReportProblemListener.onReportProblem();
+        });
+        mContent.addView(reportProblem);
 
         mFpsToggle = new Switch(mContext);
         mFpsToggle.setText(R.string.show_fps);
@@ -212,7 +249,7 @@ public class SideMenu
         mFpsToggle.setLayoutParams(fpsLp);
         mFpsToggle.setOnCheckedChangeListener((buttonView, isChecked) ->
             mOnFpsOverlayToggleListener.onFpsOverlayToggle(isChecked));
-        mPanel.addView(mFpsToggle);
+        mContent.addView(mFpsToggle);
 
         // Grab handle: a thin strip at the left edge. Kept mostly transparent
         // and only revealed transiently so it doesn't intrude on the game.

@@ -107,8 +107,15 @@ public final class ErrorReports {
         StringBuilder sb = new StringBuilder();
         java.lang.Process p = null;
         try {
+            // The engine and app tags at any level; other tags (Android UI,
+            // vendor services) only from warnings up, so the tail keeps what
+            // matters for a game problem instead of system noise.
             p = new ProcessBuilder("logcat", "-d", "-t", "400", "-v", "time",
-                    "--pid=" + Process.myPid()).redirectErrorStream(true).start();
+                    "--pid=" + Process.myPid(),
+                    "mkxp:V", "SDL:V", "SDL/APP:V", "SDL/AUDIO:V", "openal:V",
+                    "RetrodexReports:V", "mkxp-z[Activity]:V", "ReactNativeJS:V",
+                    "AndroidRuntime:V", "libc:V", "DEBUG:V", "*:W")
+                    .redirectErrorStream(true).start();
             try (BufferedReader r = new BufferedReader(
                     new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
@@ -127,6 +134,81 @@ public final class ErrorReports {
         if (sb.length() > MAX_LOG_CHARS)
             sb.delete(0, sb.length() - MAX_LOG_CHARS);
         return sb.toString();
+    }
+
+    /**
+     * The phone's graphics driver (GL_RENDERER, vendor and version), read
+     * from a tiny offscreen OpenGL ES context of our own. The engine's own
+     * log lines about it are long gone from logcat by the time a player
+     * reports a problem. The display is never terminated: the game uses it.
+     */
+    private static String glInfo() {
+        android.opengl.EGLDisplay dpy = null;
+        android.opengl.EGLContext ctx = null;
+        android.opengl.EGLSurface surf = null;
+        try {
+            dpy = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+            int[] ver = new int[2];
+            if (!android.opengl.EGL14.eglInitialize(dpy, ver, 0, ver, 1))
+                return null;
+            int[] attrs = {
+                android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT,
+                android.opengl.EGL14.EGL_NONE };
+            android.opengl.EGLConfig[] configs = new android.opengl.EGLConfig[1];
+            int[] count = new int[1];
+            if (!android.opengl.EGL14.eglChooseConfig(dpy, attrs, 0, configs, 0, 1, count, 0) || count[0] == 0)
+                return null;
+            ctx = android.opengl.EGL14.eglCreateContext(dpy, configs[0], android.opengl.EGL14.EGL_NO_CONTEXT,
+                    new int[] { android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE }, 0);
+            surf = android.opengl.EGL14.eglCreatePbufferSurface(dpy, configs[0],
+                    new int[] { android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE }, 0);
+            if (ctx == null || ctx == android.opengl.EGL14.EGL_NO_CONTEXT || surf == null
+                    || !android.opengl.EGL14.eglMakeCurrent(dpy, surf, surf, ctx))
+                return null;
+            int[] maxTex = new int[1];
+            android.opengl.GLES20.glGetIntegerv(android.opengl.GLES20.GL_MAX_TEXTURE_SIZE, maxTex, 0);
+            return "Renderer: " + android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER)
+                    + "\nVendor: " + android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VENDOR)
+                    + "\nVersion: " + android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VERSION)
+                    + "\nMax texture size: " + maxTex[0];
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (dpy != null) {
+                android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE,
+                        android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+                if (surf != null && surf != android.opengl.EGL14.EGL_NO_SURFACE)
+                    android.opengl.EGL14.eglDestroySurface(dpy, surf);
+                if (ctx != null && ctx != android.opengl.EGL14.EGL_NO_CONTEXT)
+                    android.opengl.EGL14.eglDestroyContext(dpy, ctx);
+            }
+        }
+    }
+
+    /**
+     * A problem the player reports from the in-game menu (something wrong
+     * that is not a crash, e.g. a black map): engine log, graphics driver and
+     * game, sent like the other reports.
+     */
+    public static void saveUserReport(Context ctx, String gamePath) {
+        try {
+            JSONObject r = new JSONObject();
+            r.put("kind", "user_report");
+            r.put("message", "Problem reported by the player");
+            r.put("game_path", gamePath);
+            r.put("log_tail", logTail());
+            JSONObject extra = new JSONObject();
+            String gl = glInfo();
+            if (gl != null)
+                extra.put("gl", gl);
+            extra.put("hardware", Build.HARDWARE);
+            extra.put("soc", Build.VERSION.SDK_INT >= 31 ? Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL : Build.BOARD);
+            r.put("extra", extra);
+            save(ctx, r);
+        } catch (Exception e) {
+            Log.w(TAG, "cannot save user report", e);
+        }
     }
 
     /** An error dialog of the engine (mkxp-z shows Ruby exceptions this way). */
@@ -197,6 +279,11 @@ public final class ErrorReports {
             case ApplicationExitInfo.REASON_ANR:
             case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE:
                 return true;
+            case ApplicationExitInfo.REASON_EXIT_SELF:
+                // The engine closing itself with an error code (a normal
+                // exit, e.g. back to the Library, is status 0).
+                return e.getStatus() != 0 && e.getProcessName() != null
+                        && e.getProcessName().endsWith(":engine");
             case ApplicationExitInfo.REASON_SIGNALED:
                 // SIGKILL (9) is how Android ends processes it no longer needs.
                 return e.getStatus() != 9;
@@ -226,6 +313,7 @@ public final class ErrorReports {
             case ApplicationExitInfo.REASON_ANR: return "ANR";
             case ApplicationExitInfo.REASON_SIGNALED: return "SIGNALED";
             case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "INITIALIZATION_FAILURE";
+            case ApplicationExitInfo.REASON_EXIT_SELF: return "EXIT_SELF";
             default: return "REASON_" + reason;
         }
     }
