@@ -1,6 +1,6 @@
 # Retrodex – Privacy Policy
 
-_Last updated: 18 December 2026_ · [Italiano più sotto](#informativa-sulla-privacy-italiano)
+_Last updated: 18 December 2026 (data deletion and retention)_ · [Italiano più sotto](#informativa-sulla-privacy-italiano)
 
 Retrodex is a free, open-source app (GPL v3) for playing games made with
 RPG Maker XP that you already own. It is developed by niohammer as a hobby
@@ -64,9 +64,19 @@ data from them.
 
 ## Deleting your data
 
-Error reports are deleted as soon as they are no longer needed. To have your
-reports deleted, or for any question, write to the developer e-mail shown on the
-Google Play page of Retrodex, or open an issue on
+Retrodex (on Google Play: "Retrodex: Retro RPG Player") has no accounts. The only
+data kept on our side are the error reports described above.
+
+- **Automatic deletion**: every error report is deleted automatically 90 days
+  after it is received.
+- **Stop sending reports**: turn off **Settings → Error reports** in the app.
+  Nothing more is sent from that moment.
+- **Ask to delete your reports now**: write to the developer e-mail shown on the
+  Google Play page of Retrodex, with your phone model and the approximate date of
+  the problem. All matching error reports are deleted within 30 days and we
+  confirm by e-mail. No other data about you is kept, so nothing else is retained.
+
+For any other question, write to the same e-mail or open an issue on
 [GitHub](https://github.com/nelloascioneweb/retrodex/issues).
 
 ## Changes
@@ -143,10 +153,21 @@ Retrodex non è rivolta ai minori di 13 anni e non raccoglie consapevolmente i l
 
 ## Cancellazione dei dati
 
-I rapporti di errore vengono cancellati appena non servono più. Per farli
-cancellare, o per qualsiasi domanda, scrivi all'e-mail dello sviluppatore
-indicata nella pagina Google Play di Retrodex, oppure apri una segnalazione su
-[GitHub](https://github.com/nelloascioneweb/retrodex/issues).
+Retrodex (sul Google Play: "Retrodex: Retro RPG Player") non ha account. Gli unici
+dati conservati da noi sono i rapporti di errore descritti sopra.
+
+- **Cancellazione automatica**: ogni rapporto di errore viene cancellato in
+  automatico 90 giorni dopo essere stato ricevuto.
+- **Smettere di inviare rapporti**: disattiva **Impostazioni → Rapporti di errore**
+  nell'app. Da quel momento non viene più inviato nulla.
+- **Chiedere di cancellare subito i tuoi rapporti**: scrivi all'e-mail dello
+  sviluppatore indicata nella pagina Google Play di Retrodex, con il modello del
+  telefono e la data approssimativa del problema. Tutti i rapporti corrispondenti
+  vengono cancellati entro 30 giorni e te lo confermiamo per e-mail. Non
+  conserviamo altri dati su di te, quindi non resta nient'altro.
+
+Per qualsiasi altra domanda scrivi alla stessa e-mail oppure apri una
+segnalazione su [GitHub](https://github.com/nelloascioneweb/retrodex/issues).
 
 ## Modifiche
 
