@@ -19,7 +19,6 @@ import {
 } from 'react-native';
 
 import { Button } from '@/components/button';
-import { TESTED_GAMES } from '@/constants/tested-games';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 
 /**
@@ -164,7 +163,6 @@ function GuidePage({ page, active, still }: { page: Page; active: boolean; still
   if (page === 'welcome' || page === 'help') art = <LogoArt active={active && !still} />;
   else if (page === 'games') {
     art = <TrophyArt active={active && !still} />;
-    extra = <GamesList active={active} still={still} />;
   } else if (page === 'download') {
     art = <DownloadArt active={active && !still} />;
     extra = <Text style={styles.warn}>{t('guide.downloadWarn')}</Text>;
@@ -339,63 +337,6 @@ function PadArt({ active }: { active: boolean }) {
   );
 }
 
-/** The tested games, ticking in one after the other. */
-function GamesList({ active, still }: { active: boolean; still: boolean }) {
-  const { t } = useTranslation();
-  const [shown] = useState(() => TESTED_GAMES.map(() => new Animated.Value(0)));
-  useEffect(() => {
-    if (!active) {
-      shown.forEach((v) => v.setValue(still ? 1 : 0));
-      return;
-    }
-    Animated.stagger(
-      still ? 0 : 140,
-      shown.map((v) => Animated.timing(v, { toValue: 1, duration: still ? 0 : 300, useNativeDriver: true })),
-    ).start();
-  }, [active, shown, still]);
-  return (
-    <View style={styles.games}>
-      {TESTED_GAMES.map((g, i) => (
-        <Animated.View
-          key={g.name}
-          style={[
-            styles.gameRow,
-            {
-              opacity: shown[i],
-              transform: [{ translateX: shown[i].interpolate({ inputRange: [0, 1], outputRange: [30, 0] }) }],
-            },
-          ]}>
-          <Text style={styles.check}>✓</Text>
-          <Text style={styles.gameName} numberOfLines={1}>
-            {g.name}
-            {g.version ? <Text style={styles.gameVersion}>{`  v${g.version}`}</Text> : null}
-          </Text>
-          {g.patch && <Text style={styles.gamePatch}>{`patch ${g.patch}`}</Text>}
-        </Animated.View>
-      ))}
-      <Text style={styles.gamesNote}>{t('guide.gamesNote')}</Text>
-    </View>
-  );
-}
-
-/** The tested games as a plain list (Settings). */
-export function TestedGamesList() {
-  return (
-    <View style={styles.games}>
-      {TESTED_GAMES.map((g) => (
-        <View key={g.name} style={styles.gameRow}>
-          <Text style={styles.check}>✓</Text>
-          <Text style={styles.gameName} numberOfLines={1}>
-            {g.name}
-            {g.version ? <Text style={styles.gameVersion}>{`  v${g.version}`}</Text> : null}
-          </Text>
-          {g.patch && <Text style={styles.gamePatch}>{`patch ${g.patch}`}</Text>}
-        </View>
-      ))}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.background, paddingTop: 44, paddingBottom: 24 },
   top: {
@@ -534,30 +475,4 @@ const styles = StyleSheet.create({
   },
   padGlow: { backgroundColor: Colors.accent, borderRadius: 19 },
   padKeyText: { color: Colors.text, fontFamily: Fonts.title, fontSize: 10, marginLeft: 2 },
-  games: { gap: 6 },
-  gameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.sm,
-    paddingVertical: Spacing.sm,
-    paddingHorizontal: Spacing.sm + 2,
-  },
-  check: { color: Colors.accent, fontSize: 16, fontWeight: '700' },
-  gameName: { color: Colors.text, fontFamily: Fonts.labelBold, fontSize: 15, flex: 1 },
-  gameVersion: { color: Colors.textMuted, fontFamily: Fonts.label, fontSize: 12 },
-  gamePatch: {
-    color: Colors.silhouette,
-    backgroundColor: Colors.accent,
-    fontFamily: Fonts.labelBold,
-    fontSize: 11,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  gamesNote: { color: Colors.textMuted, fontSize: 14, lineHeight: 20, marginTop: 4 },
 });

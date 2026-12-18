@@ -129,8 +129,7 @@
     "creditsEnd": "MORE COMING SOON",
     "expert": "For experts",
     "help": "Guide",
-    "openGuide": "See the guide again",
-    "testedGames": "Tested games"
+    "openGuide": "See the guide again"
   },
   "updates": {
     "section": "Updates",
@@ -161,9 +160,8 @@
     "start": "Let's go!",
     "welcomeTitle": "Welcome to Retrodex",
     "welcomeBody": "Retrodex lets you play RPG Maker fan games on your phone, translation patches included. Here is everything in one minute.",
-    "gamesTitle": "First: is your game here?",
-    "gamesBody": "We tested these games from start to finish and they work. Check that yours is on the list.",
-    "gamesNote": "Other RPG Maker XP games may work, but we haven't tested them yet. The list is also in Settings.",
+    "gamesTitle": "First: is the game supported?",
+    "gamesBody": "Before downloading a game, make sure it's supported: Retrodex works with fan games made with RPG Maker XP.",
     "downloadTitle": "1. Download the zip",
     "downloadBody": "Download the game as a .zip file to your phone, and the translation patch too if there is one. Leave them in the Downloads folder: no need to extract them, Retrodex does it.",
     "downloadWarn": "Download it first! A zip opened straight from Drive, Discord or WhatsApp is very slow or won't open.",

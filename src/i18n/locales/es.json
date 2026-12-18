@@ -132,8 +132,7 @@
     "creditsEnd": "PRÓXIMAMENTE MÁS NOVEDADES",
     "expert": "Para expertos",
     "help": "Guía",
-    "openGuide": "Ver la guía otra vez",
-    "testedGames": "Juegos probados"
+    "openGuide": "Ver la guía otra vez"
   },
   "updates": {
     "section": "Actualizaciones",
@@ -164,9 +163,8 @@
     "start": "¡Vamos!",
     "welcomeTitle": "Bienvenido a Retrodex",
     "welcomeBody": "Con Retrodex juegas en el móvil a los fan games hechos con RPG Maker, también con parches de traducción. Te lo explico todo en un minuto.",
-    "gamesTitle": "Primero: ¿está tu juego?",
-    "gamesBody": "Hemos probado estos juegos de principio a fin y funcionan. Comprueba que el tuyo esté en la lista.",
-    "gamesNote": "Otros juegos de RPG Maker XP pueden funcionar, pero aún no los hemos probado. La lista también está en Ajustes.",
+    "gamesTitle": "Primero: ¿el juego es compatible?",
+    "gamesBody": "Antes de descargar un juego, asegúrate de que sea compatible: Retrodex funciona con los fan games hechos con RPG Maker XP.",
     "downloadTitle": "1. Descarga el zip",
     "downloadBody": "Descarga el juego como archivo .zip en el móvil, y también el parche de traducción si lo hay. Déjalos en la carpeta Descargas: no hace falta descomprimirlos, lo hace Retrodex.",
     "downloadWarn": "¡Descárgalo primero! Un zip abierto directamente desde Drive, Discord o WhatsApp va muy lento o no se abre.",
