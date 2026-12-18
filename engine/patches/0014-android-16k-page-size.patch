@@ -1,0 +1,74 @@
+diff --git a/android/deps/Makefile b/android/deps/Makefile
+index ff36c8c..3103552 100644
+--- a/android/deps/Makefile
++++ b/android/deps/Makefile
+@@ -95,7 +95,11 @@ endif
+ # using SDL2's CMake/pkg-config imported target (e.g. the sdl_ttf fork's
+ # Android branch, which links SDL2 by bare name and never adds its include dir).
+ CFLAGS  := -O2 $(CROSSFLAGS) -fPIC --sysroot=$(TOOLCHAIN)/sysroot -I$(TOOLCHAIN)/sysroot/usr/include -I$(INCDIR) -I$(INCDIR)/SDL2
+-LDFLAGS := -L$(LIBDIR) -lm -lz
++# Retrodex: Google Play requires 16 KB-aligned native libraries (Android 15+
++# devices with 16 KB memory pages). NDK r27 still links with 4 KB pages by
++# default, so ask the linker for 16 KB everywhere (works on 4 KB devices too).
++PAGE_SIZE_LDFLAGS := -Wl,-z,max-page-size=16384
++LDFLAGS := -L$(LIBDIR) -lm -lz $(PAGE_SIZE_LDFLAGS)
+ 
+ # Meson cross file for the current ABI (used by pixman, which ships Meson).
+ TOP_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
+@@ -304,7 +308,7 @@ $(LIBDIR)/libssl.so: openssl/Makefile
+ 
+ openssl/Makefile: openssl/Configure
+ 	cd openssl && CFLAGS="-Wno-macro-redefined" ./Configure $(OPENSSL_TARGET) \
+-		shared -D__ANDROID_API__=$(API) \
++		shared -D__ANDROID_API__=$(API) $(PAGE_SIZE_LDFLAGS) \
+ 		--prefix="$(BUILD_PREFIX)" --openssldir="$(BUILD_PREFIX)"
+ 
+ # ---------------------------------------------------------------------------
+@@ -314,7 +318,7 @@ openssl/Makefile: openssl/Configure
+ # across ABIs / prior host builds, so always distclean before reconfiguring.
+ $(LIBDIR)/libruby.so.3.1: ruby/configure $(LIBDIR)/libssl.so
+ 	cd ruby && ($(MAKE) distclean 2>/dev/null || true) && \
+-	DLDFLAGS="-Wl,-soname,libruby.so" $(CONFIGURE) $(RUBY_CONFIGURE_ARGS) && \
++	DLDFLAGS="-Wl,-soname,libruby.so $(PAGE_SIZE_LDFLAGS)" $(CONFIGURE) $(RUBY_CONFIGURE_ARGS) && \
+ 	$(MAKE) -j$(NPROC) && $(MAKE) install
+ 	# We build libruby with "-Wl,-soname,libruby.so" so that both
+ 	# System.loadLibrary("ruby") and libmkxp-z.so's DT_NEEDED agree on a single
+diff --git a/android/meson-arm64-v8a.txt b/android/meson-arm64-v8a.txt
+index 18b1b05..611f8bb 100644
+--- a/android/meson-arm64-v8a.txt
++++ b/android/meson-arm64-v8a.txt
+@@ -10,3 +10,8 @@ system = 'android'
+ cpu_family = 'aarch64'
+ cpu = 'armv8-a'
+ endian = 'little'
++
++[built-in options]
++# Retrodex: 16 KB-aligned libraries for Google Play (see deps/Makefile).
++c_link_args = ['-Wl,-z,max-page-size=16384']
++cpp_link_args = ['-Wl,-z,max-page-size=16384']
+diff --git a/android/meson-armeabi-v7a.txt b/android/meson-armeabi-v7a.txt
+index 72eb329..6f1f2e7 100644
+--- a/android/meson-armeabi-v7a.txt
++++ b/android/meson-armeabi-v7a.txt
+@@ -10,3 +10,8 @@ system = 'android'
+ cpu_family = 'arm'
+ cpu = 'cortex-a7'
+ endian = 'little'
++
++[built-in options]
++# Retrodex: 16 KB-aligned libraries for Google Play (see deps/Makefile).
++c_link_args = ['-Wl,-z,max-page-size=16384']
++cpp_link_args = ['-Wl,-z,max-page-size=16384']
+diff --git a/android/meson-x86_64.txt b/android/meson-x86_64.txt
+index e18a039..c0948c3 100644
+--- a/android/meson-x86_64.txt
++++ b/android/meson-x86_64.txt
+@@ -10,3 +10,8 @@ system = 'android'
+ cpu_family = 'x86_64'
+ cpu = 'x86_64'
+ endian = 'little'
++
++[built-in options]
++# Retrodex: 16 KB-aligned libraries for Google Play (see deps/Makefile).
++c_link_args = ['-Wl,-z,max-page-size=16384']
++cpp_link_args = ['-Wl,-z,max-page-size=16384']
