@@ -154,7 +154,9 @@ export default function SettingsScreen() {
 /** "Players online now": live counter for everyone + "count me too" switch. */
 function OnlineCard() {
   const { t } = useTranslation();
-  const count = useOnlineCount();
+  const state = useOnlineCount();
+  const offline = state === 'offline';
+  const count = offline ? null : state;
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [blink] = useState(() => new Animated.Value(1));
 
@@ -182,8 +184,12 @@ function OnlineCard() {
         <View style={styles.onlineTop}>
           <Animated.View style={[styles.onlineDot, { opacity: count ? blink : 0.25 }]} />
           <Text style={styles.onlineNumber}>{count ? count.online : '–'}</Text>
-          <Text style={styles.onlineLabel}>
-            {count ? t('online.now', { count: count.online }) : t('online.loading')}
+          <Text style={[styles.onlineLabel, offline && styles.onlineOffline]}>
+            {count
+              ? t('online.now', { count: count.online })
+              : offline
+                ? t('online.offline')
+                : t('online.loading')}
           </Text>
         </View>
         {count !== null && count.online > 0 && (
@@ -369,6 +375,7 @@ const styles = StyleSheet.create({
     textShadowRadius: 0,
   },
   onlineLabel: { color: Colors.accent, fontFamily: Fonts.labelBold, fontSize: 15, flexShrink: 1 },
+  onlineOffline: { color: Colors.textSecondary },
   onlinePlaying: { color: Colors.textSecondary, fontFamily: Fonts.label, fontSize: 14 },
   onlineSwitch: { paddingTop: Spacing.sm },
   onlineSwitchLabel: { flexShrink: 1, paddingRight: Spacing.sm },

@@ -159,6 +159,7 @@
   "online": {
     "section": "Jugadores en línea",
     "loading": "Contando jugadores…",
+    "offline": "Contador no disponible sin conexión",
     "now_one": "jugador en línea ahora",
     "now_other": "jugadores en línea ahora",
     "playing_one": "{{count}} está jugando",

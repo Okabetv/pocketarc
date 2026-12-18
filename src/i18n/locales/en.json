@@ -156,6 +156,7 @@
   "online": {
     "section": "Players online",
     "loading": "Counting players…",
+    "offline": "Counter not available offline",
     "now_one": "player online now",
     "now_other": "players online now",
     "playing_one": "{{count}} is playing",
