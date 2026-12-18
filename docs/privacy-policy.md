@@ -1,6 +1,6 @@
 # Retrodex – Privacy Policy
 
-_Last updated: 18 December 2026 (data deletion and retention)_ · [Italiano più sotto](#informativa-sulla-privacy-italiano)
+_Last updated: 18 December 2026 (players online counter)_ · [Italiano più sotto](#informativa-sulla-privacy-italiano)
 
 Retrodex is a free, open-source app (GPL v3) for playing games made with
 RPG Maker XP that you already own. It is developed by niohammer as a hobby
@@ -11,6 +11,7 @@ project. This page explains which data the app sends over the internet and why.
 - No account, no ads, no analytics, no tracking.
 - Your games, patches and saves stay on your phone. They are never uploaded.
 - The app sends only anonymous technical error reports (you can turn them off),
+  an anonymous "I'm online" signal for the players counter (you can turn it off),
   game titles to find cover art, and update checks.
 
 ## What the app sends
@@ -41,7 +42,21 @@ To show a cover for your games, Retrodex sends the **game title** to our server,
 which looks it up on [SteamGridDB](https://www.steamgriddb.com/) and returns the
 pictures. Only the title is sent. You can also pick a cover from your phone instead.
 
-### 3. App updates
+### 3. Players online counter (optional)
+
+Settings shows how many people have Retrodex open right now. While the app is
+open it sends, about once a minute, only:
+
+- a random code created each time the app starts, kept only in memory (it is
+  never saved and is different from the installation ID of error reports);
+- whether you are inside a game.
+
+Nothing else is sent: no game names, phone model or other data. The server keeps
+only that code, the "in a game" flag and the time of the last signal, and
+deletes it when you leave the app or at the latest 3 hours later. You can turn
+it off in **Settings → Players online → Count me too**; the counter stays visible.
+
+### 4. App updates
 
 Retrodex checks for small updates of the app (Expo EAS Update). The update server
 receives the app version and the platform (Android), as with any app download.
@@ -52,7 +67,7 @@ stored together with error reports.
 
 ## Permissions
 
-- **Internet**: error reports, cover art and updates.
+- **Internet**: error reports, players online counter, cover art and updates.
 - **Vibration**: feedback of the on-screen buttons.
 - Games, patches and covers are chosen by you with Android's file picker; the app
   has no access to your other files.
@@ -65,7 +80,8 @@ data from them.
 ## Deleting your data
 
 Retrodex (on Google Play: "Retrodex: Retro RPG Player") has no accounts. The only
-data kept on our side are the error reports described above.
+data kept on our side are the error reports described above and, for at most
+3 hours, the anonymous code of the players counter.
 
 - **Automatic deletion**: every error report is deleted automatically 90 days
   after it is received.
@@ -88,7 +104,7 @@ new date.
 
 # Informativa sulla privacy (italiano)
 
-_Ultimo aggiornamento: 18 dicembre 2026_
+_Ultimo aggiornamento: 18 dicembre 2026 (contatore giocatori online)_
 
 Retrodex è un'app gratuita e open source (GPL v3) per giocare ai giochi creati con
 RPG Maker XP che possiedi già. È sviluppata da niohammer come progetto amatoriale.
@@ -98,7 +114,8 @@ Questa pagina spiega quali dati l'app invia su internet e perché.
 
 - Nessun account, nessuna pubblicità, nessuna analisi statistica, nessun tracciamento.
 - Giochi, patch e salvataggi restano sul telefono e non vengono mai caricati.
-- L'app invia solo rapporti di errore tecnici anonimi (disattivabili), i titoli
+- L'app invia solo rapporti di errore tecnici anonimi (disattivabili), un segnale
+  anonimo "sono online" per il contatore dei giocatori (disattivabile), i titoli
   dei giochi per cercare le copertine e i controlli degli aggiornamenti.
 
 ## Cosa invia l'app
@@ -131,7 +148,22 @@ nostro server, che la cerca su [SteamGridDB](https://www.steamgriddb.com/) e
 restituisce le immagini. Viene inviato solo il titolo. Puoi anche scegliere una
 copertina dal telefono.
 
-### 3. Aggiornamenti
+### 3. Contatore dei giocatori online (facoltativo)
+
+Le Impostazioni mostrano quante persone hanno Retrodex aperta in questo momento.
+Mentre l'app è aperta invia, circa una volta al minuto, solo:
+
+- un codice casuale creato a ogni avvio dell'app e tenuto solo in memoria (non
+  viene mai salvato ed è diverso dal codice di installazione dei rapporti di errore);
+- se sei dentro un gioco.
+
+Non viene inviato nient'altro: niente nomi dei giochi, modello del telefono o
+altri dati. Il server conserva solo quel codice, l'indicazione "in gioco" e l'ora
+dell'ultimo segnale, e li cancella quando esci dall'app o al massimo dopo 3 ore.
+Puoi disattivarlo in **Impostazioni → Giocatori online → Conta anche me**; il
+contatore resta visibile.
+
+### 4. Aggiornamenti
 
 Retrodex controlla i piccoli aggiornamenti dell'app (Expo EAS Update). Il server
 riceve la versione dell'app e la piattaforma (Android), come per qualsiasi
@@ -142,7 +174,7 @@ viene salvato insieme ai rapporti di errore.
 
 ## Permessi
 
-- **Internet**: rapporti di errore, copertine e aggiornamenti.
+- **Internet**: rapporti di errore, contatore dei giocatori online, copertine e aggiornamenti.
 - **Vibrazione**: risposta dei tasti sullo schermo.
 - Giochi, patch e copertine li scegli tu con il selettore file di Android; l'app
   non accede agli altri tuoi file.
@@ -154,7 +186,8 @@ Retrodex non è rivolta ai minori di 13 anni e non raccoglie consapevolmente i l
 ## Cancellazione dei dati
 
 Retrodex (sul Google Play: "Retrodex: Retro RPG Player") non ha account. Gli unici
-dati conservati da noi sono i rapporti di errore descritti sopra.
+dati conservati da noi sono i rapporti di errore descritti sopra e, per al massimo
+3 ore, il codice anonimo del contatore dei giocatori.
 
 - **Cancellazione automatica**: ogni rapporto di errore viene cancellato in
   automatico 90 giorni dopo essere stato ricevuto.

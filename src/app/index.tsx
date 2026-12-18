@@ -55,6 +55,7 @@ import {
   playTime,
   type PlayHistory,
 } from '@/lib/play-history';
+import { markInGame } from '@/lib/online-players';
 
 export default function LibraryScreen() {
   const { t, i18n } = useTranslation();
@@ -117,6 +118,7 @@ export default function LibraryScreen() {
   const play = (game: InstalledGame) => {
     try {
       launchGame(game.path, i18n.language);
+      markInGame();
       session.current = startSession(game.path);
       markPlayed(game.path, session.current.start).then(setHistory);
     } catch (e) {

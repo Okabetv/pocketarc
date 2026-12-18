@@ -17,6 +17,7 @@ import { useLanguage } from '@/i18n/language-context';
 import { ApkBody } from '@/components/update-prompt';
 import { checkNow, restartOnUpdate, useAppUpdates } from '@/lib/app-updates';
 import { isReportingEnabled, setReportingEnabled } from '@/lib/error-report';
+import { isOnlineEnabled, setOnlineEnabled, useOnlineCount } from '@/lib/online-players';
 
 const SOURCE_URL = 'https://github.com/nelloascioneweb/retrodex';
 
@@ -49,6 +50,8 @@ export default function SettingsScreen() {
 
   return (
     <Screen title={t('settings.title')}>
+      <OnlineCard />
+
       <Text style={styles.section}>{t('settings.language')}</Text>
       <Card style={styles.list}>
         <Pressable
@@ -136,6 +139,61 @@ export default function SettingsScreen() {
 
       <Credits />
     </Screen>
+  );
+}
+
+/** "Players online now": live counter for everyone + "count me too" switch. */
+function OnlineCard() {
+  const { t } = useTranslation();
+  const count = useOnlineCount();
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [blink] = useState(() => new Animated.Value(1));
+
+  useEffect(() => {
+    isOnlineEnabled().then(setEnabled);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(blink, { toValue: 0.25, duration: 700, useNativeDriver: true }),
+        Animated.timing(blink, { toValue: 1, duration: 700, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [blink]);
+
+  const toggle = (value: boolean) => {
+    setEnabled(value);
+    void setOnlineEnabled(value);
+  };
+
+  return (
+    <>
+      <Text style={styles.section}>{t('online.section')}</Text>
+      <Card>
+        <View style={styles.onlineTop}>
+          <Animated.View style={[styles.onlineDot, { opacity: count ? blink : 0.25 }]} />
+          <Text style={styles.onlineNumber}>{count ? count.online : '–'}</Text>
+          <Text style={styles.onlineLabel}>
+            {count ? t('online.now', { count: count.online }) : t('online.loading')}
+          </Text>
+        </View>
+        {count !== null && count.online > 0 && (
+          <Text style={styles.onlinePlaying}>▶ {t('online.playing', { count: count.playing })}</Text>
+        )}
+        {enabled !== null && (
+          <View style={[styles.switchRow, styles.rowDivider, styles.onlineSwitch]}>
+            <Text style={[styles.rowLabel, styles.onlineSwitchLabel]}>{t('online.countMe')}</Text>
+            <Switch
+              value={enabled}
+              onValueChange={toggle}
+              trackColor={{ true: Colors.accent, false: Colors.border }}
+              thumbColor={Colors.text}
+            />
+          </View>
+        )}
+        <Text style={styles.folderBody}>{t('online.body')}</Text>
+      </Card>
+    </>
   );
 }
 
@@ -290,6 +348,21 @@ const styles = StyleSheet.create({
   },
   radioSelected: { borderColor: Colors.accent },
   radioDot: { width: 10, height: 10, backgroundColor: Colors.accent },
+  onlineTop: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  onlineDot: { width: 12, height: 12, backgroundColor: Colors.accent },
+  onlineNumber: {
+    color: Colors.text,
+    fontFamily: Fonts.title,
+    fontSize: 24,
+    lineHeight: 32,
+    textShadowColor: Colors.primaryStrong,
+    textShadowOffset: { width: 2, height: 2 },
+    textShadowRadius: 0,
+  },
+  onlineLabel: { color: Colors.accent, fontFamily: Fonts.labelBold, fontSize: 15, flexShrink: 1 },
+  onlinePlaying: { color: Colors.textSecondary, fontFamily: Fonts.label, fontSize: 14 },
+  onlineSwitch: { paddingTop: Spacing.sm },
+  onlineSwitchLabel: { flexShrink: 1, paddingRight: Spacing.sm },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   updatesBody: { paddingVertical: Spacing.md, gap: Spacing.md },
   updatesStatus: { color: Colors.accent, fontFamily: Fonts.labelBold, fontSize: 15, textAlign: 'center' },

@@ -149,5 +149,15 @@
     "checking": "Recherche…",
     "upToDate": "Tu as la dernière version",
     "checkError": "Impossible de vérifier pour l'instant. Réessaie plus tard."
+  },
+  "online": {
+    "section": "Joueurs en ligne",
+    "loading": "Comptage des joueurs…",
+    "now_one": "joueur en ligne",
+    "now_other": "joueurs en ligne",
+    "playing_one": "{{count}} joue",
+    "playing_other": "{{count}} jouent",
+    "countMe": "Me compter aussi",
+    "body": "Le compteur se met à jour tout seul. Pour vous compter, Retrodex envoie seulement un code aléatoire, nouveau à chaque démarrage et différent de celui des rapports d'erreur, et si vous êtes dans un jeu. Rien d'autre."
   }
 }
