@@ -154,7 +154,15 @@
     "checkNow": "Vérifier maintenant",
     "checking": "Recherche…",
     "upToDate": "Tu as la dernière version",
-    "checkError": "Impossible de vérifier pour l'instant. Réessaie plus tard."
+    "checkError": "Impossible de vérifier pour l'instant. Réessaie plus tard.",
+    "playHint": "Elle se télécharge depuis le Play Store pendant que vous jouez. Vos jeux et sauvegardes sont conservés.",
+    "playHintImmediate": "Votre Retrodex n'est plus à jour : mettez-le à jour depuis le Play Store pour avoir toutes les corrections. Vos jeux et sauvegardes sont conservés.",
+    "playUpdate": "Mettre à jour",
+    "playDownloading": "Le Play Store télécharge la mise à jour… {{percent}} %",
+    "playDownloadedTitle": "Mise à jour téléchargée",
+    "playDownloadedBody": "Redémarrez Retrodex pour l'installer : cela prend quelques secondes et vos jeux et sauvegardes sont conservés.",
+    "restartInstall": "Redémarrer et installer",
+    "playError": "La mise à jour a échoué. Réessayez plus tard ou mettez à jour depuis le Play Store."
   },
   "online": {
     "section": "Joueurs en ligne",

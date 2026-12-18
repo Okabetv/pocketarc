@@ -11,8 +11,11 @@
  *   installer, which always asks the user to confirm. Builds without the
  *   native download (0.2.7) open the download in the browser instead.
  *
- * The Google Play build never looks for APKs (apkUpdatesAllowed): Play
- * updates it, and it still gets EAS Updates like the GitHub build.
+ * The Google Play build never looks for APKs (apkUpdatesAllowed): it asks
+ * Google Play instead (in-app updates). Usually a "flexible" update: Play
+ * downloads it while the user plays, then "Restart and install". When the
+ * update has been waiting for IMMEDIATE_AFTER_DAYS, Google's full-screen
+ * update opens by itself. Both builds get EAS Updates.
  *
  * Shown as a popup when the app opens (UpdatePrompt) and in Settings.
  */
@@ -27,9 +30,14 @@ import {
   apkUpdatesAllowed,
   canInstallApkUpdates,
   canInstallApks,
+  canUsePlayUpdates,
+  completePlayUpdate,
   downloadApk,
   installApk,
   openInstallPermission,
+  playUpdateCheck,
+  startPlayUpdate,
+  type PlayUpdateState,
 } from '../../modules/retrodex-engine';
 import { reportError } from '@/lib/error-report';
 
@@ -42,6 +50,8 @@ const DISMISSED_KEY = 'retrodex.updates.dismissed';
 /** Automatic checks: GitHub at most every 3 hours, EAS Update every 30 minutes. */
 const APK_CHECK_EVERY = 3 * 60 * 60 * 1000;
 const OTA_CHECK_EVERY = 30 * 60 * 1000;
+/** Play build: after this many days with the update waiting, Google's full-screen update opens. */
+const IMMEDIATE_AFTER_DAYS = 7;
 /** "Later" hides the popup for the same update for a day (Settings still shows it). */
 const DISMISS_FOR = 24 * 60 * 60 * 1000;
 
@@ -57,6 +67,21 @@ export type ApkRelease = {
   page: string;
 };
 
+/** A newer version on Google Play (Play build). */
+export type PlayUpdate = {
+  version: string;
+  versionCode: number;
+  /** Google's full-screen update instead of the download in the background. */
+  immediate: boolean;
+};
+
+export type PlayDownload =
+  | { phase: 'idle' }
+  | { phase: 'downloading'; percent: number }
+  /** Downloaded by Play: "Restart and install". */
+  | { phase: 'downloaded' }
+  | { phase: 'error' };
+
 export type ApkDownload =
   | { phase: 'idle' }
   | { phase: 'downloading'; percent: number }
@@ -70,6 +95,9 @@ export type UpdatesState = {
   /** Newer APK on GitHub Releases, if any. */
   apk: ApkRelease | null;
   apkDownload: ApkDownload;
+  /** Newer version on Google Play (Play build), if any. */
+  play: PlayUpdate | null;
+  playDownload: PlayDownload;
   /** A manual check from Settings is running. */
   checking: boolean;
   /** Result of the last manual check, for Settings ("You're up to date"). */
@@ -82,6 +110,8 @@ export type UpdatesState = {
 let state: UpdatesState = {
   apk: null,
   apkDownload: { phase: 'idle' },
+  play: null,
+  playDownload: { phase: 'idle' },
   checking: false,
   checkResult: null,
   dismissed: {},
@@ -157,12 +187,108 @@ async function fetchNewerApk(): Promise<ApkRelease | null> {
   return best && isNewerVersion(best.version, installedVersion()) ? best : null;
 }
 
-/** Looks for a new APK, using the saved result when it is recent. */
-async function checkApk(force: boolean): Promise<ApkRelease | null> {
+/** "0.2.15" from versionCode 215 (major*10000 + minor*100 + patch). */
+export function versionFromCode(code: number): string {
+  return `${Math.floor(code / 10000)}.${Math.floor(code / 100) % 100}.${code % 100}`;
+}
+
+function playPercent(e: { downloaded: number; total: number }): number {
+  return e.total > 0 ? Math.floor((e.downloaded / e.total) * 100) : 0;
+}
+
+let immediateShown = false;
+
+/** Play build: asks Google Play about a newer version. */
+async function checkPlay(): Promise<boolean> {
+  if (!canUsePlayUpdates()) return false;
+  const info = await playUpdateCheck();
+  if (!info) {
+    setState({ play: null });
+    return false;
+  }
+  if (info.status === 'downloaded') {
+    setState({
+      play: state.play ?? { version: versionFromCode(info.versionCode), versionCode: info.versionCode, immediate: false },
+      playDownload: { phase: 'downloaded' },
+    });
+    return true;
+  }
+  // Google's full-screen update was left half way: Google asks to resume it.
+  if (info.availability === 'inProgress') {
+    if (info.immediateAllowed) await startPlayUpdate(true).catch((e) => reportError('updates.play', e));
+    return true;
+  }
+  if (info.availability !== 'available' || (!info.flexibleAllowed && !info.immediateAllowed)) {
+    setState({ play: null, playDownload: { phase: 'idle' } });
+    return false;
+  }
+  const immediate =
+    info.immediateAllowed && (!info.flexibleAllowed || (info.stalenessDays ?? 0) >= IMMEDIATE_AFTER_DAYS);
+  const play = { version: versionFromCode(info.versionCode), versionCode: info.versionCode, immediate };
+  const downloading = info.status === 'downloading' || info.status === 'pending';
+  setState({
+    play,
+    playDownload: downloading ? { phase: 'downloading', percent: playPercent(info) } : state.playDownload,
+  });
+  if (immediate && !immediateShown) {
+    immediateShown = true;
+    void installPlayUpdate();
+  }
+  return true;
+}
+
+/** "Update" on a Play update: Google's dialog, then Play downloads it (or installs a downloaded one). */
+export async function installPlayUpdate(): Promise<void> {
+  const play = state.play;
+  if (!play) return;
+  if (state.playDownload.phase === 'downloaded') {
+    completePlayUpdate();
+    return;
+  }
+  if (state.playDownload.phase === 'downloading') return;
+  try {
+    // Google needs fresh update info for every update screen.
+    await playUpdateCheck();
+    const accepted = await startPlayUpdate(play.immediate, onPlayState);
+    if (accepted && !play.immediate && state.playDownload.phase === 'idle') {
+      setState({ playDownload: { phase: 'downloading', percent: 0 } });
+    }
+  } catch (e) {
+    reportError('updates.play', e, { version: play.version });
+    setState({ playDownload: { phase: 'error' } });
+  }
+}
+
+function onPlayState(e: PlayUpdateState) {
+  switch (e.status) {
+    case 'pending':
+    case 'downloading':
+      setState({ playDownload: { phase: 'downloading', percent: playPercent(e) } });
+      break;
+    case 'downloaded':
+      setState({ playDownload: { phase: 'downloaded' } });
+      break;
+    case 'failed':
+      reportError('updates.play', new Error(`Play update failed: ${e.error}`));
+      setState({ playDownload: { phase: 'error' } });
+      break;
+    case 'canceled':
+      setState({ playDownload: { phase: 'idle' } });
+      break;
+  }
+}
+
+/** Looks for a new version of the app itself: on GitHub, or on Play for the Play build. */
+async function checkNative(force: boolean): Promise<boolean> {
   if (!apkUpdatesAllowed()) {
     setState({ apk: null });
-    return null;
+    return checkPlay();
   }
+  return (await checkApk(force)) !== null;
+}
+
+/** Looks for a new APK, using the saved result when it is recent. */
+async function checkApk(force: boolean): Promise<ApkRelease | null> {
   const saved = await AsyncStorage.getItem(APK_CHECK_KEY);
   if (saved && !force) {
     const { at, apk } = JSON.parse(saved) as { at: number; apk: ApkRelease | null };
@@ -197,7 +323,7 @@ export async function checkNow(): Promise<void> {
   let found = false;
   let failed = false;
   try {
-    found = (await checkApk(true)) !== null;
+    found = await checkNative(true);
   } catch (e) {
     failed = true;
     reportError('updates.apk', e);
@@ -263,7 +389,7 @@ export function allowInstalls(): void {
 }
 
 /** Key of an update for "Later". */
-export function updateKey(kind: 'apk' | 'ota', id: string): string {
+export function updateKey(kind: 'apk' | 'play' | 'ota', id: string): string {
   return `${kind}:${id}`;
 }
 
@@ -288,14 +414,14 @@ export function startUpdateChecks(): () => void {
     .then((saved) => setState({ dismissed: saved ? JSON.parse(saved) : {}, loaded: true }))
     .catch(() => setState({ loaded: true }));
   lastOtaCheck = Date.now();
-  checkApk(false).catch(() => {});
+  checkNative(false).catch(() => {});
 
   const sub = AppState.addEventListener('change', (s) => {
     if (s !== 'active') return;
     // Back from Android's "install unknown apps" page: go on with the install.
     const d = state.apkDownload;
     if (d.phase === 'permission' && canInstallApks() && state.apk) void installApkUpdate(state.apk);
-    checkApk(false).catch(() => {});
+    checkNative(false).catch(() => {});
     if (Date.now() - lastOtaCheck > OTA_CHECK_EVERY) checkOta().catch(() => {});
   });
   return () => sub.remove();

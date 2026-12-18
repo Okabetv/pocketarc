@@ -53,6 +53,37 @@ export type PreparedZip = {
   copied: boolean;
 };
 
+/** Install state of a Google Play update. */
+export type PlayInstallStatus =
+  | 'idle'
+  | 'pending'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'installed'
+  | 'failed'
+  | 'canceled';
+
+/** What Google Play says about a newer Retrodex (Play build only). */
+export type PlayUpdateInfo = {
+  availability: 'available' | 'inProgress' | 'none';
+  versionCode: number;
+  /** Days since Play first saw the update on this phone; null when unknown. */
+  stalenessDays: number | null;
+  flexibleAllowed: boolean;
+  immediateAllowed: boolean;
+  status: PlayInstallStatus;
+  downloaded: number;
+  total: number;
+};
+
+export type PlayUpdateState = {
+  status: PlayInstallStatus;
+  downloaded: number;
+  total: number;
+  error: number;
+};
+
 export type PickedZip = { uri: string; name: string; size: number };
 
 /** What a picked archive contains, read from its index (nothing is extracted). */
@@ -102,7 +133,11 @@ type NativeEngine = {
   openInstallPermission?(): void;
   downloadApk?(url: string, size: number): Promise<string>;
   installApk?(path: string): void;
+  playUpdateCheck?(): Promise<PlayUpdateInfo | null>;
+  startPlayUpdate?(immediate: boolean): Promise<boolean>;
+  completePlayUpdate?(): void;
   addListener(event: 'onExtractProgress', listener: (e: ExtractProgress) => void): EventSubscription;
+  addListener(event: 'onPlayUpdate', listener: (e: PlayUpdateState) => void): EventSubscription;
 };
 
 // Optional: the module is missing on web and in builds made before phase 2.
@@ -445,4 +480,37 @@ export async function downloadApk(
 export function installApk(path: string): void {
   if (!native?.installApk) throw new Error('APK updates not available in this build');
   native.installApk(path);
+}
+
+/** True when this build can update itself through Google Play (0.2.15 and later). */
+export function canUsePlayUpdates(): boolean {
+  return !!native?.playUpdateCheck && !!native?.startPlayUpdate && !!native?.completePlayUpdate;
+}
+
+/** Asks Google Play about a newer version; null when not installed from Play. */
+export async function playUpdateCheck(): Promise<PlayUpdateInfo | null> {
+  if (!native?.playUpdateCheck) return null;
+  return native.playUpdateCheck();
+}
+
+/**
+ * Opens Google's update screen (flexible: small dialog and download in the
+ * background; immediate: full screen). Resolves with true when accepted.
+ */
+export async function startPlayUpdate(
+  immediate: boolean,
+  onState?: (e: PlayUpdateState) => void
+): Promise<boolean> {
+  if (!native?.startPlayUpdate) throw new Error('Play updates not available in this build');
+  if (onState) {
+    playStateSub?.remove();
+    playStateSub = native.addListener('onPlayUpdate', onState);
+  }
+  return native.startPlayUpdate(immediate);
+}
+let playStateSub: EventSubscription | null = null;
+
+/** Installs a downloaded Play update; the app restarts. */
+export function completePlayUpdate(): void {
+  native?.completePlayUpdate?.();
 }

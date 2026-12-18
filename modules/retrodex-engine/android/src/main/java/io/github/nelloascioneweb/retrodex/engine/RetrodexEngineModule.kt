@@ -769,7 +769,7 @@ class RetrodexEngineModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("RetrodexEngine")
 
-    Events("onExtractProgress")
+    Events("onExtractProgress", "onPlayUpdate")
 
     // Copies left by an import that did not finish (the app was closed).
     OnCreate {
@@ -1225,6 +1225,27 @@ class RetrodexEngineModule : Module() {
     }
 
     Function("installApk") { path: String -> AppUpdater.install(context, path) }
+
+    // Google Play in-app updates (Play build). Resolves with null when the
+    // app was not installed from the Play Store.
+    AsyncFunction("playUpdateCheck") { promise: Promise ->
+      PlayUpdater.check(context, { promise.resolve(it) }) { e ->
+        promise.reject("ERR_PLAY_UPDATE", e.message ?: "Play update check failed", e)
+      }
+    }
+
+    // Progress of a flexible update comes as onPlayUpdate events.
+    AsyncFunction("startPlayUpdate") { immediate: Boolean, promise: Promise ->
+      val activity = appContext.currentActivity ?: throw Exceptions.MissingActivity()
+      PlayUpdater.start(
+        activity,
+        immediate,
+        { state -> sendEvent("onPlayUpdate", state) },
+        { accepted -> promise.resolve(accepted) },
+      ) { e -> promise.reject("ERR_PLAY_UPDATE", e.message ?: "Play update failed", e) }
+    }
+
+    Function("completePlayUpdate") { PlayUpdater.complete(context) }
 
     // --- Error reports (sent by src/lib/error-report.ts) -------------------
     Function("engineTag") { com.mkxpz.BuildConfig.ENGINE_TAG }
