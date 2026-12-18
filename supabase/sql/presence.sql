@@ -51,3 +51,43 @@ grant execute on function public.retrodex_online(), public.retrodex_heartbeat(uu
 
 select cron.schedule('retrodex-presence-cleanup', '*/15 * * * *',
   $$delete from retrodex.presence where last_seen < now() - interval '3 hours'$$);
+
+-- 18/12/2026 (for 0.2.15): "live" sessions. From 0.2.15 the engine sends
+-- heartbeats during a game (live = true), so those count only while seen in
+-- the last 150 s. Older apps' games still count for up to 3 hours.
+alter table retrodex.presence add column if not exists live boolean not null default false;
+
+create or replace function public.retrodex_online()
+returns jsonb language sql stable security definer set search_path to '' as $$
+  with c as (
+    select p.in_game,
+           (p.last_seen > now() - interval '150 seconds')
+           or (p.in_game and not p.live and p.last_seen > now() - interval '3 hours') as counted
+    from retrodex.presence p)
+  select jsonb_build_object(
+    'online', count(*) filter (where c.counted),
+    'playing', count(*) filter (where c.counted and c.in_game))
+  from c;
+$$;
+
+drop function if exists public.retrodex_heartbeat(uuid, boolean);
+create or replace function public.retrodex_heartbeat(session_id uuid, in_game boolean default false, live boolean default false)
+returns jsonb language plpgsql security definer set search_path to '' as $$
+begin
+  if session_id is null then
+    raise exception 'invalid session';
+  end if;
+  if exists (select 1 from retrodex.presence p where p.session_id = retrodex_heartbeat.session_id)
+     or (select count(*) from retrodex.presence) < 5000 then
+    insert into retrodex.presence as p (session_id, in_game, live, last_seen)
+    values (retrodex_heartbeat.session_id, coalesce(retrodex_heartbeat.in_game, false),
+            coalesce(retrodex_heartbeat.live, false), now())
+    on conflict on constraint presence_pkey
+    do update set in_game = excluded.in_game, live = excluded.live, last_seen = now();
+  end if;
+  return public.retrodex_online();
+end;
+$$;
+
+revoke execute on function public.retrodex_heartbeat(uuid, boolean, boolean) from public;
+grant execute on function public.retrodex_heartbeat(uuid, boolean, boolean) to anon, authenticated;
