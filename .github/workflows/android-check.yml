@@ -56,3 +56,45 @@ jobs:
             fi
           done
           echo "JNI classes and methods present"
+      # The APK's native libraries must be 16 KB aligned for Google Play.
+      - name: Check 16 KB alignment of the APK's native libraries
+        run: |
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
+          rm -rf /tmp/so && mkdir -p /tmp/so && unzip -o -q "$APK" 'lib/arm64-v8a/*.so' -d /tmp/so
+          bad=0
+          for so in /tmp/so/lib/arm64-v8a/*.so; do
+            for a in $(readelf -lW "$so" | awk '$1=="LOAD"{print $NF}'); do
+              if [ $((a)) -lt 16384 ]; then echo "::error::$(basename "$so") is not 16 KB aligned ($a)"; bad=1; fi
+            done
+          done
+          exit $bad
+
+  play-manifest:
+    # Google Play build (RETRODEX_STORE=play): no self-update permission.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 17
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+        env:
+          RETRODEX_STORE: play
+      - name: Merge the release manifest
+        working-directory: android
+        run: ./gradlew :app:processReleaseMainManifest -PreactNativeArchitectures=arm64-v8a --no-daemon
+      - name: Check the merged manifest
+        run: |
+          M=$(find android/app/build/intermediates -path '*release*' -name AndroidManifest.xml | grep -i merged | head -1)
+          echo "$M"; grep -n 'uses-permission' "$M"
+          for bad in REQUEST_INSTALL_PACKAGES SYSTEM_ALERT_WINDOW UpdateFileProvider; do
+            if grep -q "$bad" "$M"; then echo "::error::$bad is still in the Play manifest"; exit 1; fi
+          done
+          echo "Play manifest ok"

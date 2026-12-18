@@ -1,6 +1,8 @@
 package io.github.nelloascioneweb.retrodex.engine
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -25,6 +27,19 @@ object AppUpdater {
   private fun authority(context: Context) = "${context.packageName}.retrodex.updates"
 
   private fun updatesDir(context: Context) = File(context.cacheDir, "updates")
+
+  /**
+   * False in the Google Play build: Play forbids apps that update themselves,
+   * so plugins/with-play-store.js removes REQUEST_INSTALL_PACKAGES from its
+   * manifest and updates come from the Play Store only.
+   */
+  fun isAllowed(context: Context): Boolean = try {
+    @Suppress("DEPRECATION")
+    val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+    info.requestedPermissions?.contains(Manifest.permission.REQUEST_INSTALL_PACKAGES) == true
+  } catch (e: Exception) {
+    false
+  }
 
   /** True when the user allowed Retrodex to install apps ("unknown sources"). */
   fun canInstall(context: Context): Boolean =

@@ -58,7 +58,7 @@
     "patchIncludedDone": "Parche registrado",
     "patchIncludedError": "No se pudo leer el parche: {{message}}",
     "coverSearch": "Buscar portada por nombre",
-    "coverSearchHint": "Escribe el nombre del juego como aparece en SteamGridDB (p. ej. Pokémon Re:Union DX) o pega el enlace de su página.",
+    "coverSearchHint": "Escribe el nombre del juego como aparece en SteamGridDB (p. ej. OneShot) o pega el enlace de su página.",
     "coverSearchGo": "Buscar",
     "coverFound": "Portada tomada de: {{name}}",
     "coverNotFound": "No se ha encontrado ninguna portada para \"{{query}}\"."

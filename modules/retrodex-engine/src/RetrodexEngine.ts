@@ -97,6 +97,7 @@ type NativeEngine = {
   downloadArt?(gamePath: string, kind: 'hero' | 'grid', url: string, credit: string | null): Promise<string | null>;
   pickCover?(gamePath: string): Promise<string | null>;
   clearArt?(gamePath: string, kind: 'custom' | 'hero' | 'grid' | 'all'): Promise<void>;
+  apkUpdatesAllowed?(): boolean;
   canInstallApks?(): boolean;
   openInstallPermission?(): void;
   downloadApk?(url: string, size: number): Promise<string>;
@@ -388,6 +389,19 @@ export function saveErrorReport(report: Record<string, unknown>): void {
 }
 
 // --- App updates (new APKs from GitHub Releases) --------------------------
+
+/**
+ * False in the Google Play build, which is updated by the Play Store only
+ * (Play forbids apps that update themselves). Builds before 0.2.12 lack the
+ * check and are all GitHub builds.
+ */
+export function apkUpdatesAllowed(): boolean {
+  try {
+    return native?.apkUpdatesAllowed ? native.apkUpdatesAllowed() : true;
+  } catch {
+    return true;
+  }
+}
 
 /** True when this build can download and install a new APK by itself (0.2.8 and later). */
 export function canInstallApkUpdates(): boolean {
