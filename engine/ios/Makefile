@@ -215,7 +215,8 @@ RUBY_CONFIGURE_ARGS := \
 	--with-baseruby="$(shell command -v ruby)" \
 	--with-out-ext=readline,dbm,gdbm,win32,win32ole,fiddle,pty,openssl,syslog,etc \
 	ac_cv_func_fork_works=yes ac_cv_func_vfork_works=no ac_cv_func_daemon=no \
-	ac_cv_func_getcontext=no ac_cv_func_setcontext=no
+	ac_cv_func_getcontext=no ac_cv_func_setcontext=no \
+	ac_cv_func_getentropy=no ac_cv_func_syscall=no ac_cv_func___syscall=no
 
 # Ruby 3.1 predates clang 16, which turned these warnings into errors.
 RUBY_WNO := -Wno-error=incompatible-function-pointer-types -Wno-incompatible-function-pointer-types \
