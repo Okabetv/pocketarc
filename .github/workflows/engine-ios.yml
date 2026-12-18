@@ -30,7 +30,9 @@ concurrency:
 jobs:
   build:
     name: Build libretrodex-engine.a (${{ matrix.platform }})
-    runs-on: macos-15
+    # Intel Mac: the build only cross-compiles, and today arm64 runners are
+    # often unavailable ("not acquired by Runner").
+    runs-on: macos-15-intel
     timeout-minutes: 180
     strategy:
       fail-fast: false
