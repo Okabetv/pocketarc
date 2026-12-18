@@ -89,7 +89,7 @@ REFRESH_CONFIG = \
 	done
 
 .PHONY: all deps-core init_dirs
-all: deps-core $(LIBDIR)/libruby-static.a $(MESON_CROSS)
+all: deps-core $(LIBDIR)/libruby.3.1-static.a $(MESON_CROSS)
 
 init_dirs:
 	@mkdir -p $(LIBDIR) $(INCDIR) $(PKG_CONFIG_LIBDIR)
@@ -237,7 +237,7 @@ RUBY_CONFIGURE_ARGS := \
 RUBY_WNO := -Wno-error=incompatible-function-pointer-types -Wno-incompatible-function-pointer-types \
 	-Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types
 
-$(LIBDIR)/libruby-static.a: | init_dirs
+$(LIBDIR)/libruby.3.1-static.a: | init_dirs
 	cd ruby && (test -f configure || autoreconf -i) && ($(MAKE) distclean >/dev/null 2>&1 || true) && \
 	perl -pi -e 's/-bundle_loader [^"]*//' configure.ac configure && \
 	sed -i '' -E '/^[[:space:]]*(extern )?char \*(getenv|strerror)\(\);$$/d' dir.c dln.c dln_find.c ruby.c error.c && \

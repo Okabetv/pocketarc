@@ -60,10 +60,10 @@ LIBS=(
     "$PREFIX"/lib/libvorbisfile.a
     "$PREFIX"/lib/libvorbis.a
     "$PREFIX"/lib/libogg.a
-    "$PREFIX"/lib/libruby-static.a
+    "$PREFIX"/lib/libruby.3.1-static.a
 )
 # Ruby's statically linked extensions (zlib, socket, ...) and encodings are
-# not part of libruby-static.a: the ruby executable links them separately.
+# not part of libruby.3.1-static.a: the ruby executable links them separately.
 [[ -f "$RUBY/ext/extinit.o" ]] && LIBS+=("$RUBY/ext/extinit.o")
 while IFS= read -r a; do LIBS+=("$a"); done < <(find "$RUBY/ext" "$RUBY/enc" -name '*.a' | sort)
 for l in "${LIBS[@]}"; do [[ -e "$l" ]] || { echo "missing: $l" >&2; exit 1; }; done
