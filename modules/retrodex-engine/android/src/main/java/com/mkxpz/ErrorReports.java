@@ -107,8 +107,15 @@ public final class ErrorReports {
         StringBuilder sb = new StringBuilder();
         java.lang.Process p = null;
         try {
+            // The engine and app tags at any level; other tags (Android UI,
+            // vendor services) only from warnings up, so the tail keeps what
+            // matters for a game problem instead of system noise.
             p = new ProcessBuilder("logcat", "-d", "-t", "400", "-v", "time",
-                    "--pid=" + Process.myPid()).redirectErrorStream(true).start();
+                    "--pid=" + Process.myPid(),
+                    "mkxp:V", "SDL:V", "SDL/APP:V", "SDL/AUDIO:V", "openal:V",
+                    "RetrodexReports:V", "mkxp-z[Activity]:V", "ReactNativeJS:V",
+                    "AndroidRuntime:V", "libc:V", "DEBUG:V", "*:W")
+                    .redirectErrorStream(true).start();
             try (BufferedReader r = new BufferedReader(
                     new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
@@ -129,29 +136,54 @@ public final class ErrorReports {
         return sb.toString();
     }
 
-    /** Graphics driver lines mkxp-z logs at start (renderer, GL version…). */
+    /**
+     * The phone's graphics driver (GL_RENDERER, vendor and version), read
+     * from a tiny offscreen OpenGL ES context of our own. The engine's own
+     * log lines about it are long gone from logcat by the time a player
+     * reports a problem. The display is never terminated: the game uses it.
+     */
     private static String glInfo() {
-        StringBuilder sb = new StringBuilder();
-        java.lang.Process p = null;
+        android.opengl.EGLDisplay dpy = null;
+        android.opengl.EGLContext ctx = null;
+        android.opengl.EGLSurface surf = null;
         try {
-            p = new ProcessBuilder("logcat", "-d", "-v", "brief", "--pid=" + Process.myPid(),
-                    "-e", "Backend|Renderer|Vendor|Version|GLSL|Max").redirectErrorStream(true).start();
-            try (BufferedReader r = new BufferedReader(
-                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                int n = 0;
-                while ((line = r.readLine()) != null && n < 20) {
-                    sb.append(line).append('\n');
-                    n++;
-                }
-            }
-        } catch (Exception e) {
+            dpy = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+            int[] ver = new int[2];
+            if (!android.opengl.EGL14.eglInitialize(dpy, ver, 0, ver, 1))
+                return null;
+            int[] attrs = {
+                android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT,
+                android.opengl.EGL14.EGL_NONE };
+            android.opengl.EGLConfig[] configs = new android.opengl.EGLConfig[1];
+            int[] count = new int[1];
+            if (!android.opengl.EGL14.eglChooseConfig(dpy, attrs, 0, configs, 0, 1, count, 0) || count[0] == 0)
+                return null;
+            ctx = android.opengl.EGL14.eglCreateContext(dpy, configs[0], android.opengl.EGL14.EGL_NO_CONTEXT,
+                    new int[] { android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE }, 0);
+            surf = android.opengl.EGL14.eglCreatePbufferSurface(dpy, configs[0],
+                    new int[] { android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE }, 0);
+            if (ctx == null || ctx == android.opengl.EGL14.EGL_NO_CONTEXT || surf == null
+                    || !android.opengl.EGL14.eglMakeCurrent(dpy, surf, surf, ctx))
+                return null;
+            int[] maxTex = new int[1];
+            android.opengl.GLES20.glGetIntegerv(android.opengl.GLES20.GL_MAX_TEXTURE_SIZE, maxTex, 0);
+            return "Renderer: " + android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER)
+                    + "\nVendor: " + android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VENDOR)
+                    + "\nVersion: " + android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VERSION)
+                    + "\nMax texture size: " + maxTex[0];
+        } catch (Throwable e) {
             return null;
         } finally {
-            if (p != null)
-                p.destroy();
+            if (dpy != null) {
+                android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE,
+                        android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+                if (surf != null && surf != android.opengl.EGL14.EGL_NO_SURFACE)
+                    android.opengl.EGL14.eglDestroySurface(dpy, surf);
+                if (ctx != null && ctx != android.opengl.EGL14.EGL_NO_CONTEXT)
+                    android.opengl.EGL14.eglDestroyContext(dpy, ctx);
+            }
         }
-        return sb.toString();
     }
 
     /**
