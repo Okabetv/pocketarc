@@ -15,6 +15,7 @@ import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { LANGUAGES, type LanguagePreference } from '@/i18n';
 import { useLanguage } from '@/i18n/language-context';
 import { ApkBody } from '@/components/update-prompt';
+import { openGuide } from '@/components/welcome-guide';
 import { checkNow, restartOnUpdate, useAppUpdates } from '@/lib/app-updates';
 import { isReportingEnabled, setReportingEnabled } from '@/lib/error-report';
 import { isOnlineEnabled, setOnlineEnabled, useOnlineCount } from '@/lib/online-players';
@@ -102,6 +103,14 @@ export default function SettingsScreen() {
           </Card>
         </>
       )}
+
+      <Text style={styles.section}>{t('settings.help')}</Text>
+      <Card style={styles.list}>
+        <Pressable accessibilityRole="button" onPress={openGuide} style={styles.row}>
+          <Text style={styles.rowLabel}>{t('settings.openGuide')}</Text>
+          <Text style={styles.rowValue}>▶</Text>
+        </Pressable>
+      </Card>
 
       <Text style={styles.section}>{t('updates.section')}</Text>
       <UpdatesCard />

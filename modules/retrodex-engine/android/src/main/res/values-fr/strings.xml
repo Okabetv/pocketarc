@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="report_problem">Signaler un problème</string>
+    <string name="report_saved">Signalement enregistré : il sera envoyé quand tu reviendras à la Bibliothèque.</string>
+</resources>

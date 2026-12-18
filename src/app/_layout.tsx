@@ -9,6 +9,7 @@ import { useEffect } from 'react';
 
 import AppTabs from '@/components/app-tabs';
 import { UpdatePrompt } from '@/components/update-prompt';
+import { WelcomeGuide } from '@/components/welcome-guide';
 import { Colors } from '@/constants/theme';
 import { LanguageProvider } from '@/i18n/language-context';
 import { startUpdateChecks } from '@/lib/app-updates';
@@ -52,6 +53,7 @@ export default function RootLayout() {
         <StatusBar style="light" />
         <AppTabs />
         <UpdatePrompt />
+        <WelcomeGuide />
       </ThemeProvider>
     </LanguageProvider>
   );

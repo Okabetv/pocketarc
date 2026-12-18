@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -11,6 +11,8 @@ import {
   isEngineAvailable,
   listGames,
   pickZip,
+  releaseZip,
+  zipSource,
   type InstalledGame,
   type PickedZip,
   type ZipInfo,
@@ -45,6 +47,33 @@ export default function AddGameScreen() {
   const [busy, setBusy] = useState<{ label: string; percent: number } | null>(null);
   // Which slot's zip is being read right now (its index can take a while).
   const [checking, setChecking] = useState<'game' | 'patch' | null>(null);
+  // Copy from a cloud or zip inside the zip, while checking (null: reading the index).
+  const [prepare, setPrepare] = useState<{ phase: 'download' | 'unpack'; percent: number } | null>(
+    null
+  );
+
+  // Copies made on the phone for the picked zips are deleted when leaving.
+  const pickedRef = useRef<{ game: Picked | null; patch: Picked | null }>({ game: null, patch: null });
+  useEffect(() => {
+    pickedRef.current = { game, patch };
+  }, [game, patch]);
+  useEffect(
+    () => () => {
+      releaseZip(pickedRef.current.game?.zip);
+      releaseZip(pickedRef.current.patch?.zip);
+    },
+    []
+  );
+
+  const clear = (which: 'game' | 'patch') => {
+    if (which === 'game') {
+      releaseZip(game?.zip);
+      setGame(null);
+    } else {
+      releaseZip(patch?.zip);
+      setPatch(null);
+    }
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -57,36 +86,57 @@ export default function AddGameScreen() {
   );
 
   const pick = async (which: 'game' | 'patch') => {
+    let zip: PickedZip | null = null;
     try {
-      const zip = await pickZip();
+      zip = await pickZip();
       if (!zip) return;
+      clear(which);
       const entry: Picked = { zip, info: null };
       if (which === 'game') setGame(entry);
       else setPatch(entry);
       if (patches) {
         setChecking(which);
-        const info = await inspectZip(zip);
-        if (which === 'game') setGame({ zip, info });
-        else setPatch({ zip, info });
+        const { size, ...info } = await inspectZip(zip, which, (phase, done, total) =>
+          setPrepare({
+            phase,
+            percent: total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0,
+          })
+        );
+        // The size of the zip really read (the one inside, or the copy), for the bar.
+        const ready: Picked = { zip: { ...zip, size }, info };
+        if (which === 'game') setGame(ready);
+        else setPatch(ready);
       }
     } catch (e) {
-      showError(t('add.readErrorTitle'), e);
+      showError(t('add.readErrorTitle'), e, zip);
+      // Nothing usable was read: free the slot instead of importing it blind.
+      releaseZip(zip);
+      if (which === 'game') setGame(null);
+      else setPatch(null);
     } finally {
       setChecking(null);
+      setPrepare(null);
     }
   };
 
   /** Short title + a message in plain words; the full error goes to the log. */
-  const showError = (title: string, e: unknown) => {
+  const showError = (title: string, e: unknown, picked?: PickedZip | null) => {
     console.warn('[Retrodex] import error', e);
     reportError('import', e, {
       step: title,
       game: game?.zip.name,
       patch: patch?.zip.name,
+      // Where the files come from (phone storage, Drive, OneDrive…): the provider name only.
+      source: zipSource(picked),
+      gameSource: zipSource(game?.zip),
+      patchSource: zipSource(patch?.zip),
+      gameInner: game?.info?.inner ?? undefined,
+      patchInner: patch?.info?.inner ?? undefined,
     });
     const code = (e as { code?: string }).code;
     const messages: Record<string, string> = {
       ERR_ZIP_INCOMPLETE: t('add.errorIncomplete'),
+      ERR_CLOUD_READ: t('add.errorCloud'),
       ERR_NOT_A_GAME: t('add.errorNotGame'),
       ERR_PATCH_INSTALLER: t('add.errorInstaller'),
       ERR_PATCH_ALREADY: t('add.errorPatchAlready'),
@@ -138,6 +188,8 @@ export default function AddGameScreen() {
         );
       }
       setBusy({ label: t('add.done'), percent: 100 });
+      releaseZip(game?.zip);
+      releaseZip(patch?.zip);
       setGame(null);
       setPatch(null);
       setTarget(null);
@@ -160,8 +212,9 @@ export default function AddGameScreen() {
         picked={game}
         problem={gameProblem}
         checking={checking === 'game'}
+        prepare={checking === 'game' ? prepare : null}
         onChoose={engine && !busy && !checking ? () => pick('game') : undefined}
-        onClear={game && !busy && !checking ? () => setGame(null) : undefined}
+        onClear={game && !busy && !checking ? () => clear('game') : undefined}
       />
 
       <FileSlot
@@ -171,8 +224,9 @@ export default function AddGameScreen() {
         picked={patch}
         problem={patchProblem}
         checking={checking === 'patch'}
+        prepare={checking === 'patch' ? prepare : null}
         onChoose={patches && !busy && !checking ? () => pick('patch') : undefined}
-        onClear={patch && !busy && !checking ? () => setPatch(null) : undefined}
+        onClear={patch && !busy && !checking ? () => clear('patch') : undefined}
       />
 
       {patchOnly && (
@@ -235,6 +289,7 @@ function FileSlot({
   picked,
   problem,
   checking,
+  prepare,
   onChoose,
   onClear,
 }: {
@@ -244,6 +299,7 @@ function FileSlot({
   picked: Picked | null;
   problem: string | null;
   checking: boolean;
+  prepare: { phase: 'download' | 'unpack'; percent: number } | null;
   onChoose?: () => void;
   onClear?: () => void;
 }) {
@@ -270,11 +326,22 @@ function FileSlot({
           <Text style={styles.pickedName} numberOfLines={1}>
             {picked.zip.name}
           </Text>
+          {picked.info?.inner && (
+            <Text style={styles.slotHint} numberOfLines={1}>
+              {t('add.innerZip', { name: picked.info.inner })}
+            </Text>
+          )}
           <Text style={styles.slotHint}>{details.join(' · ')}</Text>
           {checking && (
             <View style={styles.checking} accessibilityLiveRegion="polite">
               <ActivityIndicator size="small" color={Colors.accent} />
-              <Text style={styles.checkingText}>{t('add.checking')}</Text>
+              <Text style={styles.checkingText}>
+                {prepare?.phase === 'download'
+                  ? t('add.checkingDownload', { percent: prepare.percent })
+                  : prepare?.phase === 'unpack'
+                    ? t('add.checkingUnpack', { percent: prepare.percent })
+                    : t('add.checking')}
+              </Text>
             </View>
           )}
           {problem && <Text style={styles.problem}>{problem}</Text>}

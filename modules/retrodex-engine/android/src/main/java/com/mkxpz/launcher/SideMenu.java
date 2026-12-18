@@ -43,6 +43,11 @@ public class SideMenu
         void onExportSaves();
     }
 
+    public interface OnReportProblemListener
+    {
+        void onReportProblem();
+    }
+
     public interface OnFpsOverlayToggleListener
     {
         void onFpsOverlayToggle(boolean enabled);
@@ -66,6 +71,7 @@ public class SideMenu
     private OnImportSavesListener mOnImportSavesListener = () -> {};
     private OnExportSavesListener mOnExportSavesListener = () -> {};
     private OnFpsOverlayToggleListener mOnFpsOverlayToggleListener = enabled -> {};
+    private OnReportProblemListener mOnReportProblemListener;
 
     private boolean mOpen = false;
     private boolean mDidDrag = false;
@@ -103,6 +109,11 @@ public class SideMenu
     public void setOnExportSavesListener(OnExportSavesListener listener)
     {
         mOnExportSavesListener = listener;
+    }
+
+    public void setOnReportProblemListener(OnReportProblemListener listener)
+    {
+        mOnReportProblemListener = listener;
     }
 
     public void setOnFpsOverlayToggleListener(OnFpsOverlayToggleListener listener)
@@ -202,6 +213,22 @@ public class SideMenu
             mOnExportSavesListener.onExportSaves();
         });
         mPanel.addView(exportSaves);
+
+        // Retrodex: for problems that are not crashes (e.g. a black map), the
+        // player sends the engine log and phone details with one tap.
+        Button reportProblem = new Button(mContext);
+        reportProblem.setText(R.string.report_problem);
+        reportProblem.setAllCaps(true);
+        LinearLayout.LayoutParams reportLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        reportLp.setMargins(0, dp(12), 0, 0);
+        reportProblem.setLayoutParams(reportLp);
+        reportProblem.setOnClickListener(v -> {
+            close();
+            if (mOnReportProblemListener != null)
+                mOnReportProblemListener.onReportProblem();
+        });
+        mPanel.addView(reportProblem);
 
         mFpsToggle = new Switch(mContext);
         mFpsToggle.setText(R.string.show_fps);

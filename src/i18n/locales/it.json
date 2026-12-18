@@ -88,6 +88,10 @@
     "done": "Fatto",
     "keepOpen": "Tieni Retrodex aperto finché non finisce.",
     "checking": "Controllo il contenuto dello zip…",
+    "checkingDownload": "Copio il file dal cloud sul telefono… {{percent}}%",
+    "checkingUnpack": "Apro lo zip contenuto nello zip… {{percent}}%",
+    "innerZip": "Dentro: {{name}}",
+    "errorCloud": "Non riesco a copiare il file dal cloud (Google Drive, OneDrive…): lo scaricamento si è interrotto. Apri l'app del cloud, scarica lo zip sul telefono (finisce in Download) e poi sceglilo da lì.",
     "checkingButton": "Attendi, sto controllando lo zip",
     "readErrorTitle": "Non riesco a leggere il file",
     "importErrorTitle": "Importazione non riuscita",
@@ -123,7 +127,9 @@
     "creditsCode": "Codice scritto insieme a",
     "creditsThanks": "E grazie a te che giochi",
     "creditsEnd": "NOVITÀ IN ARRIVO",
-    "expert": "Per esperti"
+    "expert": "Per esperti",
+    "help": "Guida",
+    "openGuide": "Rivedi la guida"
   },
   "updates": {
     "section": "Aggiornamenti",
@@ -156,5 +162,30 @@
     "playing_other": "{{count}} stanno giocando",
     "countMe": "Conta anche me",
     "body": "Il contatore si aggiorna da solo. Per essere contato Retrodex invia solo un codice casuale, nuovo a ogni avvio e diverso da quello dei rapporti di errore, e se sei in un gioco. Nient'altro."
+  },
+  "guide": {
+    "skip": "Salta",
+    "back": "Indietro",
+    "next": "Avanti",
+    "start": "Inizia!",
+    "welcomeTitle": "Benvenuto in Retrodex",
+    "welcomeBody": "Con Retrodex giochi sul telefono ai tuoi fan game preferiti, anche con le patch di traduzione. Ti spiego tutto in un minuto.",
+    "gamesTitle": "Prima: il gioco è supportato?",
+    "gamesBody": "Prima di scaricare un gioco, assicurati che sia supportato e testato dagli sviluppatori di Retrodex. Se non lo è, chiedici di aggiungerlo!",
+    "downloadTitle": "1. Scarica lo zip",
+    "downloadBody": "Scarica il gioco come file .zip sul telefono, e anche la patch di traduzione se c'è. Lasciali nella cartella Download: non serve estrarli, ci pensa Retrodex.",
+    "downloadWarn": "Prima scaricalo! Uno zip aperto direttamente da Drive, Discord o WhatsApp è lentissimo o non si apre.",
+    "downloadFolder": "Download",
+    "addTitle": "2. Aggiungi il gioco",
+    "addBody": "Tocca Aggiungi, poi Scegli file e seleziona lo zip del gioco. Se hai la patch, sceglila nel secondo riquadro. Poi tocca Importa.",
+    "addTip": "Non chiudere l'app durante l'importazione: un gioco grande può metterci qualche minuto.",
+    "playTitle": "3. Gioca!",
+    "playBody": "Nella Libreria tocca Gioca. I tasti sullo schermo funzionano così:",
+    "keyA": "conferma e parla",
+    "keyB": "indietro (tienilo premuto per correre)",
+    "keyX": "apre il menu",
+    "playTip": "Tieni premuto un gioco nella Libreria per salvataggi, copertina e patch.",
+    "helpTitle": "Qualcosa non va?",
+    "helpBody": "Se un gioco si blocca, Retrodex invia un rapporto anonimo così possiamo correggerlo (puoi spegnerlo in Impostazioni). Questa guida la ritrovi in Impostazioni → Guida."
   }
 }
