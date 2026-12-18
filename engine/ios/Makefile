@@ -200,7 +200,13 @@ $(LIBDIR)/libopenal.a: | init_dirs
 		-DALSOFT_INSTALL_EXAMPLES=OFF -DALSOFT_INSTALL_UTILS=OFF -DALSOFT_REQUIRE_COREAUDIO=ON && \
 	$(MAKE) -j$(NPROC) && $(MAKE) install
 
-deps-core: $(LIBDIR)/libogg.a $(LIBDIR)/libvorbis.a $(LIBDIR)/libtheora.a $(LIBDIR)/libpng.a \
+# SDL_image and SDL_ttf skip their pkg-config files on Apple platforms; Meson
+# looks for them (mkxp-z only needs the headers: it is a static library).
+$(PKG_CONFIG_LIBDIR)/SDL2_image.pc $(PKG_CONFIG_LIBDIR)/SDL2_ttf.pc: $(LIBDIR)/libSDL2_image.a $(LIBDIR)/libSDL2_ttf.a
+	@for n in SDL2_image SDL2_ttf; do f=$(PKG_CONFIG_LIBDIR)/$$n.pc; test -f $$f || \
+	  printf 'prefix=%s\nincludedir=$${prefix}/include\nlibdir=$${prefix}/lib\nName: %s\nDescription: %s (iOS, static)\nVersion: 2.8.0\nRequires: sdl2\nLibs: -L$${libdir} -l%s\nCflags: -I$${includedir}/SDL2\n' "$(BUILD_PREFIX)" $$n $$n $$n > $$f; done
+
+deps-core: $(PKG_CONFIG_LIBDIR)/SDL2_image.pc $(PKG_CONFIG_LIBDIR)/SDL2_ttf.pc $(LIBDIR)/libogg.a $(LIBDIR)/libvorbis.a $(LIBDIR)/libtheora.a $(LIBDIR)/libpng.a \
 	$(LIBDIR)/libpixman-1.a $(LIBDIR)/libphysfs.a $(LIBDIR)/libfreetype.a \
 	$(LIBDIR)/libSDL2.a $(LIBDIR)/libSDL2_image.a $(LIBDIR)/libSDL2_ttf.a \
 	$(LIBDIR)/libSDL2_sound.a $(LIBDIR)/libuchardet.a $(LIBDIR)/libopenal.a

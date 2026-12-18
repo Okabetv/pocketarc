@@ -86,6 +86,7 @@ Pod::Spec.new do |s|
   s.frameworks = %w[
     UIKit Foundation QuartzCore OpenGLES Metal CoreGraphics CoreMotion CoreHaptics
     GameController AVFoundation AudioToolbox CoreAudio CoreBluetooth CoreFoundation
+    CFNetwork Security
   ]
   s.libraries = %w[c++ z bz2 iconv]
   s.pod_target_xcconfig = {
