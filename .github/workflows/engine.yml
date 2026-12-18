@@ -87,8 +87,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: mkxp-z/android/deps
-          key: engine-deps-${{ env.NDK_VERSION }}-${{ github.run_id }}
-          restore-keys: engine-deps-${{ env.NDK_VERSION }}-
+          key: engine-deps-16k-${{ env.NDK_VERSION }}-${{ github.run_id }}
+          restore-keys: engine-deps-16k-${{ env.NDK_VERSION }}-
       - name: Build native library
         run: |
           echo "NDK: $ANDROID_NDK_HOME"; cmake --version | head -1
@@ -114,19 +114,33 @@ jobs:
             -Denable-midishare=off -Denable-opensles=off -Denable-oboe=off \
             -Denable-network=off -Denable-oss=off -Denable-sdl3=off -Denable-pulseaudio=off \
             -Denable-pipewire=off -Denable-readline=off -Denable-openmp=off \
-            -Denable-systemd=off -Denable-native-dls=off
+            -Denable-systemd=off -Denable-native-dls=off \
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
           cmake --build fluidsynth/build-android --target libfluidsynth -j"$(nproc)"
           SO=fluidsynth/build-android/src/libfluidsynth.so
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d "$SO" | grep -E "NEEDED|SONAME"
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$SO"
           cp "$SO" mkxp-z/android/app/src/main/jniLibs/arm64-v8a/libfluidsynth.so
           ls -la mkxp-z/android/app/src/main/jniLibs/arm64-v8a/libfluidsynth.so
+      - name: Check 16 KB page alignment (Google Play)
+        # Google Play refuses apps whose native libraries are not 16 KB
+        # aligned (patch 0014). Every LOAD segment must allow 16 KB pages.
+        run: |
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          bad=0
+          for so in mkxp-z/android/app/src/main/jniLibs/arm64-v8a/*.so; do
+            for a in $("$READELF" -lW "$so" | awk '$1=="LOAD"{print $NF}'); do
+              if [ $((a)) -lt 16384 ]; then echo "NOT 16 KB aligned: $so ($a)"; bad=1; fi
+            done
+          done
+          [ $bad -eq 0 ] && echo "All libraries are 16 KB aligned."
+          exit $bad
       - name: Save dependency cache
         if: always()
         uses: actions/cache/save@v4
         with:
           path: mkxp-z/android/deps
-          key: engine-deps-${{ env.NDK_VERSION }}-${{ github.run_id }}
+          key: engine-deps-16k-${{ env.NDK_VERSION }}-${{ github.run_id }}
       - name: Pack libraries
         if: always()
         run: |

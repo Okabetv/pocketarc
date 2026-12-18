@@ -11,6 +11,9 @@
  *   installer, which always asks the user to confirm. Builds without the
  *   native download (0.2.7) open the download in the browser instead.
  *
+ * The Google Play build never looks for APKs (apkUpdatesAllowed): Play
+ * updates it, and it still gets EAS Updates like the GitHub build.
+ *
  * Shown as a popup when the app opens (UpdatePrompt) and in Settings.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -21,6 +24,7 @@ import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import {
+  apkUpdatesAllowed,
   canInstallApkUpdates,
   canInstallApks,
   downloadApk,
@@ -155,6 +159,10 @@ async function fetchNewerApk(): Promise<ApkRelease | null> {
 
 /** Looks for a new APK, using the saved result when it is recent. */
 async function checkApk(force: boolean): Promise<ApkRelease | null> {
+  if (!apkUpdatesAllowed()) {
+    setState({ apk: null });
+    return null;
+  }
   const saved = await AsyncStorage.getItem(APK_CHECK_KEY);
   if (saved && !force) {
     const { at, apk } = JSON.parse(saved) as { at: number; apk: ApkRelease | null };

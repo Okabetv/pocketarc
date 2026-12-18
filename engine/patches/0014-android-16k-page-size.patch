@@ -1,0 +1,62 @@
+diff --git a/android/deps/Makefile b/android/deps/Makefile
+index ff36c8c..3103552 100644
+--- a/android/deps/Makefile
++++ b/android/deps/Makefile
+@@ -95,7 +95,11 @@ endif
+ # using SDL2's CMake/pkg-config imported target (e.g. the sdl_ttf fork's
+ # Android branch, which links SDL2 by bare name and never adds its include dir).
+ CFLAGS  := -O2 $(CROSSFLAGS) -fPIC --sysroot=$(TOOLCHAIN)/sysroot -I$(TOOLCHAIN)/sysroot/usr/include -I$(INCDIR) -I$(INCDIR)/SDL2
+-LDFLAGS := -L$(LIBDIR) -lm -lz
++# Retrodex: Google Play requires 16 KB-aligned native libraries (Android 15+
++# devices with 16 KB memory pages). NDK r27 still links with 4 KB pages by
++# default, so ask the linker for 16 KB everywhere (works on 4 KB devices too).
++PAGE_SIZE_LDFLAGS := -Wl,-z,max-page-size=16384
++LDFLAGS := -L$(LIBDIR) -lm -lz $(PAGE_SIZE_LDFLAGS)
+ 
+ # Meson cross file for the current ABI (used by pixman, which ships Meson).
+ TOP_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
+@@ -304,7 +308,7 @@ $(LIBDIR)/libssl.so: openssl/Makefile
+ 
+ openssl/Makefile: openssl/Configure
+ 	cd openssl && CFLAGS="-Wno-macro-redefined" ./Configure $(OPENSSL_TARGET) \
+-		shared -D__ANDROID_API__=$(API) \
++		shared -D__ANDROID_API__=$(API) $(PAGE_SIZE_LDFLAGS) \
+ 		--prefix="$(BUILD_PREFIX)" --openssldir="$(BUILD_PREFIX)"
+ 
+ # ---------------------------------------------------------------------------
+@@ -314,7 +318,7 @@ openssl/Makefile: openssl/Configure
+ # across ABIs / prior host builds, so always distclean before reconfiguring.
+ $(LIBDIR)/libruby.so.3.1: ruby/configure $(LIBDIR)/libssl.so
+ 	cd ruby && ($(MAKE) distclean 2>/dev/null || true) && \
+-	DLDFLAGS="-Wl,-soname,libruby.so" $(CONFIGURE) $(RUBY_CONFIGURE_ARGS) && \
++	DLDFLAGS="-Wl,-soname,libruby.so $(PAGE_SIZE_LDFLAGS)" $(CONFIGURE) $(RUBY_CONFIGURE_ARGS) && \
+ 	$(MAKE) -j$(NPROC) && $(MAKE) install
+ 	# We build libruby with "-Wl,-soname,libruby.so" so that both
+ 	# System.loadLibrary("ruby") and libmkxp-z.so's DT_NEEDED agree on a single
+diff --git a/android/deps/vars.sh b/android/deps/vars.sh
+index 8dfe911..0a7d4dd 100644
+--- a/android/deps/vars.sh
++++ b/android/deps/vars.sh
+@@ -26,7 +26,8 @@ export PATH="$TOOLCHAIN/bin:$DIR/build-${ABI}/bin:$PATH"
+ export PKG_CONFIG_LIBDIR="$DIR/build-${ABI}/lib/pkgconfig"
+ export CFLAGS="-I$DIR/build-${ABI}/include"
+ export CPPFLAGS="-I$DIR/build-${ABI}/include"
+-export LDFLAGS="-L$DIR/build-${ABI}/lib"
++# Retrodex: 16 KB-aligned libraries for Google Play (see deps/Makefile).
++export LDFLAGS="-L$DIR/build-${ABI}/lib -Wl,-z,max-page-size=16384"
+ 
+ echo "Android deps prefix: $MKXPZ_PREFIX"
+ echo "NDK toolchain:       $TOOLCHAIN"
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -206,7 +206,8 @@
+         sources: global_sources,
+         dependencies: global_dependencies,
+         include_directories: global_include_dirs,
+-        link_args: global_link_args,
++        # Retrodex: 16 KB-aligned library for Google Play (see deps/Makefile).
++        link_args: global_link_args + ['-Wl,-z,max-page-size=16384'],
+         cpp_args: global_args,
+         objc_args: global_args,
+         objcpp_args: global_args,
