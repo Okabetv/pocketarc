@@ -164,7 +164,7 @@
     "welcomeTitle": "Bienvenue dans Retrodex",
     "welcomeBody": "Avec Retrodex, tu joues sur ton téléphone aux fan games faits avec RPG Maker, même avec des patchs de traduction. Je t'explique tout en une minute.",
     "gamesTitle": "D'abord : le jeu est-il compatible ?",
-    "gamesBody": "Avant de télécharger un jeu, vérifie qu'il est compatible : Retrodex fonctionne avec les fan games faits avec RPG Maker XP.",
+    "gamesBody": "Avant de télécharger un jeu, vérifie qu'il est compatible et testé par les développeurs de Retrodex. S'il ne l'est pas, demande-nous de l'ajouter !",
     "downloadTitle": "1. Télécharge le zip",
     "downloadBody": "Télécharge le jeu en fichier .zip sur ton téléphone, et le patch de traduction s'il y en a un. Laisse-les dans le dossier Téléchargements : pas besoin de les extraire, Retrodex s'en charge.",
     "downloadWarn": "Télécharge-le d'abord ! Un zip ouvert directement depuis Drive, Discord ou WhatsApp est très lent ou ne s'ouvre pas.",
