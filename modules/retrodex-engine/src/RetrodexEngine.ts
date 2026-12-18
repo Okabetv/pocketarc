@@ -35,7 +35,23 @@ export type GameArchive = {
   size: number;
 };
 
-export type ExtractProgress = { path: string; done: number; total: number };
+export type ExtractProgress = {
+  path: string;
+  done: number;
+  total: number;
+  /** While a picked zip is made ready: "download" (copy from a cloud) or "unpack" (zip inside the zip). */
+  phase?: 'download' | 'unpack';
+};
+
+/** What prepareZip did to a picked zip. */
+export type PreparedZip = {
+  /** Name of the zip found inside the picked one (null if none). */
+  inner: string | null;
+  /** Size in bytes of the zip that will be read. */
+  size: number;
+  /** True when the file was copied to the phone from a cloud (Drive, OneDrive…). */
+  copied: boolean;
+};
 
 export type PickedZip = { uri: string; name: string; size: number };
 
@@ -50,6 +66,8 @@ export type ZipInfo = {
   language?: string | null;
   /** Patch author guessed from the archive name ("… by Name"). */
   author?: string | null;
+  /** Name of the zip found inside the picked one, when the picked zip only wrapped it. */
+  inner?: string | null;
 };
 
 type NativeEngine = {
@@ -68,6 +86,8 @@ type NativeEngine = {
   pickZip?(): Promise<PickedZip | null>;
   importZip?(uri: string, name: string, size: number): Promise<string>;
   inspectZip?(uri: string, name: string): Promise<ZipInfo>;
+  prepareZip?(uri: string, size: number, want: 'game' | 'patch'): Promise<PreparedZip>;
+  releaseZip?(uri: string): void;
   applyPatch?(uri: string, name: string, size: number, gamePath: string): Promise<number>;
   canManageSaves?(): boolean;
   exportSaves?(gamePath: string): Promise<SavesExport | null>;
@@ -168,10 +188,50 @@ export function canApplyPatches(): boolean {
   return !!native?.applyPatch && !!native?.inspectZip;
 }
 
-/** Reads what a picked zip contains (game, MV/MZ game, or other files such as a patch). */
-export async function inspectZip(zip: PickedZip): Promise<ZipInfo> {
+/**
+ * Reads what a picked zip contains (game, MV/MZ game, or other files such as
+ * a patch). Builds that can do it first make the zip ready: a file in a cloud
+ * (Drive, OneDrive…) is copied to the phone once, and a zip that only wraps
+ * other zips is opened to the one with the game (want "game") or the patch.
+ * Resolves with the info and the size of the zip that will really be read.
+ */
+export async function inspectZip(
+  zip: PickedZip,
+  want: 'game' | 'patch' = 'game',
+  onProgress?: (phase: 'download' | 'unpack', done: number, total: number) => void
+): Promise<ZipInfo & { size: number }> {
   if (!native?.inspectZip) throw new Error('Engine not available in this build');
-  return native.inspectZip(zip.uri, zip.name);
+  let size = zip.size;
+  if (native.prepareZip) {
+    const sub = onProgress
+      ? native.addListener('onExtractProgress', (e) => {
+          if (e.path === zip.uri && e.phase) onProgress(e.phase, e.done, e.total);
+        })
+      : null;
+    try {
+      size = (await native.prepareZip(zip.uri, zip.size, want)).size;
+    } finally {
+      sub?.remove();
+    }
+  }
+  const info = await native.inspectZip(zip.uri, zip.name);
+  return { ...info, size };
+}
+
+/** Deletes the copies made on the phone for a picked zip (safe to call any time). */
+export function releaseZip(zip: PickedZip | null | undefined): void {
+  if (!zip) return;
+  try {
+    native?.releaseZip?.(zip.uri);
+  } catch {
+    // Only a cache.
+  }
+}
+
+/** Where a picked zip comes from, e.g. "com.google.android.apps.docs.storage" (for error reports). */
+export function zipSource(zip: PickedZip | null | undefined): string | undefined {
+  const m = zip?.uri.match(/^([a-z]+):\/\/([^/]*)/i);
+  return m ? (m[1] === 'content' ? m[2] : m[1]) : undefined;
 }
 
 /**
