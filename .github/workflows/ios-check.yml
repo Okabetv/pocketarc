@@ -15,6 +15,9 @@ on:
       - "engine/IOS_RELEASE"
       - "engine/ios/test/**"
 
+permissions:
+  contents: write
+
 concurrency:
   group: ios-check-${{ github.ref }}
   cancel-in-progress: true
@@ -52,7 +55,7 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
             COMPILER_INDEX_STORE_ENABLE=NO build 2>&1 | tee ../xcodebuild.log | grep -E "error:|warning: .*Retrodex|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/Build/Products/Release-iphonesimulator/Retrodex.app
+          grep -q "BUILD SUCCEEDED" ../xcodebuild.log || { grep -B5 -A20 "error:" ../xcodebuild.log | head -150; exit 1; }
       - name: Start a simulator
         run: |
           DEVICE=$(xcrun simctl list devices available -j | ruby -rjson -e 'd=JSON.parse(STDIN.read)["devices"].select{|k,_|k.include?("iOS")}.values.flatten.select{|x|x["name"]=~/^iPhone/}; puts d.last["udid"]')
@@ -73,18 +76,33 @@ jobs:
           xcrun simctl spawn "$DEVICE" log stream --level debug --predicate 'process == "Retrodex"' > app.log 2>&1 &
           LOGPID=$!
           SIMCTL_CHILD_RETRODEX_AUTOPLAY=TestGame SIMCTL_CHILD_RETRODEX_AUTOPLAY_TIMES=2 \
-            xcrun simctl launch "$DEVICE" io.github.nelloascioneweb.retrodex
+            xcrun simctl launch --stdout="$PWD/shots/engine-stdout.txt" --stderr="$PWD/shots/engine-stderr.txt" \
+            "$DEVICE" io.github.nelloascioneweb.retrodex
           for i in $(seq -w 1 12); do sleep 4; xcrun simctl io "$DEVICE" screenshot "shots/test-$i.png" >/dev/null 2>&1 || true; done
           kill $LOGPID || true
           echo "--- result"; cat "$DATA/Library/Application Support/retrodex/saves/TestGame/retrodex-test.txt" || echo "no result file"
           cp "$DATA/Library/Application Support/retrodex/saves/TestGame/retrodex-test.txt" shots/ 2>/dev/null || true
-          echo "--- log"; grep -iE "retrodex|mkxp|ruby|error|SDL|terminat|crash" app.log | tail -150 || true
+          echo "--- engine stdout"; tail -100 shots/engine-stdout.txt || true
+          echo "--- engine stderr"; tail -100 shots/engine-stderr.txt || true
+          echo "--- app log (filtered)"
+          grep -vE "\((CoreFoundation|AudioToolbox|AudioToolboxCore|libEmbeddedSystemAUs.dylib|CoreAudio|caulk|UIKitCore|FrontBoardServices|RunningBoardServices|BaseBoard|CFNetwork|libsystem_info.dylib|Network|CoreMotion|GameController)\)" app.log | tail -150 || true
       - name: Crash reports
         if: always()
         run: |
           mkdir -p shots/crashes
           cp ~/Library/Logs/DiagnosticReports/Retrodex* shots/crashes/ 2>/dev/null || true
           ls shots/crashes
+          for f in shots/crashes/*.ips; do [ -f "$f" ] && python3 engine/ios/test/ips_summary.py "$f"; done || true
+      - name: Publish screenshots (release ios-check)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip -qr ios-check.zip shots app.log xcodebuild.log || true
+          gh release view ios-check -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ios-check -R "$GITHUB_REPOSITORY" --prerelease --title "iOS simulator check (development)" \
+              --notes "Screenshots and logs of the latest iOS simulator check. Not a Retrodex release."
+          gh release upload ios-check -R "$GITHUB_REPOSITORY" --clobber ios-check.zip
       - uses: actions/upload-artifact@v4
         if: always()
         with:
