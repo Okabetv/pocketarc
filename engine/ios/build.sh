@@ -73,6 +73,8 @@ ls -la "$OUT/$PLATFORM/libretrodex-engine.a"
 
 # Ruby standard library (pure Ruby files, loaded at run time).
 tar -czf "$OUT/$PLATFORM/ruby-stdlib.tar.gz" -C "$PREFIX/lib/ruby" 3.1.0
+# RbConfig, installed for the games by the app (as on Android).
+cp "$(find "$PREFIX/lib/ruby/3.1.0" -name rbconfig.rb | head -1)" "$OUT/$PLATFORM/rbconfig.rb"
 # mkxp-z's own SDL2 headers are not needed by the app: it only calls SDL_main
 # and a few SDL functions declared in the Expo module.
 echo "Done: $OUT/$PLATFORM"

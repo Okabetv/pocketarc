@@ -149,7 +149,7 @@ $(LIBDIR)/libpng.a: $(PKG_CONFIG_LIBDIR)/zlib.pc
 $(LIBDIR)/libpixman-1.a: $(MESON_CROSS) $(LIBDIR)/libpng.a
 	cd pixman && rm -rf _build && meson setup _build --cross-file "$(MESON_CROSS)" \
 		--prefix "$(BUILD_PREFIX)" --libdir lib --default-library static \
-		-Darm-simd=disabled -Dneon=disabled -Da64-neon=disabled -Dgtk=disabled -Dlibpng=disabled -Dtests=disabled -Ddemos=disabled
+		-Darm-simd=disabled -Dneon=disabled -Da64-neon=disabled -Dgtk=disabled -Dlibpng=disabled
 	cd pixman && meson compile -C _build && meson install -C _build
 
 # --- PhysicsFS ------------------------------------------------------------
