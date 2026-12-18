@@ -21,7 +21,8 @@ concurrency:
 
 jobs:
   simulator:
-    runs-on: macos-15
+    # Expo SDK 58 needs a Swift newer than the one in Xcode 26.3 (macos-15).
+    runs-on: macos-26
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
