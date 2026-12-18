@@ -226,7 +226,8 @@ RUBY_CONFIGURE_ARGS := \
 
 # Ruby 3.1 predates clang 16, which turned these warnings into errors.
 # Its K&R declarations of getenv()/strerror() clash with the iOS SDK headers,
-# and dir.c wants <sys/vnode.h>, which only the macOS SDK has (just the
+# the old-style reserved_word() declaration of the parser does not match its
+# definition, and dir.c wants <sys/vnode.h>, which only the macOS SDK has (just the
 # vnode/filesystem type numbers): borrow that one header.
 RUBY_WNO := -Wno-error=incompatible-function-pointer-types -Wno-incompatible-function-pointer-types \
 	-Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types
@@ -234,6 +235,7 @@ RUBY_WNO := -Wno-error=incompatible-function-pointer-types -Wno-incompatible-fun
 $(LIBDIR)/libruby-static.a: | init_dirs
 	cd ruby && (test -f configure || autoreconf -i) && ($(MAKE) distclean >/dev/null 2>&1 || true) && \
 	sed -i '' -E '/^[[:space:]]*(extern )?char \*(getenv|strerror)\(\);$$/d' dir.c dln.c dln_find.c ruby.c error.c && \
+	sed -i '' -e 's|reserved_word(/\*!ANSI{\*/const char \*, unsigned int/\*}!ANSI\*/)|reserved_word(const char *, size_t)|' -e 's|reserved_word(/\*const char \*, unsigned int\*/)|reserved_word(const char *, size_t)|' defs/keywords defs/lex.c.src lex.c.blt && \
 	mkdir -p $(BUILD_PREFIX)/ruby-shim/sys && \
 	cp "$$(xcrun --sdk macosx --show-sdk-path)/usr/include/sys/vnode.h" $(BUILD_PREFIX)/ruby-shim/sys/vnode.h && \
 	$(CONFIGURE_ENV) CFLAGS="$(CFLAGS) $(RUBY_WNO) -I$(BUILD_PREFIX)/ruby-shim" ./configure --host=$(HOST_TRIPLE) --build=$(BUILD_TRIPLE) --target=$(HOST_TRIPLE) \
