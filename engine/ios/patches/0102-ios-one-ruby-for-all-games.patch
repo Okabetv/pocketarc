@@ -1,0 +1,180 @@
+diff --git a/binding/binding-mri.cpp b/binding/binding-mri.cpp
+index da0c243..7262bdc 100644
+--- a/binding/binding-mri.cpp
++++ b/binding/binding-mri.cpp
+@@ -1196,9 +1196,33 @@ static void showExc(VALUE exc, const BacktraceData &btData) {
+     showMsg(ms);
+ }
+ 
++#ifdef MKXPZ_BUILD_IOS
++/* Retrodex (iOS): Ruby stays alive between games (see main.cpp). What a game
++ * leaves behind (its classes, global variables, loaded files, threads) is
++ * removed before the next one starts, so each game starts clean. */
++static bool retrodexRubyStarted = false;
++
++static const char *retrodexRecordBaseline =
++    "$__retrodex_base = [Object.constants, global_variables, $LOADED_FEATURES.dup]";
++
++static const char *retrodexForgetGame =
++    "begin\n"
++    "  (Thread.list - [Thread.current]).each { |t| t.kill rescue nil }\n"
++    "  consts, globals, features = $__retrodex_base\n"
++    "  (Object.constants - consts).each { |c| Object.send(:remove_const, c) rescue nil }\n"
++    "  (global_variables - globals).each { |g| eval(\"#{g} = nil\") rescue nil }\n"
++    "  $LOADED_FEATURES.replace(features)\n"
++    "  GC.start\n"
++    "rescue Exception\n"
++    "end\n";
++#endif
++
+ static void mriBindingExecute() {
+     Config &conf = shState->rtData().config;
+     
++#ifdef MKXPZ_BUILD_IOS
++    if (!retrodexRubyStarted) {
++#endif
+ #if RAPI_MAJOR >= 2
+     /* Normally only a ruby executable would do a sysinit,
+      * but not doing it will lead to crashes due to closed
+@@ -1264,6 +1288,9 @@ static void mriBindingExecute() {
+     }
+     rb_enc_set_default_internal(rb_enc_from_encoding(rb_utf8_encoding()));
+     rb_enc_set_default_external(rb_enc_from_encoding(rb_utf8_encoding()));
++#ifdef MKXPZ_BUILD_IOS
++    } /* !retrodexRubyStarted */
++#endif
+ #else
+     ruby_init();
+     rb_eval_string("$KCODE='U'");
+@@ -1315,6 +1342,14 @@ static void mriBindingExecute() {
+     BacktraceData btData;
+     
+     mriBindingInit();
++
++#ifdef MKXPZ_BUILD_IOS
++    if (!retrodexRubyStarted) {
++        rb_eval_string(retrodexRecordBaseline);
++        retrodexRubyStarted = true;
++    }
++    rb_set_errinfo(Qnil);
++#endif
+     
+     std::string &customScript = conf.customScript;
+     if (!customScript.empty())
+@@ -1330,7 +1365,15 @@ static void mriBindingExecute() {
+     if (!NIL_P(exc) && !rb_obj_is_kind_of(exc, rb_eSystemExit))
+         showExc(exc, btData);
+     
++#ifdef MKXPZ_BUILD_IOS
++    rb_set_errinfo(Qnil);
++    int forgetState = 0;
++    rb_eval_string_protect(retrodexForgetGame, &forgetState);
++    rb_set_errinfo(Qnil);
++    shState->setBindingData(nullptr);
++#else
+     ruby_cleanup(0);
++#endif
+     
+     shState->rtData().rqTermAck.set();
+ }
+diff --git a/src/main.cpp b/src/main.cpp
+index 0894ae5..7e65d9e 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -179,6 +179,72 @@ int rgssThreadFun(void *userdata) {
+   return 0;
+ }
+ 
++#ifdef MKXPZ_BUILD_IOS
++/* Retrodex (iOS): Ruby can only start once per process, and only the thread
++ * that started it may run Ruby code. iOS apps have a single process (there is
++ * no separate game process as on Android), so every game runs on the same
++ * long-lived "rgss" thread, one after the other: the app goes back to its
++ * Library when a game ends, and can start another one. */
++#include <pthread.h>
++#include <mutex>
++#include <condition_variable>
++
++namespace {
++struct RgssWorker {
++  std::mutex m;
++  std::condition_variable cv;
++  RGSSThreadData *job = nullptr;
++  bool busy = false;
++  bool started = false;
++
++  static void *loop(void *self) {
++    RgssWorker *w = static_cast<RgssWorker *>(self);
++    pthread_setname_np("rgss");
++    for (;;) {
++      RGSSThreadData *job;
++      {
++        std::unique_lock<std::mutex> lock(w->m);
++        w->cv.wait(lock, [w] { return w->job != nullptr; });
++        job = w->job;
++      }
++      rgssThreadFun(job);
++      {
++        std::lock_guard<std::mutex> lock(w->m);
++        w->job = nullptr;
++        w->busy = false;
++      }
++      w->cv.notify_all();
++    }
++    return nullptr;
++  }
++
++  void run(RGSSThreadData *data) {
++    std::unique_lock<std::mutex> lock(m);
++    if (!started) {
++      pthread_attr_t attr;
++      pthread_attr_init(&attr);
++      /* Ruby needs a deep stack (scripts recurse a lot). */
++      pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
++      pthread_t t;
++      pthread_create(&t, &attr, loop, this);
++      pthread_attr_destroy(&attr);
++      pthread_detach(t);
++      started = true;
++    }
++    busy = true;
++    job = data;
++    cv.notify_all();
++  }
++
++  void wait() {
++    std::unique_lock<std::mutex> lock(m);
++    cv.wait(lock, [this] { return !busy; });
++  }
++};
++RgssWorker rgssWorker;
++}
++#endif
++
+ static void printRgssVersion(int ver) {
+   const char *const makers[] = {"", "XP", "VX", "VX Ace"};
+ 
+@@ -539,7 +605,11 @@ int main(int argc, char *argv[]) {
+ #endif
+ 
+     /* Start RGSS thread */
++#ifdef MKXPZ_BUILD_IOS
++    rgssWorker.run(&rtData);
++#else
+     SDL_Thread *rgssThread = SDL_CreateThread(rgssThreadFun, "rgss", &rtData);
++#endif
+ 
+     /* Start event processing */
+     eventThread.process(rtData);
+@@ -562,7 +632,11 @@ int main(int argc, char *argv[]) {
+     /* If RGSS thread ack'd request, wait for it to shutdown,
+      * otherwise abandon hope and just end the process as is. */
+     if (rtData.rqTermAck)
++#ifdef MKXPZ_BUILD_IOS
++      rgssWorker.wait();
++#else
+       SDL_WaitThread(rgssThread, 0);
++#endif
+     else
+       SDL_ShowSimpleMessageBox(
+           SDL_MESSAGEBOX_ERROR, conf.game.title.c_str(),
