@@ -1,5 +1,6 @@
 # Builds the Retrodex app for real iPhones, signs it and uploads it to
-# TestFlight (App Store Connect). Started by hand from the Actions tab.
+# TestFlight (App Store Connect). Started by hand from the Actions tab, or by
+# changing engine/ios/TESTFLIGHT (one line: why this build is uploaded).
 #
 # Needs these repository secrets (Settings > Secrets and variables > Actions):
 #   APPLE_TEAM_ID   the 10-character Team ID of the Apple developer account
@@ -12,6 +13,9 @@ name: iOS TestFlight
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "engine/ios/TESTFLIGHT"
 
 permissions:
   contents: read
