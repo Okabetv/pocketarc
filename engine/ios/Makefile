@@ -217,9 +217,13 @@ RUBY_CONFIGURE_ARGS := \
 	ac_cv_func_execv=no ac_cv_func_execl=no ac_cv_func_execle=no ac_cv_func_execlp=no ac_cv_func_execvp=no \
 	ac_cv_func_fork_works=no ac_cv_func_vfork_works=no ac_cv_func_getcontext=no ac_cv_func_setcontext=no
 
+# Ruby 3.1 predates clang 16, which turned these warnings into errors.
+RUBY_WNO := -Wno-error=incompatible-function-pointer-types -Wno-incompatible-function-pointer-types \
+	-Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types
+
 $(LIBDIR)/libruby-static.a: | init_dirs
 	cd ruby && (test -f configure || autoreconf -i) && ($(MAKE) distclean >/dev/null 2>&1 || true) && \
 	sed -i '' -e 's/^char \*getenv();$$/\/* getenv: <stdlib.h> (iOS SDK) *\//' dln.c && \
-	$(CONFIGURE_ENV) ./configure --host=$(HOST_TRIPLE) --build=$(BUILD_TRIPLE) --target=$(HOST_TRIPLE) \
+	$(CONFIGURE_ENV) CFLAGS="$(CFLAGS) $(RUBY_WNO)" ./configure --host=$(HOST_TRIPLE) --build=$(BUILD_TRIPLE) --target=$(HOST_TRIPLE) \
 		--prefix="$(BUILD_PREFIX)" $(RUBY_CONFIGURE_ARGS) && \
 	$(MAKE) -j$(NPROC) && $(MAKE) install
