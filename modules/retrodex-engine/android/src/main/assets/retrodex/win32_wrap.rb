@@ -1182,6 +1182,106 @@ if $RETRODEX_RUBY18 || $RETRODEX_RUBY18_FILES
 	end
 end
 
+# >>> retrodex-silent-midi (tested by modules/retrodex-engine/test/retrodex_games_test.rb)
+# A MIDI file with no length at all (only meta events, e.g. Xenoverse's
+# Audio/BGM/blank.mid, played to silence the music) makes the engine's MIDI
+# player loop forever without advancing when it is played as looped music:
+# the next bgm_stop then waits for it and the game hangs. Engine patch 0013
+# fixes the player; until every installed engine has it, such a file is
+# played as what it is, silence: the music stops.
+module RetrodexSilentMidi
+	OTHER = %w[.ogg .mp3 .wav .wma .flac .opus]
+
+	def self.silent?(name)
+		@cache ||= {}
+		key = name.to_s
+		return @cache[key] if @cache.key?(key)
+		@cache[key] = check(key)
+	end
+
+	def self.check(name)
+		path = name if name =~ /\.midi?\z/i
+		unless path
+			return false if OTHER.any? { |e| File.file?(name + e) }
+			path = %w[.mid .midi].map { |e| name + e }.find { |f| File.file?(f) }
+		end
+		path && File.file?(path) ? no_length?(File.binread(path)) : false
+	rescue Exception
+		false
+	end
+
+	# true when every track is made of events at delta 0 only.
+	def self.no_length?(d)
+		return false unless d.byteslice(0, 4) == 'MThd'
+		pos = 8 + d.byteslice(4, 4).unpack1('N')
+		tracks = 0
+		while pos + 8 <= d.bytesize
+			id = d.byteslice(pos, 4)
+			len = d.byteslice(pos + 4, 4).unpack1('N')
+			pos += 8
+			if id == 'MTrk'
+				tracks += 1
+				return false unless track_no_length?(d, pos, [pos + len, d.bytesize].min)
+			end
+			pos += len
+		end
+		tracks > 0
+	end
+
+	def self.vlq(d, i)
+		v = 0
+		4.times do
+			b = d.getbyte(i)
+			return [nil, i] unless b
+			i += 1
+			v = (v << 7) | (b & 0x7f)
+			return [v, i] if b < 0x80
+		end
+		[v, i]
+	end
+
+	def self.track_no_length?(d, i, stop)
+		status = 0
+		while i < stop
+			delta, i = vlq(d, i)
+			return false if delta.nil? || delta > 0
+			b = d.getbyte(i)
+			return true unless b
+			if b == 0xFF
+				len, i = vlq(d, i + 2)
+				return false if len.nil?
+				i += len
+			elsif b == 0xF0 || b == 0xF7
+				len, i = vlq(d, i + 1)
+				return false if len.nil?
+				i += len
+			else
+				if b >= 0x80
+					status = b
+					i += 1
+				end
+				i += [0xC0, 0xD0].include?(status & 0xF0) ? 1 : 2
+			end
+		end
+		true
+	end
+
+	module Play
+		def bgm_play(name, *args)
+			return bgm_stop if RetrodexSilentMidi.silent?(name)
+			super
+		end
+
+		def bgs_play(name, *args)
+			return bgs_stop if RetrodexSilentMidi.silent?(name)
+			super
+		end
+	end
+end
+
+Audio.singleton_class.prepend(RetrodexSilentMidi::Play) if defined?(Audio)
+# <<< retrodex-silent-midi
+
 # >>> retrodex-discord
 # Discord Rich Presence does not exist on Android. Games made for mkxp-z on PC
 # (e.g. Pokemon Reborn) ship the Discord Ruby extension as a Windows DLL

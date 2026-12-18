@@ -395,6 +395,29 @@ class RetrodexGamesTest < Minitest::Test
     RubyVM::InstructionSequence.compile(out)
   end
 
+  def test_silent_midi
+    hdr = "MThd".b + [6, 1, 2, 120].pack("NnnN")[0, 10]
+    trk = ->(body) { "MTrk".b + [body.bytesize].pack("N") + body }
+    # Xenoverse's blank.mid: title, time and key signature, tempo, end
+    blank = hdr + trk.call(["00ff0308756e7469746c656400ff58040402180800ff59020000" \
+      "00ff510309 27c000ff2f00".delete(" ")].pack("H*")) + trk.call(["00ff21010000ff2f00"].pack("H*"))
+    assert RetrodexSilentMidi.no_length?(blank)
+    # one note: running status, a delta that is not 0
+    song = hdr + trk.call(["00903c40" "6000" "3c00" "00ff2f00"].pack("H*")) + trk.call(["00ff2f00"].pack("H*"))
+    refute RetrodexSilentMidi.no_length?(song)
+    refute RetrodexSilentMidi.no_length?("OggS")
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        FileUtils.mkdir_p("Audio/BGM")
+        File.binwrite("Audio/BGM/blank.mid", blank)
+        File.binwrite("Audio/BGM/song.mid", song)
+        assert RetrodexSilentMidi.silent?("Audio/BGM/blank")
+        refute RetrodexSilentMidi.silent?("Audio/BGM/song")
+        refute RetrodexSilentMidi.silent?("Audio/BGM/missing")
+      end
+    end
+  end
+
   def test_xenoverse_procs_with_return
     src = "Events.onMapChange+=proc {|sender,e|\n   return if !$PokemonGlobal\n   roam\n}\nkeep = proc { |a| a + 1 }\n"
     out = RetrodexXeno.fix_procs("Data/Scripts/089_PField_RoamingPokemon.rb", src)
