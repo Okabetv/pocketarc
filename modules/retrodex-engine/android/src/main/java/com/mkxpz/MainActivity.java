@@ -11,8 +11,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.view.View;
-import android.view.InputDevice;
-import android.hardware.input.InputManager;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ViewGroup.LayoutParams;
@@ -201,9 +199,7 @@ public class MainActivity extends SDLActivity
         }
 
         // Setup in-screen gamepad
-        // With a controller already connected the on-screen pad starts hidden;
-        // a touch on the screen shows it again.
-        mGamepadInvisible = (isAndroidTV() || isChromebook() || hasExternalController());
+        mGamepadInvisible = (isAndroidTV() || isChromebook());
         GamepadConfig gpadConfig = new GamepadConfig();
         mGamepad.init(gpadConfig, mGamepadInvisible);
         mGamepad.setOnKeyDownListener(SDLActivity::onNativeKeyDown);
@@ -211,21 +207,6 @@ public class MainActivity extends SDLActivity
 
         if (mLayout != null) {
             mGamepad.attachTo(this, mLayout);
-        }
-
-        // A controller connected while playing hides the on-screen pad too.
-        InputManager inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
-        if (inputManager != null) {
-            inputManager.registerInputDeviceListener(new InputManager.InputDeviceListener() {
-                @Override public void onInputDeviceAdded(int deviceId) {
-                    if (isExternalController(InputDevice.getDevice(deviceId)) && !mGamepadInvisible) {
-                        mGamepad.hideView();
-                        mGamepadInvisible = true;
-                    }
-                }
-                @Override public void onInputDeviceRemoved(int deviceId) {}
-                @Override public void onInputDeviceChanged(int deviceId) {}
-            }, new Handler(getMainLooper()));
         }
 
         // Setup FPS textview (a high-visibility overlay in the top-left corner).
@@ -485,25 +466,6 @@ public class MainActivity extends SDLActivity
             return true;
 
         return super.dispatchKeyEvent(evt);
-    }
-
-    /** A gamepad or joystick plugged in or paired (not one built into the phone). */
-    private static boolean isExternalController(InputDevice device)
-    {
-        if (device == null || device.isVirtual()) return false;
-        int sources = device.getSources();
-        boolean pad = (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-            || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
-        if (!pad) return false;
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || device.isExternal();
-    }
-
-    private static boolean hasExternalController()
-    {
-        for (int id : InputDevice.getDeviceIds()) {
-            if (isExternalController(InputDevice.getDevice(id))) return true;
-        }
-        return false;
     }
 
     @Override
