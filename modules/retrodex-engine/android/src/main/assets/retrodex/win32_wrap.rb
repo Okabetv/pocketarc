@@ -2572,6 +2572,61 @@ module RetrodexXeno
 		text
 	end
 
+	# The controls screen of the pause menu (229_NewCommandScreen, pictures
+	# Graphics/Pictures/NewCmd/page1 and page2): the PC keys drawn in the
+	# pictures become the phone buttons, and the labels (drawn by the script)
+	# say what each button does on the phone. Page 2 shows with the PokeWES.
+	# [button, top of the label]; the button is drawn centred on the label.
+	CMD_ROWS = [
+		[[:dpad, 40], ['A', 87], ['B', 134], ['B', 181], ['X', 228], ['L', 275]],
+		[['R', 84], ['SELECT', 140], ['X', 194], ['Y', 245]],
+	]
+	CMD_TEXTS = {
+		'it' => [["Muoviti / Scorri", "Interagisci / Conferma", "Annulla / Chiudi", "Tieni premuto per correre", "Menu (anche START)", "Usa lo strumento registrato"],
+		         ["Apri Funzione MN", "Apri lista degli Obiettivi", "Pok\u00e9dex: dal menu", "Apri Mappa"]],
+		'en' => [["Move / Navigate", "Interact / Confirm", "Cancel / Close", "Hold to run", "Menu (START too)", "Use the registered item"],
+		         ["Open MN Function", "Open Achievement list", "Pok\u00e9dex: from the menu", "Open Region Map"]],
+		'es' => [["Moverse / Desplazar", "Interactuar / Confirmar", "Cancelar / Cerrar", "Mantener para correr", "Men\u00fa (tambi\u00e9n START)", "Usar el objeto registrado"],
+		         ["Abrir funci\u00f3n MO", "Abrir lista de logros", "Pok\u00e9dex: desde el men\u00fa", "Abrir mapa"]],
+		'fr' => [["Se d\u00e9placer / Parcourir", "Interagir / Valider", "Annuler / Fermer", "Maintenir pour courir", "Menu (START aussi)", "Utiliser l'objet enregistr\u00e9"],
+		         ["Ouvrir fonction CS", "Ouvrir la liste des succ\u00e8s", "Pok\u00e9dex : depuis le menu", "Ouvrir la carte"]],
+	}
+	CMD_PAGES = [%r{(\A|[/\\])NewCmd[/\\]page1(\.png)?\z}i, %r{(\A|[/\\])NewCmd[/\\]page2(\.png)?\z}i]
+	CMD_SCREEN = [
+		["\t\ttextpos.push([_INTL(\"Move / Navigate\"),360,67,2,Color.new(248,248,248)])\n" \
+		 "\t\ttextpos.push([_INTL(\"Interact / Confirm\"),360,122,2,Color.new(248,248,248)])\n" \
+		 "\t\ttextpos.push([_INTL(\"Cancel / Close / Men\u00f9\"),360,174,2,Color.new(248,248,248)])\n" \
+		 "\t\ttextpos.push([_INTL(\"Hold to Run\"),360,225,2,Color.new(248,248,248)])\n" \
+		 "\t\ttextpos.push([_INTL(\"Registered Item\"),360,276,2,Color.new(248,248,248)])\n",
+		 "\t\tRetrodexXeno.cmd_labels(0).each { |t, y| textpos.push([t,360,y,2,Color.new(248,248,248)]) }\n"],
+		["\t\t\ttextpos.push([_INTL(\"Open MN Function\"),360,84,2,Color.new(248,248,248)])\n" \
+		 "\t\t\ttextpos.push([_INTL(\"Open Achievement list\"),360,140,2,Color.new(248,248,248)])\n" \
+		 "\t\t\ttextpos.push([_INTL(\"Open Pok\u00e9dex\"),360,194,2,Color.new(248,248,248)])\n" \
+		 "\t\t\ttextpos.push([_INTL(\"Open Region Map\"),360,245,2,Color.new(248,248,248)])\n",
+		 "\t\t\tRetrodexXeno.cmd_labels(1).each { |t, y| textpos.push([t,360,y,2,Color.new(248,248,248)]) }\n"],
+	]
+	# Colour of the page's translucent panel, used to clear the PC keys.
+	CMD_PANEL = [238, 238, 238, 46]
+
+	def self.cmd_labels(page)
+		texts = RetrodexControls.pick(CMD_TEXTS)[page]
+		CMD_ROWS[page].each_with_index.map { |(_, y), i| [texts[i], y] }
+	end
+
+	def self.draw_cmd(b, page)
+		return unless b.width == 512 && b.height == 384
+		b.fill_rect(50, 30, 216, 294, Color.new(*CMD_PANEL))
+		size = 34
+		CMD_ROWS[page].each do |key, y|
+			ky = y + 12 - size / 2
+			case key
+			when :dpad then RetrodexControls.dpad(b, 145 - size / 2, ky, size)
+			when 'A', 'B', 'X', 'Y' then RetrodexControls.button(b, 145 - size / 2, ky, key, size)
+			else RetrodexControls.pill(b, 145 - 45, ky, 90, size, key)
+			end
+		end
+	end
+
 	def self.game?
 		RetrodexControls.game_title =~ /\AXenoverse/i ? true : false
 	end
@@ -2591,6 +2646,10 @@ module RetrodexXeno
 		RetrodexSource.patch_file('249_Comp.rb', 'Xenoverse: engine screen captures', COMP_SNAP)
 		RetrodexSource.patch_file('045_Messages.rb', 'Xenoverse: phone keys in messages', MESSAGES)
 		RetrodexSource.patch_file('191_Advanced_Fullbox.rb', 'Xenoverse: phone keys in dialogues', FULLBOX)
+		RetrodexSource.patch_file('229_NewCommandScreen.rb', 'Xenoverse: phone controls screen', CMD_SCREEN)
+		CMD_PAGES.each_with_index do |re, page|
+			RetrodexControls.modify_picture(re) { |b| draw_cmd(b, page) }
+		end
 		# The file name has an accent: register it in both encodings, as the
 		# loader may hand the path over as UTF-8 or as raw bytes.
 		wes = "198_Pok\u00e9WES.rb"

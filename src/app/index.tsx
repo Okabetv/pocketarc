@@ -20,6 +20,7 @@ import {
   launchGame,
   listArchives,
   inspectZip,
+  releaseZip,
   listGames,
   pickCover,
   pickZip,
@@ -193,7 +194,12 @@ export default function LibraryScreen() {
     try {
       const zip = await pickZip();
       if (!zip) return;
-      const info = await inspectZip(zip);
+      let info;
+      try {
+        info = await inspectZip(zip, 'patch');
+      } finally {
+        releaseZip(zip);
+      }
       await setPatchInfo(game.path, zip.name, info.language ?? null, info.author ?? null);
       setGames(listGames());
       Alert.alert(

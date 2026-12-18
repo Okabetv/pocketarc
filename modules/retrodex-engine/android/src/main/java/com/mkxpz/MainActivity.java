@@ -262,6 +262,7 @@ public class MainActivity extends SDLActivity
         mSideMenu.setOnLoadArchiveListener(this::backToLibrary);
         mSideMenu.setOnImportSavesListener(this::pickImportSaves);
         mSideMenu.setOnExportSavesListener(this::pickExportSaves);
+        mSideMenu.setOnReportProblemListener(this::reportProblem);
 
         // Briefly hint at the grab handle on first launch.
         mSideMenu.revealHandle();
@@ -376,6 +377,17 @@ public class MainActivity extends SDLActivity
     }
 
     /** Retrodex: close the game and bring the app's Library back. */
+    /** Retrodex: saves a report asked for by the player (sent when back in the Library). */
+    private void reportProblem()
+    {
+        final String gamePath = GAME_PATH;
+        new Thread(() -> {
+            ErrorReports.saveUserReport(MainActivity.this, gamePath);
+            runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                R.string.report_saved, Toast.LENGTH_LONG).show());
+        }).start();
+    }
+
     private void backToLibrary()
     {
         Intent library = getPackageManager().getLaunchIntentForPackage(getPackageName());
@@ -418,6 +430,22 @@ public class MainActivity extends SDLActivity
     @Override
     protected void onDestroy()
     {
+        // super.onDestroy() waits for the SDL thread to end, but while the game
+        // is still loading its scripts mkxp-z does not read the quit event: the
+        // wait never ends, the process stays alive (100% CPU) and the next game
+        // started in it freezes. If the clean exit takes too long, end the
+        // process (SIGKILL, which the error reports treat as a normal exit).
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(3000);
+            } catch (InterruptedException ignored) {
+            }
+            Log.w(TAG, "Engine did not stop in time, killing the process");
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }, "retrodex-exit-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+
         super.onDestroy();
 
         // HACK: Exiting the JVM (process) since Ruby does not like when we

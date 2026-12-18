@@ -380,6 +380,28 @@ class RetrodexGamesTest < Minitest::Test
     assert_equal "    return Input.press?(Input::B) &&\n", run
   end
 
+  def test_xenoverse_command_screen
+    src = "def a\n\t\ttextpos.push([_INTL(\"Move / Navigate\"),360,67,2,Color.new(248,248,248)])\n" \
+      "\t\ttextpos.push([_INTL(\"Interact / Confirm\"),360,122,2,Color.new(248,248,248)])\n" \
+      "\t\ttextpos.push([_INTL(\"Cancel / Close / Men\u00f9\"),360,174,2,Color.new(248,248,248)])\n" \
+      "\t\ttextpos.push([_INTL(\"Hold to Run\"),360,225,2,Color.new(248,248,248)])\n" \
+      "\t\ttextpos.push([_INTL(\"Registered Item\"),360,276,2,Color.new(248,248,248)])\nend\n" \
+      "def b\n\t\t\ttextpos.push([_INTL(\"Open MN Function\"),360,84,2,Color.new(248,248,248)])\n" \
+      "\t\t\ttextpos.push([_INTL(\"Open Achievement list\"),360,140,2,Color.new(248,248,248)])\n" \
+      "\t\t\ttextpos.push([_INTL(\"Open Pok\u00e9dex\"),360,194,2,Color.new(248,248,248)])\n" \
+      "\t\t\ttextpos.push([_INTL(\"Open Region Map\"),360,245,2,Color.new(248,248,248)])\nend\n"
+    out = RetrodexSource.apply(src, RetrodexXeno::CMD_SCREEN, "test")
+    refute_includes out, "_INTL"
+    assert_equal 2, out.scan("RetrodexXeno.cmd_labels").length
+    RubyVM::InstructionSequence.compile(out)
+    RetrodexXeno::CMD_TEXTS.each_value do |pages|
+      pages.each_with_index { |t, i| assert_equal RetrodexXeno::CMD_ROWS[i].length, t.length }
+    end
+    assert_match RetrodexXeno::CMD_PAGES[0], "Graphics/Pictures/NewCmd/page1"
+    assert_match RetrodexXeno::CMD_PAGES[1], "Graphics\\Pictures\\NewCmd\\page2.png"
+    refute_match RetrodexXeno::CMD_PAGES[0], "Graphics/Pictures/NewCmd/page2"
+  end
+
   def test_xenoverse_text_entry
     src = "    if Input.triggerex?(0x1B)\n      ret=currenttext\n    end\n    if Input.triggerex?(13)\n      ret=window.text\n    end\n" \
       "      if Input.triggerex?(0x1B) && @minlength==0\n      if Input.triggerex?(13) && @sprites[\"entry\"].text.length>=@minlength\n" \

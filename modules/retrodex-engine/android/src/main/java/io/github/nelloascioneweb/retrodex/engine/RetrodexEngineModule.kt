@@ -329,6 +329,249 @@ class RetrodexEngineModule : Module() {
     throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
   }
 
+  // ---------------------------------------------------------------------------
+  // Picked zips made ready before reading: cloud copies and zips inside zips
+  // ---------------------------------------------------------------------------
+
+  /**
+   * A picked zip after [prepareZip]: a local file to read instead of the
+   * picked document (a one-time copy of a cloud file, or a zip that was
+   * inside the picked one). [inner] is that inner zip's name.
+   */
+  private class Prepared(val uri: Uri, val size: Long, val inner: String?, val files: List<File>)
+
+  private val prepared = java.util.concurrent.ConcurrentHashMap<String, Prepared>()
+
+  /** Document providers that serve files already on the phone (read in place). */
+  private val localAuthorities = setOf(
+    "com.android.externalstorage.documents",
+    "com.android.providers.downloads.documents",
+    "com.android.providers.media.documents",
+    "media",
+    "downloads",
+  )
+
+  private fun isLocal(uri: Uri) = uri.scheme == "file" || uri.authority in localAuthorities
+
+  private fun importCacheDir(): File = File(context.cacheDir, "import").apply { mkdirs() }
+
+  private fun newCacheFile(): File =
+    File(importCacheDir(), "${System.currentTimeMillis()}-${(1000..9999).random()}.zip")
+
+  /** The zip to read for a picked document: its prepared copy, or the document itself. */
+  private fun sourceFor(uriString: String): Uri = prepared[uriString]?.uri ?: Uri.parse(uriString)
+
+  private fun releasePrepared(uriString: String) {
+    prepared.remove(uriString)?.files?.forEach { it.delete() }
+  }
+
+  /**
+   * Copies a document that is not on the phone (Google Drive, OneDrive…) into
+   * the cache once, so the rest of the import reads a local file instead of
+   * downloading it again for every pass. A broken download becomes
+   * ERR_CLOUD_READ, which the app explains in plain words.
+   */
+  private fun copyToCache(uri: Uri, key: String, size: Long, dest: File) {
+    try {
+      val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
+      input.use { i ->
+        dest.outputStream().use { o ->
+          val buffer = ByteArray(1024 * 1024)
+          var done = 0L
+          var last = 0L
+          while (true) {
+            val n = i.read(buffer)
+            if (n < 0) break
+            o.write(buffer, 0, n)
+            done += n
+            if (done - last > 2L * 1024 * 1024) {
+              last = done
+              sendEvent("onExtractProgress", mapOf("path" to key, "phase" to "download", "done" to done.toDouble(), "total" to size.toDouble()))
+            }
+          }
+        }
+      }
+    } catch (e: Exception) {
+      dest.delete()
+      throw CodedException("ERR_CLOUD_READ", "${uri.authority}: ${e.message ?: e.javaClass.simpleName}", e)
+    }
+    if (size > 0 && dest.length() < size) {
+      val got = dest.length()
+      dest.delete()
+      throw CodedException("ERR_CLOUD_READ", "${uri.authority}: copied $got of $size bytes", null)
+    }
+  }
+
+  /** Runs [block] on [uri] opened as a seekable zip, retrying file names with the Windows charset. */
+  private fun <T> withZipFile(uri: Uri, block: (ZipFile, Charset) -> T): T {
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+      try {
+        if (uri.scheme == "file") {
+          return ZipFile(File(uri.path!!), charset).use { block(it, charset) }
+        }
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IOException("Cannot open the file")
+        return pfd.use { ZipFile(File("/proc/self/fd/${it.fd}"), charset).use { zf -> block(zf, charset) } }
+      } catch (e: IllegalArgumentException) {
+        continue
+      }
+    }
+    throw IOException("Cannot read the archive")
+  }
+
+  /** Files that may sit next to the zips in a wrapper archive (readmes, links, pictures). */
+  private val wrapperExtras = setOf("txt", "md", "url", "nfo", "htm", "html", "pdf", "rtf", "jpg", "jpeg", "png", "gif", "webp", "lnk", "db")
+
+  /**
+   * The zips inside an archive that holds only zips (plus readmes and the
+   * like), e.g. a game zipped again for sharing. Null for any other archive.
+   */
+  private fun innerZips(entries: List<ZipEntryInfo>): List<ZipEntryInfo>? {
+    val real = entries.filter { !it.name.startsWith("__MACOSX/") && !it.name.substringAfterLast('/').startsWith("._") }
+    val zips = real.filter { it.name.endsWith(".zip", ignoreCase = true) }
+    if (zips.isEmpty()) return null
+    val others = real.filter {
+      !it.name.endsWith(".zip", ignoreCase = true) && it.name.substringAfterLast('.', "").lowercase() !in wrapperExtras
+    }
+    return if (others.isEmpty()) zips else null
+  }
+
+  /** Names inside a zip that is itself an entry of [zf] (read as a stream, nothing written). */
+  private fun innerNames(zf: ZipFile, entry: ZipEntry): List<String> {
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+      try {
+        ZipInputStream(zf.getInputStream(entry).buffered(1024 * 1024), charset).use { zip ->
+          val list = mutableListOf<String>()
+          while (true) {
+            val e = zip.nextEntry ?: break
+            if (!e.isDirectory) list.add(zipName(e, charset))
+          }
+          return list
+        }
+      } catch (e: IllegalArgumentException) {
+        continue
+      }
+    }
+    return emptyList()
+  }
+
+  /**
+   * Picks the inner zip to use: for the game slot the first one holding a
+   * game, for the patch slot the first one that is not a game; otherwise the
+   * largest. Then copies it out to the cache with progress ("unpack").
+   */
+  private fun extractInnerZip(uri: Uri, candidates: List<ZipEntryInfo>, want: String, key: String, dest: File): String {
+    if (uri.scheme != "file") {
+      // A picked document can be opened as a seekable file only on some
+      // phones: on Android 11+ /proc/self/fd of a file in Download is often
+      // refused (EACCES). Then read it as a stream, in one pass.
+      val seekable = try {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+          java.io.FileInputStream(File("/proc/self/fd/${pfd.fd}")).close()
+          true
+        } ?: false
+      } catch (e: Exception) {
+        false
+      }
+      if (!seekable) return extractInnerZipStream(uri, candidates, want, key, dest)
+    }
+    return withZipFile(uri) { zf, charset ->
+      val entries = zf.entries().toList().filter { !it.isDirectory }
+      val byName = entries.associateBy { zipName(it, charset) }
+      val sorted = candidates.sortedByDescending { it.size }.mapNotNull { c -> byName[c.name]?.let { c.name to it } }
+      if (sorted.isEmpty()) throw IOException("Inner zip not found")
+      val chosen = if (sorted.size == 1) {
+        sorted[0]
+      } else {
+        sorted.firstOrNull { (_, e) ->
+          val kind = classify(innerNames(zf, e))
+          if (want == "patch") kind == "files" || kind == "installer" else kind == "game"
+        } ?: sorted[0]
+      }
+      val entry = chosen.second
+      val total = maxOf(entry.size, 0L)
+      zf.getInputStream(entry).use { copyWithProgress(it, dest, key, total) }
+      chosen.first.substringAfterLast('/')
+    }
+  }
+
+  /** Copies [input] to [dest], sending "unpack" progress for [key]. */
+  private fun copyWithProgress(input: java.io.InputStream, dest: File, key: String, total: Long) {
+    dest.outputStream().use { output ->
+      val buffer = ByteArray(1024 * 1024)
+      var done = 0L
+      var last = 0L
+      while (true) {
+        val n = input.read(buffer)
+        if (n < 0) break
+        output.write(buffer, 0, n)
+        done += n
+        if (done - last > 4L * 1024 * 1024) {
+          last = done
+          sendEvent("onExtractProgress", mapOf("path" to key, "phase" to "unpack", "done" to done.toDouble(), "total" to total.toDouble()))
+        }
+      }
+    }
+  }
+
+  /**
+   * [extractInnerZip] for a document that can only be read as a stream: one
+   * pass over the archive, copying each candidate out and keeping the first
+   * that fits [want] (or else the largest), so at most two copies exist.
+   */
+  private fun extractInnerZipStream(uri: Uri, candidates: List<ZipEntryInfo>, want: String, key: String, dest: File): String {
+    val wanted = candidates.map { it.name }.toSet()
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+      var best: Pair<String, File>? = null
+      val temp = File(dest.path + ".part")
+      try {
+        val raw = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
+        ZipInputStream(raw.buffered(1024 * 1024), charset).use { zip ->
+          while (true) {
+            val entry = zip.nextEntry ?: break
+            if (entry.isDirectory) continue
+            val name = zipName(entry, charset)
+            if (name !in wanted) continue
+            val size = candidates.first { it.name == name }.size
+            copyWithProgress(zip, temp, key, size)
+            val fits = candidates.size == 1 || run {
+              val kind = classify(zipNamesOf(temp))
+              if (want == "patch") kind == "files" || kind == "installer" else kind == "game"
+            }
+            val kept = best
+            if (fits || kept == null || temp.length() > kept.second.length()) {
+              dest.delete()
+              if (!temp.renameTo(dest)) throw IOException("Cannot keep the inner zip")
+              best = name to dest
+            }
+            if (fits) break
+          }
+        }
+        temp.delete()
+        val found = best ?: throw IOException("Inner zip not found")
+        return found.first.substringAfterLast('/')
+      } catch (e: IllegalArgumentException) {
+        temp.delete()
+        dest.delete()
+        continue
+      }
+    }
+    throw IOException("Cannot read the archive")
+  }
+
+  /** Names inside a local zip file (empty when it can't be read). */
+  private fun zipNamesOf(file: File): List<String> {
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+      try {
+        return ZipFile(file, charset).use { zf -> zf.entries().toList().filter { !it.isDirectory }.map { zipName(it, charset) } }
+      } catch (e: IllegalArgumentException) {
+        continue
+      } catch (e: Exception) {
+        return emptyList()
+      }
+    }
+    return emptyList()
+  }
+
   /** Language of a translation patch from the archive and readme names (e.g. "ITA"). */
   private fun guessLanguage(archiveName: String, names: List<String>): String? {
     val words = (listOf(archiveName) + names.map { it.substringAfterLast('/') })
@@ -528,6 +771,15 @@ class RetrodexEngineModule : Module() {
 
     Events("onExtractProgress")
 
+    // Copies left by an import that did not finish (the app was closed).
+    OnCreate {
+      try {
+        appContext.reactContext?.cacheDir?.let { File(it, "import").deleteRecursively() }
+      } catch (e: Exception) {
+        // Only a cache.
+      }
+    }
+
     // Opens the system file picker for a .zip; resolves with {uri, name, size} or null.
     AsyncFunction("pickZip") { promise: Promise ->
       if (pendingPick != null) {
@@ -640,8 +892,12 @@ class RetrodexEngineModule : Module() {
     }
 
     // Extracts a picked zip into games/<zip name>/; resolves with the game folder path.
-    AsyncFunction("importZip") { uriString: String, name: String, size: Double ->
-      val uri = Uri.parse(uriString)
+    AsyncFunction("importZip") { uriString: String, pickedName: String, pickedSize: Double ->
+      val ready = prepared[uriString]
+      val uri = sourceFor(uriString)
+      val size = ready?.size?.toDouble() ?: pickedSize
+      // A zip found inside the picked one names the game better than its wrapper.
+      val name = ready?.inner ?: pickedName
       val folderName = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 ._-]"), "_").trim().ifEmpty { "game" }
       val dest = File(importedGamesDir(), folderName)
       val existed = dest.exists()
@@ -667,24 +923,73 @@ class RetrodexEngineModule : Module() {
       game.absolutePath
     }
 
+    // Makes a picked zip ready to read: a file in the cloud is copied to the
+    // phone once, and a zip that only wraps other zips is opened to the one
+    // holding the game (or the patch, for want = "patch"), up to 3 levels.
+    // Progress goes through onExtractProgress (path = uri, phase =
+    // "download" or "unpack"). Resolves with { inner, size, copied }.
+    AsyncFunction("prepareZip") { uriString: String, size: Double, want: String ->
+      releasePrepared(uriString)
+      val files = mutableListOf<File>()
+      try {
+        var uri = Uri.parse(uriString)
+        var length = size.toLong()
+        var copied = false
+        if (!isLocal(uri)) {
+          val copy = newCacheFile().also { files.add(it) }
+          copyToCache(uri, uriString, length, copy)
+          uri = Uri.fromFile(copy)
+          length = copy.length()
+          copied = true
+        }
+        var inner: String? = null
+        for (level in 0 until 3) {
+          val entries = zipErrors { zipEntries(uri) }
+          if (classify(entries.map { it.name }) != "files") break
+          val candidates = innerZips(entries) ?: break
+          val out = newCacheFile().also { files.add(it) }
+          inner = zipErrors { extractInnerZip(uri, candidates, want, uriString, out) }
+          uri = Uri.fromFile(out)
+          length = out.length()
+        }
+        if (files.isNotEmpty()) {
+          // Only the last copy is read from now on.
+          files.dropLast(1).forEach { it.delete() }
+          prepared[uriString] = Prepared(uri, length, inner, listOf(files.last()))
+        }
+        mapOf("inner" to inner, "size" to length.toDouble(), "copied" to copied)
+      } catch (e: Exception) {
+        files.forEach { it.delete() }
+        throw e
+      }
+    }
+
+    // Deletes the copies made by prepareZip for a picked zip.
+    Function("releaseZip") { uriString: String -> releasePrepared(uriString) }
+
     // Reads only the archive index: what it contains, without extracting.
     AsyncFunction("inspectZip") { uriString: String, name: String ->
-      val names = zipErrors { zipEntries(Uri.parse(uriString)) }
+      val names = zipErrors { zipEntries(sourceFor(uriString)) }
       val list = names.map { it.name }
+      val inner = prepared[uriString]?.inner
       mapOf(
         "kind" to classify(list),
         "files" to list.size,
         "bytes" to names.sumOf { it.size }.toDouble(),
-        "language" to guessLanguage(name, list),
-        "author" to guessAuthor(name)
+        "language" to guessLanguage(listOfNotNull(name, inner).joinToString(" "), list),
+        "author" to (inner?.let { guessAuthor(it) } ?: guessAuthor(name)),
+        "inner" to inner
       )
     }
 
     // Extracts a translation patch over an installed game, replacing files
     // with the same path whatever their letter case. Resolves with the number
     // of files written.
-    AsyncFunction("applyPatch") { uriString: String, name: String, size: Double, gamePath: String ->
-      val uri = Uri.parse(uriString)
+    AsyncFunction("applyPatch") { uriString: String, pickedName: String, pickedSize: Double, gamePath: String ->
+      val ready = prepared[uriString]
+      val uri = sourceFor(uriString)
+      val size = ready?.size?.toDouble() ?: pickedSize
+      val name = ready?.inner ?: pickedName
       val game = File(gamePath).canonicalFile
       if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
       val names = zipErrors { zipEntries(uri) }.map { it.name }
@@ -742,8 +1047,8 @@ class RetrodexEngineModule : Module() {
       prepareForAndroid(game)
       writeMeta(game) { meta ->
         meta.put("patchName", name).put("patchFiles", written).put("patchedAt", System.currentTimeMillis())
-        guessLanguage(name, names)?.let { meta.put("patchLanguage", it) } ?: meta.remove("patchLanguage")
-        guessAuthor(name)?.let { meta.put("patchAuthor", it) } ?: meta.remove("patchAuthor")
+        guessLanguage("$pickedName $name", names)?.let { meta.put("patchLanguage", it) } ?: meta.remove("patchLanguage")
+        (guessAuthor(name) ?: guessAuthor(pickedName))?.let { meta.put("patchAuthor", it) } ?: meta.remove("patchAuthor")
       }
       written
     }
