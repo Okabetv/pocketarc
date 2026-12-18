@@ -75,7 +75,7 @@ Pod::Spec.new do |s|
   s.dependency 'ZIPFoundation', '~> 0.9'
 
   s.source_files = 'ios/*.{h,m,mm,swift}'
-  s.private_header_files = 'ios/*.h'
+  s.public_header_files = 'ios/RetrodexGameLauncher.h'
   s.vendored_frameworks = 'ios/Engine/RetrodexMkxpz.xcframework'
   s.resource_bundles = {
     'RetrodexEngineAssets' => [
