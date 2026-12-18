@@ -382,8 +382,11 @@ class RetrodexGamesTest < Minitest::Test
 
   def test_xenoverse_text_entry
     src = "    if Input.triggerex?(0x1B)\n      ret=currenttext\n    end\n    if Input.triggerex?(13)\n      ret=window.text\n    end\n" \
-      "      if Input.triggerex?(0x1B) && @minlength==0\n      if Input.triggerex?(13) && @sprites[\"entry\"].text.length>=@minlength\n"
+      "      if Input.triggerex?(0x1B) && @minlength==0\n      if Input.triggerex?(13) && @sprites[\"entry\"].text.length>=@minlength\n" \
+      "  window.dispose\n  Input.update\n  return ret\nend\n" \
+      "  def pbEndScene\n    pbFadeOutAndHide(@sprites)\n    pbDisposeSpriteHash(@sprites)\n    @viewport.dispose\n  end\n"
     out = RetrodexSource.apply(src, RetrodexXeno::TEXT_ENTRY, "test")
+    assert_equal 2, out.scan("Input.text_input = false").length
     assert_equal 2, out.scan("RetrodexControls.confirm_text?").length
     assert_equal 2, out.scan("RetrodexControls.cancel_text?").length
     help = "textpos.push([_INTL(\"Enter text using the keyboard. Press ENTER to confirm.\"),256,2,2,c])\n" \

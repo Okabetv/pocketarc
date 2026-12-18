@@ -2463,6 +2463,12 @@ module RetrodexXeno
 		 "      if (Input.triggerex?(0x1B) || RetrodexControls.cancel_text?) && @minlength==0\n"],
 		["      if Input.triggerex?(13) && @sprites[\"entry\"].text.length>=@minlength\n",
 		 "      if (Input.triggerex?(13) || RetrodexControls.confirm_text?) && @sprites[\"entry\"].text.length>=@minlength\n"],
+		# The game turns the phone keyboard off only on Enter: left with A, B
+		# or Esc it stayed on, and any later tap on the screen opened it.
+		["  window.dispose\n  Input.update\n  return ret\nend\n",
+		 "  window.dispose\n  Input.text_input = false if Input.respond_to?(:text_input=)\n  Input.update\n  return ret\nend\n"],
+		["  def pbEndScene\n    pbFadeOutAndHide(@sprites)\n    pbDisposeSpriteHash(@sprites)\n    @viewport.dispose\n  end\n",
+		 "  def pbEndScene\n    pbFadeOutAndHide(@sprites)\n    pbDisposeSpriteHash(@sprites)\n    @viewport.dispose\n    Input.text_input = false if Input.respond_to?(:text_input=)\n  end\n"],
 	]
 	TEXT_HELP = [
 		['_INTL("Enter text using the keyboard. Press ESC to cancel, or ENTER to confirm.")',
