@@ -41,8 +41,11 @@ jobs:
             [ -n "${!s}" ] || missing="$missing $s"
           done
           if [ -n "$missing" ]; then
-            echo "::error::Missing repository secrets:$missing"
-            exit 1
+            # Without the key: only check that the app builds for real iPhones.
+            echo "::warning::Missing repository secrets:$missing. Building without signing, nothing is uploaded."
+            echo "SIGN=no" >> "$GITHUB_ENV"
+          else
+            echo "SIGN=yes" >> "$GITHUB_ENV"
           fi
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -55,6 +58,7 @@ jobs:
           sudo xcode-select -s "$XC"
           xcodebuild -version
       - name: API key
+        if: env.SIGN == 'yes'
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
@@ -76,15 +80,19 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
+          if [ "$SIGN" = yes ]; then
+            SIGNING=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID"
+                     -authenticationKeyIssuerID "$ASC_ISSUER_ID" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic)
+          else
+            SIGNING=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
+          fi
           xcodebuild -workspace Retrodex.xcworkspace -scheme Retrodex -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Retrodex.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
-            COMPILER_INDEX_STORE_ENABLE=NO archive 2>&1 | tee ../archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+            "${SIGNING[@]}" COMPILER_INDEX_STORE_ENABLE=NO archive 2>&1 | tee ../archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
           grep -q "ARCHIVE SUCCEEDED" ../archive.log || { grep -B5 -A20 "error:" ../archive.log | head -150; exit 1; }
+          du -sh "$RUNNER_TEMP/Retrodex.xcarchive/Products/Applications/"*.app
       - name: Upload to TestFlight
+        if: env.SIGN == 'yes'
         run: |
           cat > "$RUNNER_TEMP/export.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
