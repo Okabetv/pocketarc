@@ -2307,8 +2307,105 @@ module RetrodexUT
 end
 # <<< retrodex-ut
 
+# >>> retrodex-xeno
+# Xenoverse (Essentials 16-era game, scripts in Data/Scripts/*.rb, made for
+# an mkxp-z with Ruby 2.7). Ruby 3 turned some 2.7 warnings into errors.
+module RetrodexXeno
+	# Top-level class variables: a warning in Ruby 2.7, an error since Ruby 3.
+	WIN32API = [
+		["else\n  @@RGSSWINDOW=nil\n", "else\nclass Win32API\n  @@RGSSWINDOW=nil\n"],
+		["    raise \"Can't find RGSS player window\"\n    return 0\n  end\nend", "    raise \"Can't find RGSS player window\"\n    return 0\n  end\nend\nend"],
+	]
+
+	# "begin ... else ... end" without rescue: allowed by Ruby 2.7 (the else
+	# part runs after the body), a syntax error since. A rescue that raises
+	# again keeps the same behaviour.
+	ONLINE = [
+		["          yield record\n        else\n", "          yield record\n        rescue Exception\n          raise\n        else\n"],
+		["            yield record\n          end\n        else\n", "            yield record\n          end\n        rescue Exception\n          raise\n        else\n"],
+	]
+
+	# A fallback for players without the screen-size script: it checks for
+	# pbSetResizeFactor with respond_to?, which skips private methods, so it
+	# always runs and its snap_to_bitmap returns nil. Battle intros and the
+	# other effects that start from a picture of the screen get the engine's.
+	NO_SNAP = [["    def self.snap_to_bitmap; return nil; end\n", ""]]
+
+	# Phone buttons like the other games: X/START open the menu (was B), B
+	# goes back and runs when held (was the Z key), L uses the registered Key
+	# Item (was F5). Y map, R hidden moves and SELECT achievements as before.
+	SCENE_MAP = [
+		["    if Input.trigger?(Input::B)\n      unless pbMapInterpreterRunning? or $game_system.menu_disabled or $game_player.moving? or $game_switches[802]\n",
+		 "    if Input.trigger?(Input::A)\n      unless pbMapInterpreterRunning? or $game_system.menu_disabled or $game_player.moving? or $game_switches[802]\n"],
+		["    if Input.trigger?(Input::F5)\n", "    if Input.trigger?(Input::F5) || Input.trigger?(Input::L)\n"],
+		# The rhythm gym restarts with the R key of a PC keyboard: R does it
+		# there instead of opening the hidden moves.
+		["    if ($MKXP ? Input.triggerex?(:R) : Input.triggerex?(0x52)) && $game_switches[943]",
+		 "    if (($MKXP ? Input.triggerex?(:R) : Input.triggerex?(0x52)) || Input.trigger?(Input::R)) && $game_switches[943]"],
+		["      if Input.trigger?(Input::R)\n        unless pbMapInterpreterRunning?",
+		 "      if Input.trigger?(Input::R) && !$game_switches[943]\n        unless pbMapInterpreterRunning?"],
+	]
+	RUN = [["    return Input.press?(Input::A) &&\n", "    return Input.press?(Input::B) &&\n"]]
+
+	# Ruby 1.8 procs with "return" (see RetrodexRuby18.fix_procs). Here the
+	# scripts are evaluated inside the game's own loader method, so such a
+	# return does not raise: it leaves the loader, which still runs the
+	# main loop, and the game just closes (e.g. the roaming check on a map
+	# change, 089_PField_RoamingPokemon). Same fix, made on the
+	# script files when the loader reads them.
+	module ProcFix
+		def read(*args, **kw)
+			data = super
+			args.empty? && kw.empty? ? RetrodexXeno.fix_procs(path, data) : data
+		end
+	end
+
+	module ProcFixClass
+		def read(p, *args, **kw)
+			data = super
+			args.empty? && kw.empty? ? RetrodexXeno.fix_procs(p.to_s, data) : data
+		end
+	end
+
+	def self.fix_procs(path, text)
+		return text unless text.is_a?(String) && path.to_s =~ %r{(\A|[/\\])Data[/\\]Scripts[/\\][^/\\]+\.rb\z}i
+		result = RetrodexRuby18.fix_procs(text)
+		return text unless result
+		name = File.basename(path.to_s)
+		if (err = RetrodexRuby18.error_at(result[0], name))
+			RetrodexSource.log("Xenoverse: #{name}: proc fix skipped (line #{err[0]})")
+			return text
+		end
+		RetrodexSource.log("Xenoverse: #{name}: #{result[1]} procs with return fixed")
+		result[0]
+	rescue Exception => e
+		RetrodexSource.log("Xenoverse: proc fix skipped: #{e.class}: #{e.message}")
+		text
+	end
+
+	def self.game?
+		RetrodexControls.game_title =~ /\AXenoverse/i ? true : false
+	end
+
+	def self.run
+		return unless game?
+		RetrodexSource.install_file_hooks
+		File.prepend(ProcFix)
+		File.singleton_class.prepend(ProcFixClass)
+		RetrodexSource.patch_file('004_Win32API.rb', 'Xenoverse: Win32API for Ruby 3', WIN32API)
+		RetrodexSource.patch_file('700_OnlineBattles.rb', 'Xenoverse: online battles script for Ruby 3', ONLINE)
+		RetrodexSource.patch_file('145_PSystem_System.rb', 'Xenoverse: screen captures by the engine', NO_SNAP)
+		RetrodexSource.patch_file('048_Scene_Map.rb', 'Xenoverse: X/START menu, L registered item', SCENE_MAP)
+		RetrodexSource.patch_file('021_Walk_Run.rb', 'Xenoverse: hold B to run', RUN)
+	rescue Exception => e
+		RetrodexSource.log("Xenoverse fixes not set: #{e.class}: #{e.message}")
+	end
+end
+# <<< retrodex-xeno
+
 RetrodexSnapshot.run
 RetrodexOpalo.run
 RetrodexReborn.run
 RetrodexFireAsh.run
 RetrodexUT.run
+RetrodexXeno.run

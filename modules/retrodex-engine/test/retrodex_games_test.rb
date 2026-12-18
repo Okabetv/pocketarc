@@ -354,6 +354,43 @@ class RetrodexGamesTest < Minitest::Test
 
   # Every text table has the four app languages, with the same buttons in
   # the same order as the English one.
+  def test_xenoverse_ruby3_scripts
+    win = "if defined?($MKXP)\nelse\n  @@RGSSWINDOW=nil\n  def x\n    raise \"Can't find RGSS player window\"\n    return 0\n  end\nend\n"
+    out = RetrodexSource.apply(win, RetrodexXeno::WIN32API, "test")
+    assert_includes out, "else\nclass Win32API\n  @@RGSSWINDOW=nil\n"
+    RubyVM::InstructionSequence.compile(out)
+    online = "def m\nbegin\n          yield record\n        else\n          done\n        end\nend\n"
+    out = RetrodexSource.apply(online, [RetrodexXeno::ONLINE[0]], "test")
+    RubyVM::InstructionSequence.compile(out)
+    assert_includes out, "rescue Exception\n          raise\n        else\n"
+  end
+
+  def test_xenoverse_controls
+    map = "    if Input.trigger?(Input::B)\n      unless pbMapInterpreterRunning? or $game_system.menu_disabled or $game_player.moving? or $game_switches[802]\n    end\n" \
+      "    if ($MKXP ? Input.triggerex?(:R) : Input.triggerex?(0x52)) && $game_switches[943] #reset\n" \
+      "      if Input.trigger?(Input::R)\n        unless pbMapInterpreterRunning? or x\n" \
+      "    if Input.trigger?(Input::F5)\n"
+    out = RetrodexSource.apply(map, RetrodexXeno::SCENE_MAP, "test")
+    assert_includes out, "if Input.trigger?(Input::A)\n      unless"
+    assert_includes out, "Input.trigger?(Input::F5) || Input.trigger?(Input::L)"
+    assert_includes out, "|| Input.trigger?(Input::R)) && $game_switches[943]"
+    assert_includes out, "if Input.trigger?(Input::R) && !$game_switches[943]\n"
+    run = RetrodexSource.apply("    return Input.press?(Input::A) &&\n", RetrodexXeno::RUN, "test")
+    assert_equal "    return Input.press?(Input::B) &&\n", run
+  end
+
+  def test_xenoverse_procs_with_return
+    src = "Events.onMapChange+=proc {|sender,e|\n   return if !$PokemonGlobal\n   roam\n}\nkeep = proc { |a| a + 1 }\n"
+    out = RetrodexXeno.fix_procs("Data/Scripts/089_PField_RoamingPokemon.rb", src)
+    assert_includes out, "+=lambda {|sender=nil,e=nil,*|"
+    assert_includes out, "keep = proc { |a| a + 1 }"
+    assert_equal src, RetrodexXeno.fix_procs("Data/Other/089.rb", src)
+    # a lambda returns from itself, whatever the arguments
+    eval(out.sub("Events.onMapChange+=", "$xeno_h = ").sub("roam", "nil"))
+    assert_nil $xeno_h.call(nil, [1])
+    assert_nil $xeno_h.call
+  end
+
   def test_every_language_has_every_text
     langs = RetrodexControls::TEXTS.keys
     assert_equal %w[it en es fr], langs
