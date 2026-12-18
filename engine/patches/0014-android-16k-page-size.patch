@@ -33,42 +33,17 @@ index ff36c8c..3103552 100644
  	$(MAKE) -j$(NPROC) && $(MAKE) install
  	# We build libruby with "-Wl,-soname,libruby.so" so that both
  	# System.loadLibrary("ruby") and libmkxp-z.so's DT_NEEDED agree on a single
-diff --git a/android/meson-arm64-v8a.txt b/android/meson-arm64-v8a.txt
-index 18b1b05..611f8bb 100644
---- a/android/meson-arm64-v8a.txt
-+++ b/android/meson-arm64-v8a.txt
-@@ -10,3 +10,8 @@ system = 'android'
- cpu_family = 'aarch64'
- cpu = 'armv8-a'
- endian = 'little'
-+
-+[built-in options]
+diff --git a/android/deps/vars.sh b/android/deps/vars.sh
+index 8dfe911..0a7d4dd 100644
+--- a/android/deps/vars.sh
++++ b/android/deps/vars.sh
+@@ -26,7 +26,8 @@ export PATH="$TOOLCHAIN/bin:$DIR/build-${ABI}/bin:$PATH"
+ export PKG_CONFIG_LIBDIR="$DIR/build-${ABI}/lib/pkgconfig"
+ export CFLAGS="-I$DIR/build-${ABI}/include"
+ export CPPFLAGS="-I$DIR/build-${ABI}/include"
+-export LDFLAGS="-L$DIR/build-${ABI}/lib"
 +# Retrodex: 16 KB-aligned libraries for Google Play (see deps/Makefile).
-+c_link_args = ['-Wl,-z,max-page-size=16384']
-+cpp_link_args = ['-Wl,-z,max-page-size=16384']
-diff --git a/android/meson-armeabi-v7a.txt b/android/meson-armeabi-v7a.txt
-index 72eb329..6f1f2e7 100644
---- a/android/meson-armeabi-v7a.txt
-+++ b/android/meson-armeabi-v7a.txt
-@@ -10,3 +10,8 @@ system = 'android'
- cpu_family = 'arm'
- cpu = 'cortex-a7'
- endian = 'little'
-+
-+[built-in options]
-+# Retrodex: 16 KB-aligned libraries for Google Play (see deps/Makefile).
-+c_link_args = ['-Wl,-z,max-page-size=16384']
-+cpp_link_args = ['-Wl,-z,max-page-size=16384']
-diff --git a/android/meson-x86_64.txt b/android/meson-x86_64.txt
-index e18a039..c0948c3 100644
---- a/android/meson-x86_64.txt
-+++ b/android/meson-x86_64.txt
-@@ -10,3 +10,8 @@ system = 'android'
- cpu_family = 'x86_64'
- cpu = 'x86_64'
- endian = 'little'
-+
-+[built-in options]
-+# Retrodex: 16 KB-aligned libraries for Google Play (see deps/Makefile).
-+c_link_args = ['-Wl,-z,max-page-size=16384']
-+cpp_link_args = ['-Wl,-z,max-page-size=16384']
++export LDFLAGS="-L$DIR/build-${ABI}/lib -Wl,-z,max-page-size=16384"
+ 
+ echo "Android deps prefix: $MKXPZ_PREFIX"
+ echo "NDK toolchain:       $TOOLCHAIN"
