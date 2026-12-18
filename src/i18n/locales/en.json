@@ -151,7 +151,15 @@
     "checkNow": "Check for updates",
     "checking": "Checking…",
     "upToDate": "You have the latest version",
-    "checkError": "Can't check right now. Try again later."
+    "checkError": "Can't check right now. Try again later.",
+    "playHint": "It downloads from the Play Store while you play. Your games and saves stay.",
+    "playHintImmediate": "Your Retrodex has fallen behind: update it from the Play Store to get all the fixes. Your games and saves stay.",
+    "playUpdate": "Update",
+    "playDownloading": "The Play Store is downloading the update… {{percent}}%",
+    "playDownloadedTitle": "Update downloaded",
+    "playDownloadedBody": "Restart Retrodex to install it: it takes a few seconds and your games and saves stay.",
+    "restartInstall": "Restart and install",
+    "playError": "The update didn't work. Try again later or update from the Play Store."
   },
   "online": {
     "section": "Players online",

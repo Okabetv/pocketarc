@@ -11,12 +11,15 @@ import {
   allowInstalls,
   dismiss,
   installApkUpdate,
+  installPlayUpdate,
   isDismissed,
   restartOnUpdate,
   updateKey,
   useAppUpdates,
   type ApkDownload,
   type ApkRelease,
+  type PlayDownload,
+  type PlayUpdate,
 } from '@/lib/app-updates';
 
 /**
@@ -24,7 +27,7 @@ import {
  * ready: a new APK to install, or an EAS Update to apply with a restart.
  */
 export function UpdatePrompt() {
-  const { apk, apkDownload, loaded } = useAppUpdates();
+  const { apk, apkDownload, play, playDownload, loaded } = useAppUpdates();
   const { isUpdatePending, downloadedUpdate } = Updates.useUpdates();
   if (!loaded) return null;
 
@@ -36,6 +39,21 @@ export function UpdatePrompt() {
     return (
       <PromptFrame onClose={() => !busy && dismiss(key)}>
         <ApkBody apk={apk} download={apkDownload} onLater={() => dismiss(key)} scrollNotes />
+      </PromptFrame>
+    );
+  }
+
+  // Play build: a new version on Google Play.
+  if (play) {
+    // Play downloads it in the background; Settings shows the progress.
+    if (playDownload.phase === 'downloading') return null;
+    // "Later" on the offer does not hide "Restart and install" once it is downloaded.
+    const ready = playDownload.phase === 'downloaded';
+    const key = updateKey('play', ready ? `${play.version}:ready` : play.version);
+    if (isDismissed(key)) return null;
+    return (
+      <PromptFrame onClose={() => dismiss(key)}>
+        <PlayBody play={play} download={playDownload} onLater={() => dismiss(key)} />
       </PromptFrame>
     );
   }
@@ -62,6 +80,49 @@ function OtaBody({ onLater }: { onLater: () => void }) {
         <Button label={t('updates.restartNow')} onPress={restartOnUpdate} />
         <Button label={t('updates.later')} variant="secondary" onPress={onLater} />
       </View>
+    </>
+  );
+}
+
+/** Content for a new version on Google Play, also used in Settings. */
+export function PlayBody(props: { play: PlayUpdate; download: PlayDownload; onLater?: () => void }) {
+  const { t } = useTranslation();
+  const { play, download, onLater } = props;
+  if (download.phase === 'downloaded') {
+    return (
+      <>
+        <Text style={styles.title}>{t('updates.playDownloadedTitle')}</Text>
+        <Text style={styles.body}>{t('updates.playDownloadedBody')}</Text>
+        <View style={styles.buttons}>
+          <Button label={t('updates.restartInstall')} onPress={() => void installPlayUpdate()} />
+          {onLater && <Button label={t('updates.later')} variant="secondary" onPress={onLater} />}
+        </View>
+      </>
+    );
+  }
+  return (
+    <>
+      <Text style={styles.title}>{t('updates.apkTitle', { version: play.version })}</Text>
+      {download.phase === 'downloading' ? (
+        <View style={styles.progress}>
+          <ProgressBar percent={download.percent} />
+          <Text style={styles.hint}>{t('updates.playDownloading', { percent: download.percent })}</Text>
+        </View>
+      ) : (
+        <>
+          <Text style={styles.hint}>
+            {download.phase === 'error'
+              ? t('updates.playError')
+              : play.immediate
+                ? t('updates.playHintImmediate')
+                : t('updates.playHint')}
+          </Text>
+          <View style={styles.buttons}>
+            <Button label={t('updates.playUpdate')} onPress={() => void installPlayUpdate()} />
+            {onLater && <Button label={t('updates.later')} variant="secondary" onPress={onLater} />}
+          </View>
+        </>
+      )}
     </>
   );
 }

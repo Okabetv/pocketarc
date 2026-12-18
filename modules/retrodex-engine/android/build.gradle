@@ -92,4 +92,6 @@ android {
 dependencies {
   // Scalable dp units used by the on-screen gamepad layout.
   implementation 'com.intuit.sdp:sdp-android:1.1.0'
+  // Google Play in-app updates (PlayUpdater.kt), used by the Play build only.
+  implementation 'com.google.android.play:app-update:2.1.0'
 }

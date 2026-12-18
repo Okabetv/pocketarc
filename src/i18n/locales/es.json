@@ -154,7 +154,15 @@
     "checkNow": "Buscar actualizaciones",
     "checking": "Buscando…",
     "upToDate": "Tienes la última versión",
-    "checkError": "No se puede comprobar ahora. Inténtalo más tarde."
+    "checkError": "No se puede comprobar ahora. Inténtalo más tarde.",
+    "playHint": "Se descarga desde Play Store mientras juegas. Tus juegos y partidas se conservan.",
+    "playHintImmediate": "Tu Retrodex se ha quedado atrás: actualízalo desde Play Store para tener todas las correcciones. Tus juegos y partidas se conservan.",
+    "playUpdate": "Actualizar",
+    "playDownloading": "Play Store está descargando la actualización… {{percent}}%",
+    "playDownloadedTitle": "Actualización descargada",
+    "playDownloadedBody": "Reinicia Retrodex para instalarla: tarda unos segundos y tus juegos y partidas se conservan.",
+    "restartInstall": "Reiniciar e instalar",
+    "playError": "La actualización no se ha completado. Inténtalo más tarde o actualiza desde Play Store."
   },
   "online": {
     "section": "Jugadores en línea",
