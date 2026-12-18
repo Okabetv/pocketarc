@@ -78,7 +78,7 @@ jobs:
           SIMCTL_CHILD_RETRODEX_AUTOPLAY=TestGame SIMCTL_CHILD_RETRODEX_AUTOPLAY_TIMES=2 \
             xcrun simctl launch --stdout="$PWD/shots/engine-stdout.txt" --stderr="$PWD/shots/engine-stderr.txt" \
             "$DEVICE" io.github.nelloascioneweb.retrodex
-          for i in $(seq -w 1 12); do sleep 4; xcrun simctl io "$DEVICE" screenshot "shots/test-$i.png" >/dev/null 2>&1 || true; done
+          for i in $(seq -w 1 20); do sleep 2.5; xcrun simctl io "$DEVICE" screenshot "shots/test-$i.png" >/dev/null 2>&1 || true; done
           kill $LOGPID || true
           echo "--- result"; cat "$DATA/Library/Application Support/retrodex/saves/TestGame/retrodex-test.txt" || echo "no result file"
           cp "$DATA/Library/Application Support/retrodex/saves/TestGame/retrodex-test.txt" shots/ 2>/dev/null || true

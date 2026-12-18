@@ -10,6 +10,7 @@
 # (Ruby's build runs Ruby scripts; it cannot run the iOS miniruby).
 
 PLATFORM ?= sim
+IOS_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 MIN_IOS  ?= 15.1
 
 ifeq ($(PLATFORM),sim)
@@ -165,8 +166,17 @@ $(LIBDIR)/libfreetype.a: $(LIBDIR)/libpng.a
 	$(MAKE) -j$(NPROC) && $(MAKE) install
 
 # --- SDL2 -----------------------------------------------------------------
-$(LIBDIR)/libSDL2.a: | init_dirs
-	cd SDL2 && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+# Retrodex changes to SDL for iOS (engine/ios/sdl-patches). Bump the stamp's
+# number when a patch changes, so a cached SDL build is rebuilt.
+SDL_PATCH_STAMP := $(BUILD_PREFIX)/.sdl-patches-1
+$(SDL_PATCH_STAMP): | init_dirs
+	touch $@
+$(LIBDIR)/libSDL2.a: $(SDL_PATCH_STAMP) | init_dirs
+	cd SDL2 && for p in $(IOS_DIR)sdl-patches/*.patch; do \
+	  if patch -p1 -N --dry-run -s < "$$p" >/dev/null 2>&1; then patch -p1 -N < "$$p"; \
+	  elif patch -p1 -R --dry-run -s < "$$p" >/dev/null 2>&1; then echo "already applied: $$p"; \
+	  else echo "cannot apply $$p" >&2; exit 1; fi; done && \
+	rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
 	$(CMAKE) -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF && $(MAKE) -j$(NPROC) && $(MAKE) install
 
 # --- SDL2_image -----------------------------------------------------------

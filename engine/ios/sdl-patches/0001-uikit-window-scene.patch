@@ -1,0 +1,24 @@
+--- a/src/video/uikit/SDL_uikitwindow.m	2026-12-18 20:36:54.242237877 +0000
++++ b/src/video/uikit/SDL_uikitwindow.m	2026-12-18 20:36:54.257728679 +0000
+@@ -214,6 +214,21 @@
+         /* !!! FIXME: can we have a smaller view? */
+         UIWindow *uiwindow = [[SDL_uikitwindow alloc] initWithFrame:data.uiscreen.bounds];
+ 
++#if !TARGET_OS_TV
++        /* Retrodex: in apps that use scenes (React Native / Expo), a window
++         * that is not attached to a scene is never shown. */
++        if (@available(iOS 13.0, *)) {
++            for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
++                if ([scene isKindOfClass:[UIWindowScene class]]) {
++                    uiwindow.windowScene = (UIWindowScene *)scene;
++                    if (scene.activationState == UISceneActivationStateForegroundActive) {
++                        break;
++                    }
++                }
++            }
++        }
++#endif
++
+         /* put the window on an external display if appropriate. */
+         if (data.uiscreen != [UIScreen mainScreen]) {
+             [uiwindow setScreen:data.uiscreen];

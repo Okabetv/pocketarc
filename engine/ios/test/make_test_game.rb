@@ -19,6 +19,13 @@ INI
 main = <<~'RUBY'
   log = []
   begin
+    # Games change the engine's classes like this (alias + redefine). When a
+    # second game runs in the same app session, this must not stack up.
+    class Bitmap
+      alias retrodex_test_old_draw_text draw_text
+      def draw_text(*args); $retrodex_test_draws = ($retrodex_test_draws || 0) + 1; retrodex_test_old_draw_text(*args); end
+    end
+    log << "== run (previous game's global: #{$retrodex_test_draws.inspect})"
     log << "ruby #{RUBY_VERSION} #{RUBY_PLATFORM}"
     log << "platform #{System.platform rescue '?'}"
     log << "zlib #{Zlib::ZLIB_VERSION rescue 'missing'}"
@@ -45,6 +52,8 @@ main = <<~'RUBY'
     end
     log << "frames #{frames} in #{(Time.now - t0).round(2)} s"
     log << "screen #{Graphics.width}x#{Graphics.height}"
+    log << "draw_text calls #{$retrodex_test_draws}"
+    log << "encoding #{"\xe0".force_encoding('Windows-1252').encode('UTF-8') rescue 'missing'}"
   rescue Exception => e
     log << "ERROR #{e.class}: #{e.message}"
     log.concat(e.backtrace.first(10)) if e.backtrace
@@ -52,7 +61,7 @@ main = <<~'RUBY'
     begin
       dir = ENV['RETRODEX_SAVE_DIR'].to_s
       dir = '.' if dir.empty?
-      File.write(File.join(dir, 'retrodex-test.txt'), log.join("\n") + "\n")
+      File.open(File.join(dir, 'retrodex-test.txt'), 'a') { |f| f.write(log.join("\n") + "\n") }
     rescue Exception
     end
   end

@@ -60,16 +60,27 @@ LIBS=(
     "$PREFIX"/lib/libvorbisfile.a
     "$PREFIX"/lib/libvorbis.a
     "$PREFIX"/lib/libogg.a
-    "$PREFIX"/lib/libruby.3.1-static.a
 )
+# libruby.3.1-static.a carries dummy Init_ext/Init_enc (dmyext.o, dmyenc.o)
+# for programs without static extensions. Left in, they win over the real
+# ones and zlib, socket and the non-UTF-8 encodings are missing at run time.
+RUBYLIB_A="$OUT/$PLATFORM-libruby.a"
+mkdir -p "$OUT"
+cp "$PREFIX/lib/libruby.3.1-static.a" "$RUBYLIB_A"
+ar -d "$RUBYLIB_A" dmyext.o dmyenc.o
+LIBS+=("$RUBYLIB_A")
+[[ -f "$RUBY/enc/encinit.o" ]] && LIBS+=("$RUBY/enc/encinit.o") || { echo "missing: enc/encinit.o" >&2; exit 1; }
 # Ruby's statically linked extensions (zlib, socket, ...) and encodings are
 # not part of libruby.3.1-static.a: the ruby executable links them separately.
-[[ -f "$RUBY/ext/extinit.o" ]] && LIBS+=("$RUBY/ext/extinit.o")
+[[ -f "$RUBY/ext/extinit.o" ]] && LIBS+=("$RUBY/ext/extinit.o") || { echo "missing: ext/extinit.o" >&2; exit 1; }
 while IFS= read -r a; do LIBS+=("$a"); done < <(find "$RUBY/ext" "$RUBY/enc" -name '*.a' | sort)
 for l in "${LIBS[@]}"; do [[ -e "$l" ]] || { echo "missing: $l" >&2; exit 1; }; done
 mkdir -p "$OUT/$PLATFORM"
 libtool -static -no_warning_for_no_symbols -o "$OUT/$PLATFORM/libretrodex-engine.a" "${LIBS[@]}"
 ls -la "$OUT/$PLATFORM/libretrodex-engine.a"
+rm -f "$RUBYLIB_A"
+# The dummy initialisers must be gone, the real ones present.
+nm -g "$OUT/$PLATFORM/libretrodex-engine.a" 2>/dev/null | grep -E " T _Init_(ext|enc)$" | sort | uniq -c
 
 # Ruby standard library (pure Ruby files, loaded at run time).
 tar -czf "$OUT/$PLATFORM/ruby-stdlib.tar.gz" -C "$PREFIX/lib/ruby" 3.1.0

@@ -1,0 +1,99 @@
+diff --git a/binding/binding-mri.cpp b/binding/binding-mri.cpp
+index 7262bdc..d4c59c6 100644
+--- a/binding/binding-mri.cpp
++++ b/binding/binding-mri.cpp
+@@ -1202,16 +1202,56 @@ static void showExc(VALUE exc, const BacktraceData &btData) {
+  * removed before the next one starts, so each game starts clean. */
+ static bool retrodexRubyStarted = false;
+ 
++/* Recorded once, before the engine's own classes are defined: Ruby's core
++ * classes and modules with their constants and methods, the global variables
++ * and the loaded files. */
+ static const char *retrodexRecordBaseline =
+-    "$__retrodex_base = [Object.constants, global_variables, $LOADED_FEATURES.dup]";
++    "$__retrodex_base = begin\n"
++    "  meths = lambda do |k|\n"
++    "    h = {}\n"
++    "    [:public, :protected, :private].each do |v|\n"
++    "      k.send(:\"#{v}_instance_methods\", false).each { |n| h[n] = [v, k.instance_method(n)] }\n"
++    "    end\n"
++    "    h\n"
++    "  end\n"
++    "  mods = {}\n"
++    "  ObjectSpace.each_object(Module) do |m|\n"
++    "    next if m.singleton_class?\n"
++    "    mods[m] = [m.constants(false), meths.(m), meths.(m.singleton_class)]\n"
++    "  end\n"
++    "  gv = [:$VERBOSE, :$DEBUG, :$,, :$/, :$;, :$stdout, :$stderr, :$stdin]\n"
++    "  { mods: mods, meths: meths, globals: global_variables + [:$__retrodex_base],\n"
++    "    values: gv.map { |g| [g, eval(g.to_s)] }, features: $LOADED_FEATURES.dup }\n"
++    "end\n";
+ 
++/* Run after each game: puts everything above back as it was. A game's own
++ * classes and modules go away, and the changes it made to Ruby's classes
++ * (new or redefined methods, aliases, constants) are undone, so the next game
++ * starts as if Ruby had just started. */
+ static const char *retrodexForgetGame =
+     "begin\n"
+-    "  (Thread.list - [Thread.current]).each { |t| t.kill rescue nil }\n"
+-    "  consts, globals, features = $__retrodex_base\n"
+-    "  (Object.constants - consts).each { |c| Object.send(:remove_const, c) rescue nil }\n"
+-    "  (global_variables - globals).each { |g| eval(\"#{g} = nil\") rescue nil }\n"
+-    "  $LOADED_FEATURES.replace(features)\n"
++    "  base = $__retrodex_base\n"
++    "  (Thread.list - [Thread.current]).each { |t| (t.kill; t.join(1)) rescue nil }\n"
++    "  restore = lambda do |k, saved|\n"
++    "    cur = base[:meths].(k)\n"
++    "    cur.each do |n, (v, um)|\n"
++    "      next if saved.key?(n)\n"
++    "      k.send(:remove_method, n) rescue nil\n"
++    "    end\n"
++    "    saved.each do |n, (v, um)|\n"
++    "      now = cur[n]\n"
++    "      next if now && now[0] == v && now[1] == um\n"
++    "      (k.send(:define_method, n, um); k.send(v, n)) rescue nil\n"
++    "    end\n"
++    "  end\n"
++    "  base[:mods].each do |m, (consts, im, sm)|\n"
++    "    (m.constants(false) - consts).each { |c| m.send(:remove_const, c) rescue nil }\n"
++    "    restore.(m, im)\n"
++    "    restore.(m.singleton_class, sm)\n"
++    "  end\n"
++    "  (global_variables - base[:globals]).each { |g| eval(\"#{g} = nil\") rescue nil }\n"
++    "  base[:values].each { |g, v| eval(\"#{g} = v\") rescue nil }\n"
++    "  $LOADED_FEATURES.replace(base[:features])\n"
+     "  GC.start\n"
+     "rescue Exception\n"
+     "end\n";
+@@ -1286,11 +1326,11 @@ static void mriBindingExecute() {
+         shState->rtData().rqTermAck.set();
+         return;
+     }
+-    rb_enc_set_default_internal(rb_enc_from_encoding(rb_utf8_encoding()));
+-    rb_enc_set_default_external(rb_enc_from_encoding(rb_utf8_encoding()));
+ #ifdef MKXPZ_BUILD_IOS
+     } /* !retrodexRubyStarted */
+ #endif
++    rb_enc_set_default_internal(rb_enc_from_encoding(rb_utf8_encoding()));
++    rb_enc_set_default_external(rb_enc_from_encoding(rb_utf8_encoding()));
+ #else
+     ruby_init();
+     rb_eval_string("$KCODE='U'");
+@@ -1341,8 +1381,6 @@ static void mriBindingExecute() {
+     shState->setBindingData(&rbData);
+     BacktraceData btData;
+     
+-    mriBindingInit();
+-
+ #ifdef MKXPZ_BUILD_IOS
+     if (!retrodexRubyStarted) {
+         rb_eval_string(retrodexRecordBaseline);
+@@ -1350,6 +1388,8 @@ static void mriBindingExecute() {
+     }
+     rb_set_errinfo(Qnil);
+ #endif
++
++    mriBindingInit();
+     
+     std::string &customScript = conf.customScript;
+     if (!customScript.empty())
