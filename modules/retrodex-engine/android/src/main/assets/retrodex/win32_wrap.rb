@@ -1149,9 +1149,13 @@ module RetrodexStringInput18
 	end
 end
 
+# Xenoverse is a Ruby 1.8 game too, but its scripts are files
+# (Data/Scripts/*.rb): RetrodexXeno fixes them as the game reads them.
+$RETRODEX_RUBY18_FILES = ((File.read('Game.ini') rescue '') =~ /^\s*Title\s*=\s*Xenoverse/i) ? true : false
+
 # Methods that Ruby 1.8 had and current Ruby removed. Added only for games that
 # needed the 1.8 syntax fix above, so newer games see standard Ruby.
-if $RETRODEX_RUBY18
+if $RETRODEX_RUBY18 || $RETRODEX_RUBY18_FILES
 	RetrodexRuby18.run_bytes
 	RetrodexRuby18.run_procs
 	RetrodexRuby18.run_text_entry
@@ -2308,16 +2312,16 @@ end
 # <<< retrodex-ut
 
 # >>> retrodex-xeno
-# Xenoverse (Essentials 16-era game, scripts in Data/Scripts/*.rb, made for
-# an mkxp-z with Ruby 2.7). Ruby 3 turned some 2.7 warnings into errors.
+# Xenoverse (Essentials 16-era game for RPG Maker XP, Ruby 1.8; its scripts
+# are files, Data/Scripts/*.rb, read by a small loader in Scripts.rxdata).
 module RetrodexXeno
-	# Top-level class variables: a warning in Ruby 2.7, an error since Ruby 3.
+	# Top-level class variables: allowed by Ruby 1.8, an error since Ruby 3.
 	WIN32API = [
 		["else\n  @@RGSSWINDOW=nil\n", "else\nclass Win32API\n  @@RGSSWINDOW=nil\n"],
 		["    raise \"Can't find RGSS player window\"\n    return 0\n  end\nend", "    raise \"Can't find RGSS player window\"\n    return 0\n  end\nend\nend"],
 	]
 
-	# "begin ... else ... end" without rescue: allowed by Ruby 2.7 (the else
+	# "begin ... else ... end" without rescue: allowed by Ruby 1.8 (the else
 	# part runs after the body), a syntax error since. A rescue that raises
 	# again keeps the same behaviour.
 	ONLINE = [
@@ -2347,12 +2351,43 @@ module RetrodexXeno
 	]
 	RUN = [["    return Input.press?(Input::A) &&\n", "    return Input.press?(Input::B) &&\n"]]
 
-	# Ruby 1.8 procs with "return" (see RetrodexRuby18.fix_procs). Here the
-	# scripts are evaluated inside the game's own loader method, so such a
-	# return does not raise: it leaves the loader, which still runs the
-	# main loop, and the game just closes (e.g. the roaming check on a map
-	# change, 089_PField_RoamingPokemon). Same fix, made on the
-	# script files when the loader reads them.
+	# Names and passwords are typed on a PC keyboard only (no letter grid in
+	# this game): the phone keyboard types, gamepad A confirms and B cancels
+	# (Enter and Esc as before), and the help line says so.
+	TEXT_ENTRY = [
+		["    if Input.triggerex?(0x1B)\n      ret=currenttext\n",
+		 "    if Input.triggerex?(0x1B) || RetrodexControls.cancel_text?\n      ret=currenttext\n"],
+		["    if Input.triggerex?(13)\n      ret=window.text\n",
+		 "    if Input.triggerex?(13) || RetrodexControls.confirm_text?\n      ret=window.text\n"],
+		["      if Input.triggerex?(0x1B) && @minlength==0\n",
+		 "      if (Input.triggerex?(0x1B) || RetrodexControls.cancel_text?) && @minlength==0\n"],
+		["      if Input.triggerex?(13) && @sprites[\"entry\"].text.length>=@minlength\n",
+		 "      if (Input.triggerex?(13) || RetrodexControls.confirm_text?) && @sprites[\"entry\"].text.length>=@minlength\n"],
+	]
+	TEXT_HELP = [
+		['_INTL("Enter text using the keyboard. Press ESC to cancel, or ENTER to confirm.")',
+		 'RetrodexControls.pick(RetrodexXeno::TYPE_HELP)[0]'],
+		['_INTL("Enter text using the keyboard. Press ENTER to confirm.")',
+		 'RetrodexControls.pick(RetrodexXeno::TYPE_HELP)[1]'],
+	]
+	TYPE_HELP = {
+		'it' => ["Scrivi con la tastiera del telefono. A conferma, B annulla.", "Scrivi con la tastiera del telefono. A per confermare."],
+		'en' => ["Type with the phone keyboard. A confirms, B cancels.", "Type with the phone keyboard. A to confirm."],
+		'es' => ["Escribe con el teclado del tel\u00e9fono. A confirma, B cancela.", "Escribe con el teclado del tel\u00e9fono. A para confirmar."],
+		'fr' => ["\u00c9cris avec le clavier du t\u00e9l\u00e9phone. A confirme, B annule.", "\u00c9cris avec le clavier du t\u00e9l\u00e9phone. A pour confirmer."],
+	}
+
+	# Its own fix for mkxp (249_Comp) asks the engine for a method that this
+	# mkxp-z does not have: battle intros start from the engine's capture.
+	COMP_SNAP = [["    def self.snap_to_bitmap\n      return Graphics.mkxp_snap_to_bitmap\n    end\n", ""]]
+
+	# The Ruby 1.8 fixes made on Scripts.rxdata for the other old games
+	# (RetrodexRuby18), made here on the script files as the loader reads
+	# them: 1.8 syntax, byte reads, and procs with
+	# "return". Those procs matter most: the scripts are evaluated inside
+	# the loader's method, so such a return does not raise, it leaves the
+	# loader, which still runs the main loop, and the game closes (e.g. the
+	# roaming check on a map change, 089_PField_RoamingPokemon).
 	module ProcFix
 		def read(*args, **kw)
 			data = super
@@ -2369,15 +2404,23 @@ module RetrodexXeno
 
 	def self.fix_procs(path, text)
 		return text unless text.is_a?(String) && path.to_s =~ %r{(\A|[/\\])Data[/\\]Scripts[/\\][^/\\]+\.rb\z}i
-		result = RetrodexRuby18.fix_procs(text)
-		return text unless result
 		name = File.basename(path.to_s)
-		if (err = RetrodexRuby18.error_at(result[0], name))
-			RetrodexSource.log("Xenoverse: #{name}: proc fix skipped (line #{err[0]})")
-			return text
+		out = text
+		if (r = RetrodexRuby18.fix_script(out, name))
+			out = r[0]
+			RetrodexSource.log("Xenoverse: #{name}: #{r[1]} Ruby 1.8 lines fixed#{r[2] ? ", syntax error still at line #{r[2]}" : ''}")
 		end
-		RetrodexSource.log("Xenoverse: #{name}: #{result[1]} procs with return fixed")
-		result[0]
+		[[:fix_bytes, 'byte reads'], [:fix_procs, 'procs with return']].each do |fix, what|
+			r = RetrodexRuby18.send(fix, out)
+			next unless r
+			if (err = RetrodexRuby18.error_at(r[0], name))
+				RetrodexSource.log("Xenoverse: #{name}: #{what} not fixed (line #{err[0]})")
+				next
+			end
+			out = r[0]
+			RetrodexSource.log("Xenoverse: #{name}: #{r[1]} #{what} fixed")
+		end
+		out
 	rescue Exception => e
 		RetrodexSource.log("Xenoverse: proc fix skipped: #{e.class}: #{e.message}")
 		text
@@ -2397,6 +2440,9 @@ module RetrodexXeno
 		RetrodexSource.patch_file('145_PSystem_System.rb', 'Xenoverse: screen captures by the engine', NO_SNAP)
 		RetrodexSource.patch_file('048_Scene_Map.rb', 'Xenoverse: X/START menu, L registered item', SCENE_MAP)
 		RetrodexSource.patch_file('021_Walk_Run.rb', 'Xenoverse: hold B to run', RUN)
+		RetrodexSource.patch_file('046_TextEntry.rb', 'Xenoverse: A confirms typed text', TEXT_ENTRY)
+		RetrodexSource.patch_file('225_NewNameEntry.rb', 'Xenoverse: typing help', TEXT_HELP)
+		RetrodexSource.patch_file('249_Comp.rb', 'Xenoverse: engine screen captures', COMP_SNAP)
 	rescue Exception => e
 		RetrodexSource.log("Xenoverse fixes not set: #{e.class}: #{e.message}")
 	end

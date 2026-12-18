@@ -379,6 +379,22 @@ class RetrodexGamesTest < Minitest::Test
     assert_equal "    return Input.press?(Input::B) &&\n", run
   end
 
+  def test_xenoverse_text_entry
+    src = "    if Input.triggerex?(0x1B)\n      ret=currenttext\n    end\n    if Input.triggerex?(13)\n      ret=window.text\n    end\n" \
+      "      if Input.triggerex?(0x1B) && @minlength==0\n      if Input.triggerex?(13) && @sprites[\"entry\"].text.length>=@minlength\n"
+    out = RetrodexSource.apply(src, RetrodexXeno::TEXT_ENTRY, "test")
+    assert_equal 2, out.scan("RetrodexControls.confirm_text?").length
+    assert_equal 2, out.scan("RetrodexControls.cancel_text?").length
+    help = "textpos.push([_INTL(\"Enter text using the keyboard. Press ENTER to confirm.\"),256,2,2,c])\n" \
+      "textpos.push([_INTL(\"Enter text using the keyboard. Press ESC to cancel, or ENTER to confirm.\"),256,2,2,c])\n"
+    out = RetrodexSource.apply(help, RetrodexXeno::TEXT_HELP, "test")
+    assert_includes out, "RetrodexControls.pick(RetrodexXeno::TYPE_HELP)[1],256"
+    snap = "if $MKXP\n  module Graphics\n    def self.snap_to_bitmap\n      return Graphics.mkxp_snap_to_bitmap\n    end\n  end\nend\n"
+    out = RetrodexSource.apply(snap, RetrodexXeno::COMP_SNAP, "test")
+    refute_includes out, "mkxp_snap_to_bitmap"
+    RubyVM::InstructionSequence.compile(out)
+  end
+
   def test_xenoverse_procs_with_return
     src = "Events.onMapChange+=proc {|sender,e|\n   return if !$PokemonGlobal\n   roam\n}\nkeep = proc { |a| a + 1 }\n"
     out = RetrodexXeno.fix_procs("Data/Scripts/089_PField_RoamingPokemon.rb", src)
@@ -402,7 +418,7 @@ class RetrodexGamesTest < Minitest::Test
       rows.each_value { |list| assert_equal rows["en"].map(&:first), list.map(&:first) }
     end
     [RetrodexReborn::CHOICE, RetrodexReborn::AFTER, RetrodexUT::TYPE_HELP,
-     RetrodexUT::TURBO_TEXT, RetrodexUT::SHOOT_TEXT].each { |t| assert_equal langs, t.keys }
+     RetrodexUT::TURBO_TEXT, RetrodexUT::SHOOT_TEXT, RetrodexXeno::TYPE_HELP].each { |t| assert_equal langs, t.keys }
   end
 
   # Opalo "Map - Klein": a screen capture made of Windows calls gave an empty
