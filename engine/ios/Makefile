@@ -206,16 +206,16 @@ deps-core: $(LIBDIR)/libogg.a $(LIBDIR)/libvorbis.a $(LIBDIR)/libtheora.a $(LIBD
 	$(LIBDIR)/libSDL2_sound.a $(LIBDIR)/libuchardet.a $(LIBDIR)/libopenal.a
 
 # --- Ruby (static, extensions linked in) ----------------------------------
-# iOS cannot spawn processes (fork/system), so tell configure up front.
+# iOS has no system(): Ruby only calls it when it thinks there is no working
+# fork(). fork() exists in the SDK (it fails at run time, games never call it).
 RUBY_CONFIGURE_ARGS := \
 	--disable-shared --enable-static --enable-install-static-library \
 	--with-static-linked-ext --disable-rubygems --disable-install-doc \
 	--disable-jit-support --disable-dtrace --without-gmp \
 	--with-baseruby="$(shell command -v ruby)" \
 	--with-out-ext=readline,dbm,gdbm,win32,win32ole,fiddle,pty,openssl,syslog,etc \
-	ac_cv_func_fork=no ac_cv_func_vfork=no ac_cv_func_daemon=no ac_cv_func_system=no \
-	ac_cv_func_execv=no ac_cv_func_execl=no ac_cv_func_execle=no ac_cv_func_execlp=no ac_cv_func_execvp=no \
-	ac_cv_func_fork_works=no ac_cv_func_vfork_works=no ac_cv_func_getcontext=no ac_cv_func_setcontext=no
+	ac_cv_func_fork_works=yes ac_cv_func_vfork_works=no ac_cv_func_daemon=no \
+	ac_cv_func_getcontext=no ac_cv_func_setcontext=no
 
 # Ruby 3.1 predates clang 16, which turned these warnings into errors.
 RUBY_WNO := -Wno-error=incompatible-function-pointer-types -Wno-incompatible-function-pointer-types \
