@@ -66,7 +66,7 @@ Pod::Spec.new do |s|
   s.license        = 'GPL-3.0-or-later'
   s.author         = 'Retrodex'
   s.homepage       = 'https://github.com/nelloascioneweb/retrodex'
-  s.platforms      = { :ios => '15.1' }
+  s.platforms      = { :ios => '16.4' }
   s.swift_version  = '5.9'
   s.source         = { git: 'https://github.com/nelloascioneweb/retrodex.git' }
   s.static_framework = true

@@ -219,12 +219,17 @@ RUBY_CONFIGURE_ARGS := \
 	ac_cv_func_getentropy=no ac_cv_func_syscall=no ac_cv_func___syscall=no
 
 # Ruby 3.1 predates clang 16, which turned these warnings into errors.
+# Its K&R declarations of getenv()/strerror() clash with the iOS SDK headers,
+# and dir.c wants <sys/vnode.h>, which only the macOS SDK has (just the
+# vnode/filesystem type numbers): borrow that one header.
 RUBY_WNO := -Wno-error=incompatible-function-pointer-types -Wno-incompatible-function-pointer-types \
 	-Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types
 
 $(LIBDIR)/libruby-static.a: | init_dirs
 	cd ruby && (test -f configure || autoreconf -i) && ($(MAKE) distclean >/dev/null 2>&1 || true) && \
-	sed -i '' -e 's/^char \*getenv();$$/\/* getenv: <stdlib.h> (iOS SDK) *\//' dln.c && \
-	$(CONFIGURE_ENV) CFLAGS="$(CFLAGS) $(RUBY_WNO)" ./configure --host=$(HOST_TRIPLE) --build=$(BUILD_TRIPLE) --target=$(HOST_TRIPLE) \
+	sed -i '' -E '/^[[:space:]]*(extern )?char \*(getenv|strerror)\(\);$$/d' dir.c dln.c dln_find.c ruby.c error.c && \
+	mkdir -p $(BUILD_PREFIX)/ruby-shim/sys && \
+	cp "$$(xcrun --sdk macosx --show-sdk-path)/usr/include/sys/vnode.h" $(BUILD_PREFIX)/ruby-shim/sys/vnode.h && \
+	$(CONFIGURE_ENV) CFLAGS="$(CFLAGS) $(RUBY_WNO) -I$(BUILD_PREFIX)/ruby-shim" ./configure --host=$(HOST_TRIPLE) --build=$(BUILD_TRIPLE) --target=$(HOST_TRIPLE) \
 		--prefix="$(BUILD_PREFIX)" $(RUBY_CONFIGURE_ARGS) && \
 	$(MAKE) -j$(NPROC) && $(MAKE) install
