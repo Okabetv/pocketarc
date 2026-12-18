@@ -403,6 +403,9 @@ public class MainActivity extends SDLActivity
     {
         super.onStart();
 
+        // Retrodex: "players online" counter, while the game is on screen.
+        if (hasGame(new File(GAME_PATH))) OnlinePresence.start(this);
+
         if (!mStarted) {
             // Check for main OBB file
             if (new File(OBB_MAIN_FILENAME).exists()) {
@@ -428,8 +431,16 @@ public class MainActivity extends SDLActivity
     }
 
     @Override
+    protected void onStop()
+    {
+        OnlinePresence.stop();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy()
     {
+        OnlinePresence.stop();
         // super.onDestroy() waits for the SDL thread to end, but while the game
         // is still loading its scripts mkxp-z does not read the quit event: the
         // wait never ends, the process stays alive (100% CPU) and the next game

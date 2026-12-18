@@ -1210,6 +1210,23 @@ class RetrodexEngineModule : Module() {
       }
     }
 
+    // --- Players online (src/lib/online-players.ts) -------------------------
+    // Session for the engine's "in a game" signals; empty = counter off.
+    Function("setOnlineSession") { json: String ->
+      val dir = File(context.filesDir, "retrodex").apply { mkdirs() }
+      val out = File(dir, com.mkxpz.OnlinePresence.FILE_NAME)
+      if (json.isBlank()) {
+        out.delete()
+        return@Function
+      }
+      val part = File(dir, com.mkxpz.OnlinePresence.FILE_NAME + ".part")
+      part.writeText(json, Charsets.UTF_8)
+      if (!part.renameTo(out)) {
+        part.delete()
+        throw java.io.IOException("cannot write $out")
+      }
+    }
+
     // --- App updates (src/lib/app-updates.ts) ------------------------------
     Function("apkUpdatesAllowed") { AppUpdater.isAllowed(context) }
 

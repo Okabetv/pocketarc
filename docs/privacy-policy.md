@@ -44,8 +44,8 @@ pictures. Only the title is sent. You can also pick a cover from your phone inst
 
 ### 3. Players online counter (optional)
 
-Settings shows how many people have Retrodex open right now. While the app is
-open it sends, about once a minute, only:
+Settings shows how many people have Retrodex open right now. While the app or
+a game is open it sends, about once a minute, only:
 
 - a random code created each time the app starts (different from the
   installation ID of error reports), kept on the phone only while you are in a
@@ -152,7 +152,7 @@ copertina dal telefono.
 ### 3. Contatore dei giocatori online (facoltativo)
 
 Le Impostazioni mostrano quante persone hanno Retrodex aperta in questo momento.
-Mentre l'app è aperta invia, circa una volta al minuto, solo:
+Mentre l'app o un gioco sono aperti invia, circa una volta al minuto, solo:
 
 - un codice casuale creato a ogni avvio dell'app (diverso dal codice di
   installazione dei rapporti di errore), salvato sul telefono solo mentre sei in

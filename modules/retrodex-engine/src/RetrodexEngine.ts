@@ -109,6 +109,7 @@ type NativeEngine = {
   extractArchive?(path: string): Promise<string>;
   launchGame(path: string): void;
   setPreload?(source: string): void;
+  setOnlineSession?(json: string): void;
   engineTag?(): string;
   listErrorReports?(): { id: string; json: string }[];
   deleteErrorReport?(id: string): void;
@@ -345,6 +346,21 @@ export function launchGame(path: string, language?: string): void {
   const lang = /^[a-z]{2,3}$/.test(language ?? '') ? language : 'en';
   native.setPreload?.(`$RETRODEX_LANG = '${lang}'\n${PRELOAD_SOURCE}`);
   native.launchGame(path);
+}
+
+/**
+ * Gives the engine the "players online" session (JSON with id, url, key), or
+ * '' to stop. Returns false on APKs older than 0.2.15, whose engine sends no
+ * signals during a game.
+ */
+export function setOnlineSession(json: string): boolean {
+  try {
+    if (!native?.setOnlineSession) return false;
+    native.setOnlineSession(json);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** True when this build can store cover art for games. */
