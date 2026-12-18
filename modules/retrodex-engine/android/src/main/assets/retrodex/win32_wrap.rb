@@ -1149,9 +1149,13 @@ module RetrodexStringInput18
 	end
 end
 
+# Xenoverse is a Ruby 1.8 game too, but its scripts are files
+# (Data/Scripts/*.rb): RetrodexXeno fixes them as the game reads them.
+$RETRODEX_RUBY18_FILES = ((File.read('Game.ini') rescue '') =~ /^\s*Title\s*=\s*Xenoverse/i) ? true : false
+
 # Methods that Ruby 1.8 had and current Ruby removed. Added only for games that
 # needed the 1.8 syntax fix above, so newer games see standard Ruby.
-if $RETRODEX_RUBY18
+if $RETRODEX_RUBY18 || $RETRODEX_RUBY18_FILES
 	RetrodexRuby18.run_bytes
 	RetrodexRuby18.run_procs
 	RetrodexRuby18.run_text_entry
@@ -1177,6 +1181,106 @@ if $RETRODEX_RUBY18
 		alias_method :indices, :values_at unless method_defined?(:indices)
 	end
 end
+
+# >>> retrodex-silent-midi (tested by modules/retrodex-engine/test/retrodex_games_test.rb)
+# A MIDI file with no length at all (only meta events, e.g. Xenoverse's
+# Audio/BGM/blank.mid, played to silence the music) makes the engine's MIDI
+# player loop forever without advancing when it is played as looped music:
+# the next bgm_stop then waits for it and the game hangs. Engine patch 0013
+# fixes the player; until every installed engine has it, such a file is
+# played as what it is, silence: the music stops.
+module RetrodexSilentMidi
+	OTHER = %w[.ogg .mp3 .wav .wma .flac .opus]
+
+	def self.silent?(name)
+		@cache ||= {}
+		key = name.to_s
+		return @cache[key] if @cache.key?(key)
+		@cache[key] = check(key)
+	end
+
+	def self.check(name)
+		path = name if name =~ /\.midi?\z/i
+		unless path
+			return false if OTHER.any? { |e| File.file?(name + e) }
+			path = %w[.mid .midi].map { |e| name + e }.find { |f| File.file?(f) }
+		end
+		path && File.file?(path) ? no_length?(File.binread(path)) : false
+	rescue Exception
+		false
+	end
+
+	# true when every track is made of events at delta 0 only.
+	def self.no_length?(d)
+		return false unless d.byteslice(0, 4) == 'MThd'
+		pos = 8 + d.byteslice(4, 4).unpack1('N')
+		tracks = 0
+		while pos + 8 <= d.bytesize
+			id = d.byteslice(pos, 4)
+			len = d.byteslice(pos + 4, 4).unpack1('N')
+			pos += 8
+			if id == 'MTrk'
+				tracks += 1
+				return false unless track_no_length?(d, pos, [pos + len, d.bytesize].min)
+			end
+			pos += len
+		end
+		tracks > 0
+	end
+
+	def self.vlq(d, i)
+		v = 0
+		4.times do
+			b = d.getbyte(i)
+			return [nil, i] unless b
+			i += 1
+			v = (v << 7) | (b & 0x7f)
+			return [v, i] if b < 0x80
+		end
+		[v, i]
+	end
+
+	def self.track_no_length?(d, i, stop)
+		status = 0
+		while i < stop
+			delta, i = vlq(d, i)
+			return false if delta.nil? || delta > 0
+			b = d.getbyte(i)
+			return true unless b
+			if b == 0xFF
+				len, i = vlq(d, i + 2)
+				return false if len.nil?
+				i += len
+			elsif b == 0xF0 || b == 0xF7
+				len, i = vlq(d, i + 1)
+				return false if len.nil?
+				i += len
+			else
+				if b >= 0x80
+					status = b
+					i += 1
+				end
+				i += [0xC0, 0xD0].include?(status & 0xF0) ? 1 : 2
+			end
+		end
+		true
+	end
+
+	module Play
+		def bgm_play(name, *args)
+			return bgm_stop if RetrodexSilentMidi.silent?(name)
+			super
+		end
+
+		def bgs_play(name, *args)
+			return bgs_stop if RetrodexSilentMidi.silent?(name)
+			super
+		end
+	end
+end
+
+Audio.singleton_class.prepend(RetrodexSilentMidi::Play) if defined?(Audio)
+# <<< retrodex-silent-midi
 
 # >>> retrodex-discord
 # Discord Rich Presence does not exist on Android. Games made for mkxp-z on PC
@@ -2307,8 +2411,194 @@ module RetrodexUT
 end
 # <<< retrodex-ut
 
+# >>> retrodex-xeno
+# Xenoverse (Essentials 16-era game for RPG Maker XP, Ruby 1.8; its scripts
+# are files, Data/Scripts/*.rb, read by a small loader in Scripts.rxdata).
+module RetrodexXeno
+	# Top-level class variables: allowed by Ruby 1.8, an error since Ruby 3.
+	WIN32API = [
+		["else\n  @@RGSSWINDOW=nil\n", "else\nclass Win32API\n  @@RGSSWINDOW=nil\n"],
+		["    raise \"Can't find RGSS player window\"\n    return 0\n  end\nend", "    raise \"Can't find RGSS player window\"\n    return 0\n  end\nend\nend"],
+	]
+
+	# "begin ... else ... end" without rescue: allowed by Ruby 1.8 (the else
+	# part runs after the body), a syntax error since. A rescue that raises
+	# again keeps the same behaviour.
+	ONLINE = [
+		["          yield record\n        else\n", "          yield record\n        rescue Exception\n          raise\n        else\n"],
+		["            yield record\n          end\n        else\n", "            yield record\n          end\n        rescue Exception\n          raise\n        else\n"],
+	]
+
+	# A fallback for players without the screen-size script: it checks for
+	# pbSetResizeFactor with respond_to?, which skips private methods, so it
+	# always runs and its snap_to_bitmap returns nil. Battle intros and the
+	# other effects that start from a picture of the screen get the engine's.
+	NO_SNAP = [["    def self.snap_to_bitmap; return nil; end\n", ""]]
+
+	# Phone buttons like the other games: X/START open the menu (was B), B
+	# goes back and runs when held (was the Z key), L uses the registered Key
+	# Item (was F5). Y map, R hidden moves and SELECT achievements as before.
+	SCENE_MAP = [
+		["    if Input.trigger?(Input::B)\n      unless pbMapInterpreterRunning? or $game_system.menu_disabled or $game_player.moving? or $game_switches[802]\n",
+		 "    if Input.trigger?(Input::A)\n      unless pbMapInterpreterRunning? or $game_system.menu_disabled or $game_player.moving? or $game_switches[802]\n"],
+		["    if Input.trigger?(Input::F5)\n", "    if Input.trigger?(Input::F5) || Input.trigger?(Input::L)\n"],
+		# The rhythm gym restarts with the R key of a PC keyboard: R does it
+		# there instead of opening the hidden moves.
+		["    if ($MKXP ? Input.triggerex?(:R) : Input.triggerex?(0x52)) && $game_switches[943]",
+		 "    if (($MKXP ? Input.triggerex?(:R) : Input.triggerex?(0x52)) || Input.trigger?(Input::R)) && $game_switches[943]"],
+		["      if Input.trigger?(Input::R)\n        unless pbMapInterpreterRunning?",
+		 "      if Input.trigger?(Input::R) && !$game_switches[943]\n        unless pbMapInterpreterRunning?"],
+	]
+	RUN = [["    return Input.press?(Input::A) &&\n", "    return Input.press?(Input::B) &&\n"]]
+
+	# Names and passwords are typed on a PC keyboard only (no letter grid in
+	# this game): the phone keyboard types, gamepad A confirms and B cancels
+	# (Enter and Esc as before), and the help line says so.
+	TEXT_ENTRY = [
+		["    if Input.triggerex?(0x1B)\n      ret=currenttext\n",
+		 "    if Input.triggerex?(0x1B) || RetrodexControls.cancel_text?\n      ret=currenttext\n"],
+		["    if Input.triggerex?(13)\n      ret=window.text\n",
+		 "    if Input.triggerex?(13) || RetrodexControls.confirm_text?\n      ret=window.text\n"],
+		["      if Input.triggerex?(0x1B) && @minlength==0\n",
+		 "      if (Input.triggerex?(0x1B) || RetrodexControls.cancel_text?) && @minlength==0\n"],
+		["      if Input.triggerex?(13) && @sprites[\"entry\"].text.length>=@minlength\n",
+		 "      if (Input.triggerex?(13) || RetrodexControls.confirm_text?) && @sprites[\"entry\"].text.length>=@minlength\n"],
+	]
+	TEXT_HELP = [
+		['_INTL("Enter text using the keyboard. Press ESC to cancel, or ENTER to confirm.")',
+		 'RetrodexControls.pick(RetrodexXeno::TYPE_HELP)[0]'],
+		['_INTL("Enter text using the keyboard. Press ENTER to confirm.")',
+		 'RetrodexControls.pick(RetrodexXeno::TYPE_HELP)[1]'],
+	]
+	TYPE_HELP = {
+		'it' => ["Scrivi con la tastiera del telefono. A conferma, B annulla.", "Scrivi con la tastiera del telefono. A per confermare."],
+		'en' => ["Type with the phone keyboard. A confirms, B cancels.", "Type with the phone keyboard. A to confirm."],
+		'es' => ["Escribe con el teclado del tel\u00e9fono. A confirma, B cancela.", "Escribe con el teclado del tel\u00e9fono. A para confirmar."],
+		'fr' => ["\u00c9cris avec le clavier du t\u00e9l\u00e9phone. A confirme, B annule.", "\u00c9cris avec le clavier du t\u00e9l\u00e9phone. A pour confirmer."],
+	}
+
+	# Texts that name PC keys (Italian, and the English of english.dat), in
+	# the language the game shows them, rewritten as they are displayed:
+	# keyboard Z is X on the phone (Input::A), keyboard X is B, keyboard A
+	# is SELECT, F5 is L; running is now B held.
+	KEY_TEXTS = [
+		[/al tasto F5/, 'al tasto L'],
+		[/with the F5-key/, 'with the L button'],
+		[/premere il tasto Z(\s+)per correre/, 'tenere premuto il tasto B\1per correre'],
+		[/hold Z-key to run/, 'hold the B button to run'],
+		[/basta premere Z!/, 'basta premere X!'],
+		[/moved by pressing Z!/, 'moved by pressing X!'],
+		[/il processo premendo X\./, 'il processo premendo B.'],
+		[/press the X-key\./, 'press the B button.'],
+		[/usa il tasto A come scorciatoia/, 'usa il tasto SELECT come scorciatoia'],
+		[/click the A-key as a shortcut/, 'press the SELECT button as a shortcut'],
+		[/Premi Z per il Retrodex/, 'Premi X per il Retrodex'],
+		[/Press Z to open the Retrodex/, 'Press X to open the Retrodex'],
+		[%r{the <b>R-key</b>}, 'the <b>R button</b>'],
+	]
+
+	def self.phone_keys(text)
+		return text unless text.is_a?(String)
+		out = text
+		KEY_TEXTS.each { |re, to| out = out.gsub(re, to) if out =~ re }
+		out
+	rescue Exception
+		text
+	end
+
+	MESSAGES = [
+		["def Kernel.pbMessageDisplay(msgwindow,message,letterbyletter=true,commandProc=nil)\n  return if !msgwindow\n",
+		 "def Kernel.pbMessageDisplay(msgwindow,message,letterbyletter=true,commandProc=nil)\n  return if !msgwindow\n  message=RetrodexXeno.phone_keys(message)\n"],
+	]
+	FULLBOX = [
+		["  def self.executeText(string)\n", "  def self.executeText(string)\n    string = RetrodexXeno.phone_keys(string)\n"],
+		["def Kernel.pbMessageDisplayFullbox(msgwindow,message,letterbyletter=true,commandProc=nil)\n\treturn if !msgwindow\n",
+		 "def Kernel.pbMessageDisplayFullbox(msgwindow,message,letterbyletter=true,commandProc=nil)\n\treturn if !msgwindow\n\tmessage=RetrodexXeno.phone_keys(message)\n"],
+	]
+	POKEWES = [['_INTL("Press Z to open the Retrodex")', 'RetrodexXeno.phone_keys(_INTL("Press Z to open the Retrodex"))']]
+
+	# Its own fix for mkxp (249_Comp) asks the engine for a method that this
+	# mkxp-z does not have: battle intros start from the engine's capture.
+	COMP_SNAP = [["    def self.snap_to_bitmap\n      return Graphics.mkxp_snap_to_bitmap\n    end\n", ""]]
+
+	# The Ruby 1.8 fixes made on Scripts.rxdata for the other old games
+	# (RetrodexRuby18), made here on the script files as the loader reads
+	# them: 1.8 syntax, byte reads, and procs with
+	# "return". Those procs matter most: the scripts are evaluated inside
+	# the loader's method, so such a return does not raise, it leaves the
+	# loader, which still runs the main loop, and the game closes (e.g. the
+	# roaming check on a map change, 089_PField_RoamingPokemon).
+	module ProcFix
+		def read(*args, **kw)
+			data = super
+			args.empty? && kw.empty? ? RetrodexXeno.fix_procs(path, data) : data
+		end
+	end
+
+	module ProcFixClass
+		def read(p, *args, **kw)
+			data = super
+			args.empty? && kw.empty? ? RetrodexXeno.fix_procs(p.to_s, data) : data
+		end
+	end
+
+	def self.fix_procs(path, text)
+		return text unless text.is_a?(String) && path.to_s =~ %r{(\A|[/\\])Data[/\\]Scripts[/\\][^/\\]+\.rb\z}i
+		name = File.basename(path.to_s)
+		out = text
+		if (r = RetrodexRuby18.fix_script(out, name))
+			out = r[0]
+			RetrodexSource.log("Xenoverse: #{name}: #{r[1]} Ruby 1.8 lines fixed#{r[2] ? ", syntax error still at line #{r[2]}" : ''}")
+		end
+		[[:fix_bytes, 'byte reads'], [:fix_procs, 'procs with return']].each do |fix, what|
+			r = RetrodexRuby18.send(fix, out)
+			next unless r
+			if (err = RetrodexRuby18.error_at(r[0], name))
+				RetrodexSource.log("Xenoverse: #{name}: #{what} not fixed (line #{err[0]})")
+				next
+			end
+			out = r[0]
+			RetrodexSource.log("Xenoverse: #{name}: #{r[1]} #{what} fixed")
+		end
+		out
+	rescue Exception => e
+		RetrodexSource.log("Xenoverse: proc fix skipped: #{e.class}: #{e.message}")
+		text
+	end
+
+	def self.game?
+		RetrodexControls.game_title =~ /\AXenoverse/i ? true : false
+	end
+
+	def self.run
+		return unless game?
+		RetrodexSource.install_file_hooks
+		File.prepend(ProcFix)
+		File.singleton_class.prepend(ProcFixClass)
+		RetrodexSource.patch_file('004_Win32API.rb', 'Xenoverse: Win32API for Ruby 3', WIN32API)
+		RetrodexSource.patch_file('700_OnlineBattles.rb', 'Xenoverse: online battles script for Ruby 3', ONLINE)
+		RetrodexSource.patch_file('145_PSystem_System.rb', 'Xenoverse: screen captures by the engine', NO_SNAP)
+		RetrodexSource.patch_file('048_Scene_Map.rb', 'Xenoverse: X/START menu, L registered item', SCENE_MAP)
+		RetrodexSource.patch_file('021_Walk_Run.rb', 'Xenoverse: hold B to run', RUN)
+		RetrodexSource.patch_file('046_TextEntry.rb', 'Xenoverse: A confirms typed text', TEXT_ENTRY)
+		RetrodexSource.patch_file('225_NewNameEntry.rb', 'Xenoverse: typing help', TEXT_HELP)
+		RetrodexSource.patch_file('249_Comp.rb', 'Xenoverse: engine screen captures', COMP_SNAP)
+		RetrodexSource.patch_file('045_Messages.rb', 'Xenoverse: phone keys in messages', MESSAGES)
+		RetrodexSource.patch_file('191_Advanced_Fullbox.rb', 'Xenoverse: phone keys in dialogues', FULLBOX)
+		# The file name has an accent: register it in both encodings, as the
+		# loader may hand the path over as UTF-8 or as raw bytes.
+		wes = "198_Pok\u00e9WES.rb"
+		RetrodexSource.patch_file(wes, 'Xenoverse: phone keys in the PokeWES', POKEWES)
+		RetrodexSource.patch_file(wes.b, 'Xenoverse: phone keys in the PokeWES', POKEWES)
+	rescue Exception => e
+		RetrodexSource.log("Xenoverse fixes not set: #{e.class}: #{e.message}")
+	end
+end
+# <<< retrodex-xeno
+
 RetrodexSnapshot.run
 RetrodexOpalo.run
 RetrodexReborn.run
 RetrodexFireAsh.run
 RetrodexUT.run
+RetrodexXeno.run

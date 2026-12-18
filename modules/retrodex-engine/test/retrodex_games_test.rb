@@ -1,7 +1,7 @@
 # Tests for the per-game changes in the engine preload
 # (modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb,
 # sections retrodex-controls, retrodex-source, retrodex-snapshot, retrodex-reborn,
-# retrodex-fireash). The script lines below are the few lines of each game
+# retrodex-fireash, retrodex-ut, retrodex-xeno, retrodex-silent-midi). The script lines below are the few lines of each game
 # that the preload expects, as they are in Reborn 19.5.0 and Fire Ash 3.7.1.
 # Run: ruby modules/retrodex-engine/test/retrodex_games_test.rb
 require "minitest/autorun"
@@ -52,7 +52,8 @@ end
 
 PRELOAD = File.expand_path("../android/src/main/assets/retrodex/win32_wrap.rb", __dir__)
 SRC = File.read(PRELOAD)
-%w[retrodex-controls retrodex-source retrodex-snapshot retrodex-reborn retrodex-fireash retrodex-ut].each do |name|
+eval(SRC[/^module RetrodexRuby18\n.*?^end\n/m] || raise("RetrodexRuby18 not found"), TOPLEVEL_BINDING, PRELOAD)
+%w[retrodex-controls retrodex-source retrodex-snapshot retrodex-reborn retrodex-fireash retrodex-ut retrodex-xeno retrodex-silent-midi].each do |name|
   section = SRC[/^# >>> #{name}.*?^# <<< #{name}$/m] or raise "#{name} section not found"
   eval(section, TOPLEVEL_BINDING, PRELOAD)
 end
@@ -354,6 +355,110 @@ class RetrodexGamesTest < Minitest::Test
 
   # Every text table has the four app languages, with the same buttons in
   # the same order as the English one.
+  def test_xenoverse_ruby3_scripts
+    win = "if defined?($MKXP)\nelse\n  @@RGSSWINDOW=nil\n  def x\n    raise \"Can't find RGSS player window\"\n    return 0\n  end\nend\n"
+    out = RetrodexSource.apply(win, RetrodexXeno::WIN32API, "test")
+    assert_includes out, "else\nclass Win32API\n  @@RGSSWINDOW=nil\n"
+    RubyVM::InstructionSequence.compile(out)
+    online = "def m\nbegin\n          yield record\n        else\n          done\n        end\nend\n"
+    out = RetrodexSource.apply(online, [RetrodexXeno::ONLINE[0]], "test")
+    RubyVM::InstructionSequence.compile(out)
+    assert_includes out, "rescue Exception\n          raise\n        else\n"
+  end
+
+  def test_xenoverse_controls
+    map = "    if Input.trigger?(Input::B)\n      unless pbMapInterpreterRunning? or $game_system.menu_disabled or $game_player.moving? or $game_switches[802]\n    end\n" \
+      "    if ($MKXP ? Input.triggerex?(:R) : Input.triggerex?(0x52)) && $game_switches[943] #reset\n" \
+      "      if Input.trigger?(Input::R)\n        unless pbMapInterpreterRunning? or x\n" \
+      "    if Input.trigger?(Input::F5)\n"
+    out = RetrodexSource.apply(map, RetrodexXeno::SCENE_MAP, "test")
+    assert_includes out, "if Input.trigger?(Input::A)\n      unless"
+    assert_includes out, "Input.trigger?(Input::F5) || Input.trigger?(Input::L)"
+    assert_includes out, "|| Input.trigger?(Input::R)) && $game_switches[943]"
+    assert_includes out, "if Input.trigger?(Input::R) && !$game_switches[943]\n"
+    run = RetrodexSource.apply("    return Input.press?(Input::A) &&\n", RetrodexXeno::RUN, "test")
+    assert_equal "    return Input.press?(Input::B) &&\n", run
+  end
+
+  def test_xenoverse_text_entry
+    src = "    if Input.triggerex?(0x1B)\n      ret=currenttext\n    end\n    if Input.triggerex?(13)\n      ret=window.text\n    end\n" \
+      "      if Input.triggerex?(0x1B) && @minlength==0\n      if Input.triggerex?(13) && @sprites[\"entry\"].text.length>=@minlength\n"
+    out = RetrodexSource.apply(src, RetrodexXeno::TEXT_ENTRY, "test")
+    assert_equal 2, out.scan("RetrodexControls.confirm_text?").length
+    assert_equal 2, out.scan("RetrodexControls.cancel_text?").length
+    help = "textpos.push([_INTL(\"Enter text using the keyboard. Press ENTER to confirm.\"),256,2,2,c])\n" \
+      "textpos.push([_INTL(\"Enter text using the keyboard. Press ESC to cancel, or ENTER to confirm.\"),256,2,2,c])\n"
+    out = RetrodexSource.apply(help, RetrodexXeno::TEXT_HELP, "test")
+    assert_includes out, "RetrodexControls.pick(RetrodexXeno::TYPE_HELP)[1],256"
+    snap = "if $MKXP\n  module Graphics\n    def self.snap_to_bitmap\n      return Graphics.mkxp_snap_to_bitmap\n    end\n  end\nend\n"
+    out = RetrodexSource.apply(snap, RetrodexXeno::COMP_SNAP, "test")
+    refute_includes out, "mkxp_snap_to_bitmap"
+    RubyVM::InstructionSequence.compile(out)
+  end
+
+  def test_xenoverse_phone_keys
+    k = ->(t) { RetrodexXeno.phone_keys(t) }
+    assert_equal "Qui c'\u00e8 scritto di tenere premuto il tasto B\nper correre pi\u00f9 veloce!",
+      k.call("Qui c'\u00e8 scritto di premere il tasto Z\nper correre pi\u00f9 veloce!")
+    assert_includes k.call("they say to hold Z-key to run faster"), "hold the B button to run"
+    assert_includes k.call("[old]Puoi assegnare uno Strumento Base al tasto F5 per"), "al tasto L per"
+    assert_includes k.call("[old]Per spostare gli strumenti nella Borsa, basta premere Z! Facile"), "basta premere X!"
+    assert_includes k.call("bloccare il processo premendo X. Rimanendo"), "premendo B."
+    assert_includes k.call("oppure usa il tasto A come scorciatoia!"), "tasto SELECT come"
+    assert_equal "Premi X per il Retrodex", k.call("Premi Z per il Retrodex")
+    assert_includes k.call("Just hit the <b>R-key</b> to call it!"), "the <b>R button</b>"
+    # the menu is already on X, other texts and other types stay as they are
+    menu = "segreto: Se premi il tasto X puoi aprire\nil men\u00f9 e salvare il gioco."
+    assert_equal menu, k.call(menu)
+    assert_equal "Premi.", k.call("Premi.")
+    assert_nil k.call(nil)
+    once = k.call("premendo X.")
+    assert_equal once, k.call(once)
+    msg = "def Kernel.pbMessageDisplay(msgwindow,message,letterbyletter=true,commandProc=nil)\r\n  return if !msgwindow\r\n  x=1\r\n"
+    out = RetrodexSource.apply(msg, RetrodexXeno::MESSAGES, "test")
+    assert_includes out, "  message=RetrodexXeno.phone_keys(message)\r\n"
+    fb = "  def self.executeText(string)\n    x\n  end\n" \
+      "def Kernel.pbMessageDisplayFullbox(msgwindow,message,letterbyletter=true,commandProc=nil)\n\treturn if !msgwindow\n"
+    out = RetrodexSource.apply(fb, RetrodexXeno::FULLBOX, "test")
+    assert_equal 2, out.scan("RetrodexXeno.phone_keys").length
+    RubyVM::InstructionSequence.compile(out + "end\n")
+  end
+
+  def test_silent_midi
+    hdr = "MThd".b + [6, 1, 2, 120].pack("NnnN")[0, 10]
+    trk = ->(body) { "MTrk".b + [body.bytesize].pack("N") + body }
+    # Xenoverse's blank.mid: title, time and key signature, tempo, end
+    blank = hdr + trk.call(["00ff0308756e7469746c656400ff58040402180800ff59020000" \
+      "00ff510309 27c000ff2f00".delete(" ")].pack("H*")) + trk.call(["00ff21010000ff2f00"].pack("H*"))
+    assert RetrodexSilentMidi.no_length?(blank)
+    # one note: running status, a delta that is not 0
+    song = hdr + trk.call(["00903c40" "6000" "3c00" "00ff2f00"].pack("H*")) + trk.call(["00ff2f00"].pack("H*"))
+    refute RetrodexSilentMidi.no_length?(song)
+    refute RetrodexSilentMidi.no_length?("OggS")
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        FileUtils.mkdir_p("Audio/BGM")
+        File.binwrite("Audio/BGM/blank.mid", blank)
+        File.binwrite("Audio/BGM/song.mid", song)
+        assert RetrodexSilentMidi.silent?("Audio/BGM/blank")
+        refute RetrodexSilentMidi.silent?("Audio/BGM/song")
+        refute RetrodexSilentMidi.silent?("Audio/BGM/missing")
+      end
+    end
+  end
+
+  def test_xenoverse_procs_with_return
+    src = "Events.onMapChange+=proc {|sender,e|\n   return if !$PokemonGlobal\n   roam\n}\nkeep = proc { |a| a + 1 }\n"
+    out = RetrodexXeno.fix_procs("Data/Scripts/089_PField_RoamingPokemon.rb", src)
+    assert_includes out, "+=lambda {|sender=nil,e=nil,*|"
+    assert_includes out, "keep = proc { |a| a + 1 }"
+    assert_equal src, RetrodexXeno.fix_procs("Data/Other/089.rb", src)
+    # a lambda returns from itself, whatever the arguments
+    eval(out.sub("Events.onMapChange+=", "$xeno_h = ").sub("roam", "nil"))
+    assert_nil $xeno_h.call(nil, [1])
+    assert_nil $xeno_h.call
+  end
+
   def test_every_language_has_every_text
     langs = RetrodexControls::TEXTS.keys
     assert_equal %w[it en es fr], langs
@@ -365,7 +470,7 @@ class RetrodexGamesTest < Minitest::Test
       rows.each_value { |list| assert_equal rows["en"].map(&:first), list.map(&:first) }
     end
     [RetrodexReborn::CHOICE, RetrodexReborn::AFTER, RetrodexUT::TYPE_HELP,
-     RetrodexUT::TURBO_TEXT, RetrodexUT::SHOOT_TEXT].each { |t| assert_equal langs, t.keys }
+     RetrodexUT::TURBO_TEXT, RetrodexUT::SHOOT_TEXT, RetrodexXeno::TYPE_HELP].each { |t| assert_equal langs, t.keys }
   end
 
   # Opalo "Map - Klein": a screen capture made of Windows calls gave an empty

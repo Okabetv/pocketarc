@@ -1,0 +1,17 @@
+diff --git a/src/audio/midisource.cpp b/src/audio/midisource.cpp
+index e0e91de..248fae9 100644
+--- a/src/audio/midisource.cpp
++++ b/src/audio/midisource.cpp
+@@ -654,7 +654,11 @@ struct MidiSource : ALDataSource, MidiReadHandler
+ 		if (loopDelta >= longest)
+ 			loopDelta = 0;
+ 
+-		for (size_t i = 0; i < tracks.size(); ++i)
++		/* Retrodex: a song with no length at all (only meta events, e.g.
++		 * a "blank.mid" used to silence the music) must not loop: its
++		 * tracks would wrap around forever without ever advancing, and
++		 * the stream thread would never return (bgm_stop then hangs). */
++		for (size_t i = 0; i < tracks.size() && longest > 0; ++i)
+ 		{
+ 			Track &track = tracks[i];
+ 
