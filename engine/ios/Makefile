@@ -168,14 +168,12 @@ $(LIBDIR)/libfreetype.a: $(LIBDIR)/libpng.a
 # --- SDL2 -----------------------------------------------------------------
 # Retrodex changes to SDL for iOS (engine/ios/sdl-patches). Bump the stamp's
 # number when a patch changes, so a cached SDL build is rebuilt.
-SDL_PATCH_STAMP := $(BUILD_PREFIX)/.sdl-patches-1
+SDL_PATCH_STAMP := $(BUILD_PREFIX)/.sdl-patches-2
 $(SDL_PATCH_STAMP): | init_dirs
 	touch $@
 $(LIBDIR)/libSDL2.a: $(SDL_PATCH_STAMP) | init_dirs
-	cd SDL2 && for p in $(IOS_DIR)sdl-patches/*.patch; do \
-	  if patch -p1 -N --dry-run -s < "$$p" >/dev/null 2>&1; then patch -p1 -N < "$$p"; \
-	  elif patch -p1 -R --dry-run -s < "$$p" >/dev/null 2>&1; then echo "already applied: $$p"; \
-	  else echo "cannot apply $$p" >&2; exit 1; fi; done && \
+	cd SDL2 && git checkout -- . && \
+	for p in $(IOS_DIR)sdl-patches/*.patch; do patch -p1 < "$$p" || exit 1; done && \
 	rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
 	$(CMAKE) -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF && $(MAKE) -j$(NPROC) && $(MAKE) install
 

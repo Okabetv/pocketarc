@@ -1,0 +1,14 @@
+diff --git a/binding/binding-mri.cpp b/binding/binding-mri.cpp
+index d4c59c6..26fe969 100644
+--- a/binding/binding-mri.cpp
++++ b/binding/binding-mri.cpp
+@@ -1206,6 +1206,9 @@ static bool retrodexRubyStarted = false;
+  * classes and modules with their constants and methods, the global variables
+  * and the loaded files. */
+ static const char *retrodexRecordBaseline =
++    /* Extensions linked into the engine (zlib) can be set up only once per
++     * process: load them now, so they belong to the baseline and stay. */
++    "begin; require 'zlib'; rescue LoadError; end\n"
+     "$__retrodex_base = begin\n"
+     "  meths = lambda do |k|\n"
+     "    h = {}\n"

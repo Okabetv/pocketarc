@@ -1,6 +1,6 @@
 --- a/src/video/uikit/SDL_uikitwindow.m	2026-12-18 20:36:54.242237877 +0000
-+++ b/src/video/uikit/SDL_uikitwindow.m	2026-12-18 20:36:54.257728679 +0000
-@@ -214,6 +214,21 @@
++++ b/src/video/uikit/SDL_uikitwindow.m	2026-12-18 21:34:42.962715142 +0000
+@@ -214,6 +214,24 @@
          /* !!! FIXME: can we have a smaller view? */
          UIWindow *uiwindow = [[SDL_uikitwindow alloc] initWithFrame:data.uiscreen.bounds];
  
@@ -17,6 +17,9 @@
 +                }
 +            }
 +        }
++        /* ...and the game stays above the app's own window (and anything the
++         * app shows on it) while it runs. */
++        uiwindow.windowLevel = UIWindowLevelNormal + 1;
 +#endif
 +
          /* put the window on an external display if appropriate. */
