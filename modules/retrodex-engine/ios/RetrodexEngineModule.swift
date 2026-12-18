@@ -17,6 +17,16 @@ public class RetrodexEngineModule: Module {
       // RETRODEX_AUTOPLAY_TIMES runs it again after it ends (tests going back
       // to the Library and starting another game).
       let env = ProcessInfo.processInfo.environment
+      // Tests the zip import the same way: RETRODEX_IMPORT_ZIP = a zip inside
+      // the app's container, imported before the autoplay.
+      if let zip = env["RETRODEX_IMPORT_ZIP"], !zip.isEmpty {
+        do {
+          let path = try RetrodexImport.importZip(uri: URL(fileURLWithPath: zip).absoluteString, pickedName: (zip as NSString).lastPathComponent) { _, _, _ in }
+          print("[retrodex] import ok: \(path)")
+        } catch {
+          print("[retrodex] import failed: \(error)")
+        }
+      }
       if let auto = env["RETRODEX_AUTOPLAY"], !auto.isEmpty {
         RetrodexEngineModule.autoplay(RetrodexPaths.resolveGame(auto), times: Int(env["RETRODEX_AUTOPLAY_TIMES"] ?? "") ?? 1)
       }
@@ -36,15 +46,19 @@ public class RetrodexEngineModule: Module {
       return dirs
         .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
         .sorted { $0.lastPathComponent.lowercased() < $1.lastPathComponent.lowercased() }
+        .compactMap { RetrodexImport.findGameFolder($0) }
         .compactMap { dir -> [String: String]? in
           let ini = dir.appendingPathComponent("Game.ini")
-          guard fm.fileExists(atPath: ini.path) else { return nil }
           var game = [
             "folder": dir.lastPathComponent,
             "path": dir.path,
             "title": RetrodexPaths.readTitle(ini) ?? dir.lastPathComponent,
           ]
           if let cover = RetrodexPaths.findCover(dir) { game["cover"] = cover }
+          let meta = RetrodexImport.readMeta(dir)
+          for key in ["patchLanguage", "patchAuthor"] {
+            if let v = meta[key] as? String, !v.isEmpty { game[key] = v }
+          }
           return game
         }
     }
@@ -65,6 +79,54 @@ public class RetrodexEngineModule: Module {
     Function("launchGame") { (path: String) in
       try RetrodexEngineModule.startGame(path: path)
     }
+
+    // MARK: Importing games and patches from a zip (see RetrodexImport.swift)
+
+    AsyncFunction("pickZip") { (promise: Promise) in
+      RetrodexZipPicker.present(from: self.appContext?.utilities?.currentViewController(), promise: promise)
+    }.runOnQueue(.main)
+
+    AsyncFunction("prepareZip") { (uri: String, size: Double, want: String) -> [String: Any?] in
+      try RetrodexImport.prepareZip(uri: uri, want: want) { done, total, phase in
+        self.sendEvent("onExtractProgress", ["path": uri, "phase": phase, "done": Double(done), "total": Double(total)])
+      }
+    }
+
+    Function("releaseZip") { (uri: String) in
+      RetrodexImport.release(uri)
+    }
+
+    AsyncFunction("inspectZip") { (uri: String, name: String) -> [String: Any?] in
+      try RetrodexImport.inspectZip(uri: uri, name: name)
+    }
+
+    AsyncFunction("importZip") { (uri: String, name: String, size: Double) -> String in
+      try RetrodexImport.importZip(uri: uri, pickedName: name) { done, total, files in
+        self.sendEvent("onExtractProgress", ["path": uri, "done": Double(done), "total": Double(total), "files": files])
+      }
+    }
+
+    AsyncFunction("applyPatch") { (uri: String, name: String, size: Double, gamePath: String) -> Int in
+      try RetrodexImport.applyPatch(uri: uri, pickedName: name, gamePath: gamePath) { done, total, files in
+        self.sendEvent("onExtractProgress", ["path": uri, "done": Double(done), "total": Double(total), "files": files])
+      }
+    }
+
+    AsyncFunction("deleteGame") { (path: String) in
+      try RetrodexImport.deleteGame(path: path)
+    }
+
+    AsyncFunction("setPatchInfo") { (gamePath: String, patchName: String, language: String?, author: String?) in
+      let game = URL(fileURLWithPath: gamePath)
+      guard FileManager.default.fileExists(atPath: game.appendingPathComponent("Game.ini").path) else {
+        throw Exception(name: "ERR_NO_GAME", description: "Game.ini not found in \(gamePath)", code: "ERR_NO_GAME")
+      }
+      RetrodexImport.writeMeta(game) { meta in
+        meta["patchName"] = patchName
+        meta["patchLanguage"] = (language?.isEmpty ?? true) ? nil : language
+        meta["patchAuthor"] = (author?.isEmpty ?? true) ? nil : author
+      }
+    }
   }
 
   static func autoplay(_ path: String, times: Int) {
@@ -78,7 +140,7 @@ public class RetrodexEngineModule: Module {
   static func startGame(path: String, ended: (() -> Void)? = nil) throws {
     let dir = URL(fileURLWithPath: path)
     guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("Game.ini").path) else {
-      throw Exception(name: "ERR_NO_GAME", description: "Game.ini not found in \(path)")
+      throw Exception(name: "ERR_NO_GAME", description: "Game.ini not found in \(path)", code: "ERR_NO_GAME")
     }
     RetrodexPaths.installEngineFiles()
     let saves = RetrodexPaths.saveDir(for: dir)
@@ -90,7 +152,7 @@ public class RetrodexEngineModule: Module {
     }
     if !started {
       RetrodexAppDelegateSubscriber.gameRunning = RetrodexGameLauncher.isRunning
-      throw Exception(name: "ERR_GAME_RUNNING", description: "A game is already running")
+      throw Exception(name: "ERR_GAME_RUNNING", description: "A game is already running", code: "ERR_GAME_RUNNING")
     }
   }
 }
@@ -115,7 +177,8 @@ enum RetrodexPaths {
 
   /// A game folder given as an absolute path or as a folder name in games/.
   static func resolveGame(_ name: String) -> String {
-    name.hasPrefix("/") ? name : games.appendingPathComponent(name).path
+    let dir = name.hasPrefix("/") ? URL(fileURLWithPath: name) : games.appendingPathComponent(name)
+    return (RetrodexImport.findGameFolder(dir) ?? dir).path
   }
 
   static func saveDir(for game: URL) -> URL {
