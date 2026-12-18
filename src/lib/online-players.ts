@@ -24,8 +24,10 @@ export type OnlineCount = { online: number; playing: number };
 const sessionId = randomUuid();
 let inGame = false;
 let timer: ReturnType<typeof setInterval> | null = null;
-let last: OnlineCount | null = null;
-const listeners = new Set<(c: OnlineCount) => void>();
+/** Last answer, or 'offline' when the server could not be reached. */
+export type OnlineState = OnlineCount | 'offline' | null;
+let last: OnlineState = null;
+const listeners = new Set<(c: OnlineState) => void>();
 
 function randomUuid(): string {
   const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16));
@@ -67,9 +69,12 @@ async function rpc(name: string, body: object): Promise<unknown> {
 
 function publish(value: unknown) {
   const v = value as Partial<OnlineCount> | null;
-  if (!v || typeof v.online !== 'number') return;
-  last = { online: v.online, playing: typeof v.playing === 'number' ? v.playing : 0 };
-  listeners.forEach((l) => l(last!));
+  // No network or no answer: say so instead of an old or endless count.
+  last =
+    v && typeof v.online === 'number'
+      ? { online: v.online, playing: typeof v.playing === 'number' ? v.playing : 0 }
+      : 'offline';
+  listeners.forEach((l) => l(last));
 }
 
 async function beat(): Promise<void> {
@@ -117,8 +122,8 @@ export function startOnlinePresence(): () => void {
 }
 
 /** Live counter for the Settings screen (null until the first answer). */
-export function useOnlineCount(): OnlineCount | null {
-  const [count, setCount] = useState<OnlineCount | null>(last);
+export function useOnlineCount(): OnlineState {
+  const [count, setCount] = useState<OnlineState>(last);
   useEffect(() => {
     listeners.add(setCount);
     void refreshOnline();
