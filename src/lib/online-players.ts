@@ -16,6 +16,7 @@ import { AppState, Platform } from 'react-native';
 
 import { setOnlineSession } from '../../modules/retrodex-engine';
 import { SUPABASE_KEY, SUPABASE_URL } from './error-report';
+import { randomUuid } from './random-id';
 
 const ENABLED_KEY = 'retrodex.online.enabled';
 /** Id of the session that started a game, until the app is back. */
@@ -42,14 +43,6 @@ let timer: ReturnType<typeof setInterval> | null = null;
 export type OnlineState = OnlineCount | 'offline' | null;
 let last: OnlineState = null;
 const listeners = new Set<(c: OnlineState) => void>();
-
-function randomUuid(): string {
-  const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16));
-  hex[12] = '4';
-  hex[16] = ((parseInt(hex[16], 16) & 3) | 8).toString(16);
-  const h = hex.join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
 
 export async function isOnlineEnabled(): Promise<boolean> {
   return (await AsyncStorage.getItem(ENABLED_KEY)) !== 'false';

@@ -14,6 +14,8 @@ import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { AppState, Platform } from 'react-native';
 
+import { isUuid, randomUuid } from './random-id';
+
 import {
   canReportErrors,
   deleteErrorReport,
@@ -38,12 +40,9 @@ let flushing = false;
 /** Random id of this installation (not linked to the person or the phone). */
 async function installId(): Promise<string> {
   let id = await AsyncStorage.getItem(INSTALL_ID_KEY);
-  if (!id) {
-    const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16));
-    hex[12] = '4';
-    hex[16] = ((parseInt(hex[16], 16) & 3) | 8).toString(16);
-    const h = hex.join('');
-    id = `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  // Ids saved by older versions on broken emulators ("NaN…") are replaced.
+  if (!isUuid(id)) {
+    id = randomUuid();
     await AsyncStorage.setItem(INSTALL_ID_KEY, id);
   }
   return id;
