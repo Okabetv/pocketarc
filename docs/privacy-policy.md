@@ -47,8 +47,9 @@ pictures. Only the title is sent. You can also pick a cover from your phone inst
 Settings shows how many people have Retrodex open right now. While the app is
 open it sends, about once a minute, only:
 
-- a random code created each time the app starts, kept only in memory (it is
-  never saved and is different from the installation ID of error reports);
+- a random code created each time the app starts (different from the
+  installation ID of error reports), kept on the phone only while you are in a
+  game, so the app can close that session when you come back;
 - whether you are inside a game.
 
 Nothing else is sent: no game names, phone model or other data. The server keeps
@@ -153,8 +154,9 @@ copertina dal telefono.
 Le Impostazioni mostrano quante persone hanno Retrodex aperta in questo momento.
 Mentre l'app è aperta invia, circa una volta al minuto, solo:
 
-- un codice casuale creato a ogni avvio dell'app e tenuto solo in memoria (non
-  viene mai salvato ed è diverso dal codice di installazione dei rapporti di errore);
+- un codice casuale creato a ogni avvio dell'app (diverso dal codice di
+  installazione dei rapporti di errore), salvato sul telefono solo mentre sei in
+  un gioco, per chiudere quella sessione quando torni nell'app;
 - se sei dentro un gioco.
 
 Non viene inviato nient'altro: niente nomi dei giochi, modello del telefono o

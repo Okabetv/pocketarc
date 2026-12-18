@@ -5,8 +5,9 @@
  * a minute; when a game starts it says "in a game" (the app is paused while
  * the game runs, so the server counts a game for up to 3 hours unless the app
  * comes back first). The only thing sent is a random id made at each app
- * start: it is never saved on the phone and is not the id of the error
- * reports. Users can turn it off in Settings; the counter stays visible.
+ * start, not the id of the error reports. It is saved on the phone only while
+ * a game runs: Android often closes the app in the background during a game,
+ * and the app started again must close that "in a game" session. Users can turn it off in Settings; the counter stays visible.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useState } from 'react';
@@ -15,6 +16,8 @@ import { AppState, Platform } from 'react-native';
 import { SUPABASE_KEY, SUPABASE_URL } from './error-report';
 
 const ENABLED_KEY = 'retrodex.online.enabled';
+/** Id of the session that started a game, until the app is back. */
+const GAME_SESSION_KEY = 'retrodex.online.gameSession';
 const BEAT_MS = 60_000;
 const REFRESH_MS = 30_000;
 
@@ -44,7 +47,7 @@ export async function isOnlineEnabled(): Promise<boolean> {
 export async function setOnlineEnabled(enabled: boolean): Promise<void> {
   await AsyncStorage.setItem(ENABLED_KEY, enabled ? 'true' : 'false');
   if (enabled) void beat();
-  else await rpc('retrodex_bye', { session_id: sessionId });
+  else await sayBye(sessionId);
   void refreshOnline();
 }
 
@@ -90,7 +93,42 @@ export async function refreshOnline(): Promise<void> {
 /** Call right after a game is launched. */
 export function markInGame(): void {
   inGame = true;
+  void AsyncStorage.setItem(GAME_SESSION_KEY, sessionId).catch(() => {});
   void beat();
+}
+
+/**
+ * Back from a game. Same app run: the next heartbeat says "in the app".
+ * App started again (Android closed it during the game): end the old
+ * "in a game" session now instead of letting it count for 3 hours.
+ */
+async function closeGameSession(): Promise<void> {
+  try {
+    const id = await AsyncStorage.getItem(GAME_SESSION_KEY);
+    if (!id) return;
+    if (id !== sessionId && !(await sayBye(id))) return; // offline: retry next time
+    await AsyncStorage.removeItem(GAME_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/** Removes a session from the counter; true if the server answered. */
+async function sayBye(id: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/retrodex_bye`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ session_id: id }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 /** Heartbeat while the app is in the foreground. Call once at start. */
@@ -98,6 +136,7 @@ export function startOnlinePresence(): () => void {
   if (Platform.OS === 'web') return () => {};
   const resume = () => {
     inGame = false;
+    void closeGameSession();
     void beat();
     if (!timer) timer = setInterval(() => void beat(), BEAT_MS);
   };
@@ -106,7 +145,7 @@ export function startOnlinePresence(): () => void {
     timer = null;
     // Left for a game: the "in a game" row stays. Left the app: say bye now.
     if (!inGame) {
-      void isOnlineEnabled().then((on) => on && rpc('retrodex_bye', { session_id: sessionId }));
+      void isOnlineEnabled().then((on) => on && sayBye(sessionId));
     }
   };
   if (AppState.currentState === 'active') resume();
