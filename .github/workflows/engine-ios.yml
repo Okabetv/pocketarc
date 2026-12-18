@@ -57,8 +57,13 @@ jobs:
           cmake --version | head -1; meson --version; ruby --version; gperf --version | head -1
       - name: Clone engine
         run: |
-          git clone --filter=blob:none "$ENGINE_REPO" mkxp-z
-          cd mkxp-z && git checkout "$ENGINE_REF" && git log -1 --format='%H %ci %s'
+          # Codeberg sometimes drops the connection: try a few times.
+          for i in 1 2 3 4; do
+            rm -rf mkxp-z
+            git clone "$ENGINE_REPO" mkxp-z && (cd mkxp-z && git checkout "$ENGINE_REF") && break
+            echo "clone failed, retry $i"; sleep $((i * 20))
+          done
+          cd mkxp-z && git log -1 --format='%H %ci %s'
       - name: Apply Retrodex patches
         run: |
           shopt -s nullglob
