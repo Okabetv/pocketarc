@@ -237,7 +237,7 @@ $(LIBDIR)/libruby-static.a: | init_dirs
 	sed -i '' -E '/^[[:space:]]*(extern )?char \*(getenv|strerror)\(\);$$/d' dir.c dln.c dln_find.c ruby.c error.c && \
 	sed -i '' -e 's|reserved_word(/\*!ANSI{\*/const char \*, unsigned int/\*}!ANSI\*/)|reserved_word(const char *, size_t)|' -e 's|reserved_word(/\*const char \*, unsigned int\*/)|reserved_word(const char *, size_t)|' defs/keywords defs/lex.c.src lex.c.blt && \
 	mkdir -p $(BUILD_PREFIX)/ruby-shim/sys && \
-	cp "$$(xcrun --sdk macosx --show-sdk-path)/usr/include/sys/vnode.h" $(BUILD_PREFIX)/ruby-shim/sys/vnode.h && \
+	install -m 0644 "$$(xcrun --sdk macosx --show-sdk-path)/usr/include/sys/vnode.h" $(BUILD_PREFIX)/ruby-shim/sys/vnode.h && \
 	$(CONFIGURE_ENV) CFLAGS="$(CFLAGS) $(RUBY_WNO) -I$(BUILD_PREFIX)/ruby-shim" ./configure --host=$(HOST_TRIPLE) --build=$(BUILD_TRIPLE) --target=$(HOST_TRIPLE) \
 		--prefix="$(BUILD_PREFIX)" $(RUBY_CONFIGURE_ARGS) && \
 	$(MAKE) -j$(NPROC) && $(MAKE) install
