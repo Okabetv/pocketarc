@@ -1,4 +1,5 @@
 #import "RetrodexGameLauncher.h"
+#import "RetrodexGamepad.h"
 #import <UIKit/UIKit.h>
 #include <stdlib.h>
 
@@ -49,8 +50,10 @@ static BOOL sRunning = NO;
     static char arg0[] = "retrodex";
     char *argv[] = { arg0, NULL };
     NSLog(@"[Retrodex] starting game in %@", path);
+    [RetrodexGamepad start];
     int code = SDL_main(1, argv);
     NSLog(@"[Retrodex] game ended (%d)", code);
+    [RetrodexGamepad stop];
     sRunning = NO;
     [appWindow makeKeyAndVisible];
     if (@available(iOS 16.0, *)) {
