@@ -152,4 +152,15 @@ class RetrodexRuby18Test < Minitest::Test
   ensure
     $RGSS_SCRIPTS = nil
   end
+
+  # GS Vitro (PokeBattle_Dynamax): Ruby 1.8 took "_INTL (a, b)" as a call.
+  def test_space_before_call_parentheses
+    out = RetrodexRuby18.fix_paren_space("msg = _INTL (\"{1} grew!\", name)\n")
+    assert_equal "msg = _INTL(\"{1} grew!\", name)\n", out
+    assert_nil RetrodexRuby18.fix_paren_space("return (a, b)\n")
+    assert_nil RetrodexRuby18.fix_paren_space("# _INTL (a, b)\n")
+    fixed = fix("def f(name)\n  _INTL (\"{1}\", name)\nend\n")
+    refute_nil fixed
+    assert_includes fixed, "_INTL(\"{1}\", name)"
+  end
 end

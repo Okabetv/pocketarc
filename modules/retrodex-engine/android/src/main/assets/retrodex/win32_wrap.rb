@@ -418,6 +418,21 @@ module Win32API_Impl
 			end
 		end
 
+		# Essentials' pbFindRgssWindow (GS Vitro, BES-T) walks the windows with
+		# FindWindowEx(0, previous, "RGSS Player", 0) until it returns 0: the
+		# game window comes first, then the list ends.
+		class FindWindowEx
+			def call(args)
+				return 0 unless args[1].nil? || args[1] == 0
+				cls = args[2]
+				return 42 if cls.nil? || cls == 0 || cls == "RGSS Player"
+				0
+			end
+		end
+
+		class FindWindowExA < FindWindowEx
+		end
+
 		class GetForegroundWindow
 			def call(args)
 				return 42
@@ -520,6 +535,8 @@ end
 # (logcat, tag "mkxp"), so errors that the game only saves to a file in the
 # app's private storage (e.g. traceback.log) can still be read over USB.
 # Capped so games that use exceptions for flow control don't flood the log.
+# Slices, not first(n): some games (GS Vitro) redefine Array#first(n) to
+# return true or false.
 begin
 	$retrodex_raise_seen = {}
 	$retrodex_raise_count = 0
@@ -529,12 +546,12 @@ begin
 			next if $retrodex_raise_count >= 200
 			# Syntax checks of the Ruby 1.8 fixer (RetrodexRuby18.error_at) are expected.
 			next if e.is_a?(SyntaxError) && (e.backtrace || []).any? { |l| l.include?('error_at') }
-			where = (e.backtrace || []).first(1).join
+			where = (e.backtrace || [])[0, 1].join
 			key = "#{e.class}|#{e.message.to_s[0, 200]}|#{where}"
 			next if $retrodex_raise_seen[key]
 			$retrodex_raise_seen[key] = true
 			$retrodex_raise_count += 1
-			lines = (e.backtrace || []).first(15).join("\n  ")
+			lines = (e.backtrace || [])[0, 15].join("\n  ")
 			System.puts("[Retrodex] #{e.class}: #{e.message.to_s[0, 500]}\n  #{lines}")
 		rescue Exception
 		end
@@ -948,6 +965,19 @@ module RetrodexRuby18
 		out == line ? nil : out
 	end
 
+	# Ruby 1.8 read "_INTL (\"{1}\", x)" as a call with two arguments (GS
+	# Vitro's Dynamax); current Ruby reads "(...)" as one value and rejects
+	# the comma. Join the method name to its parenthesis, only on the line
+	# the parser rejected and only before a parenthesis that holds a comma.
+	PAREN_SPACE = /(?<![\w.:@$])([a-z_]\w*[?!]?)[ \t]+\((?=[^()\n]*,)/
+	NOT_CALLS = %w[if elsif unless while until and or not return when case in then do yield super defined?].freeze
+
+	def self.fix_paren_space(line)
+		return nil if line.nil? || line =~ /\A\s*#/
+		out = line.gsub(PAREN_SPACE) { NOT_CALLS.include?($1) ? $& : "#{$1}(" }
+		out == line ? nil : out
+	end
+
 	def self.error_at(src, name)
 		RubyVM::InstructionSequence.compile(src, name)
 		nil
@@ -955,7 +985,7 @@ module RetrodexRuby18
 		[e.message[/:(\d+):/, 1].to_i, e.message]
 	end
 
-	SUSPECT = /^\s*(?:when|if|elsif|unless)\s[^\n#]*[^:\s]\s*:(?!:)(?=\s|$)|(?<![\w.])retry(?![\w?!])|\\x[89a-fA-F][0-9a-fA-F]/
+	SUSPECT = /^\s*(?:when|if|elsif|unless)\s[^\n#]*[^:\s]\s*:(?!:)(?=\s|$)|(?<![\w.])retry(?![\w?!])|\\x[89a-fA-F][0-9a-fA-F]|[a-z_]\w*[?!]?[ \t]+\([^()\n]*,/
 
 	def self.fix_script(src, name)
 		return nil unless src =~ SUSPECT
@@ -971,6 +1001,8 @@ module RetrodexRuby18
 				new_line = fix_retry(lines, n)
 			elsif msg.include?('invalid multibyte escape')
 				new_line = lines[n - 1] && fix_hex(lines[n - 1])
+			elsif msg =~ /unexpected ',', expecting '\)'/ && (new_line = fix_paren_space(lines[n - 1]))
+				# the line keeps its number
 			else
 				[n, n - 1].each do |k|
 					next if k < 1 || lines[k - 1].nil?
@@ -1144,7 +1176,7 @@ module RetrodexStringInput18
 		unless RetrodexStringInput18.instance_variable_get(:@logged)
 			RetrodexStringInput18.instance_variable_set(:@logged, true)
 			System.puts("[Retrodex] StringInput#getc first value: #{c.inspect} (#{c.class}), " \
-				"ancestors #{self.class.ancestors.first(3).inspect}") rescue nil
+				"ancestors #{self.class.ancestors[0, 3].inspect}") rescue nil
 		end
 		c.is_a?(String) ? c.getbyte(0) : c
 	end
@@ -1649,8 +1681,17 @@ module RetrodexSnapshot
 		part
 	end
 
-	# The game's script with its Windows capture renamed, or nil if it has none.
+	# GS Vitro (PSystem_System) stubs the capture when it finds no resize
+	# script: "def self.snap_to_bitmap; return nil; end". Trainer battle
+	# intros then stopped on the nil picture.
+	NIL_DEF = /def self\.snap_to_bitmap;[ \t]*return nil;[ \t]*end/
+
+	# The game's script with its Windows capture renamed (or its empty
+	# capture replaced), or nil if it has none.
 	def self.fix(src)
+		if src =~ NIL_DEF
+			return src.gsub(NIL_DEF, 'def self.snap_to_bitmap; RetrodexSnapshot.capture(width, height); end')
+		end
 		return nil unless src.b =~ WINDOWS_CAPTURE && src =~ OLD_DEF
 		src.gsub(OLD_DEF) do
 			"#{$1}def self.snap_to_bitmap; RetrodexSnapshot.capture(width, height); end\n" \
@@ -3119,6 +3160,278 @@ module RetrodexDesolation
 end
 # <<< retrodex-desolation
 
+# >>> retrodex-gsvitro
+# Pokemon GS Vitro (Essentials BES-T for RPG Maker XP on a Ruby 1.8 mkxp-z,
+# scripts in Data/Scripts.rxdata). Phone buttons like the other games: X/START
+# open the menu (was B), B runs when held (was Z / Shift), Y is the battle
+# turbo (was Alt), SELECT and L use the registered items (were F5 and F4), L
+# held skips texts and R opens the text log as before. The controls page, the
+# title, the letter grid, the Bag marks and the texts that name PC keys show
+# the phone buttons. Options for the PC keyboard and window are hidden. Game files
+# untouched.
+module RetrodexGSVitro
+	ROWS = {
+		'it' => [
+			[:dpad, 'Muoviti e scorri gli elenchi'],
+			['A', 'Interagisci e conferma'],
+			['B', 'Indietro. Tienilo premuto per correre'],
+			['X', 'Apri il menu (anche START)'],
+			['Y', 'Turbo nelle lotte'],
+			['L', "Tieni premuto: salta i testi. Mappa: 2\u00ba oggetto"],
+			['R', 'Registro dei testi. In lotta: Poke Ball rapida'],
+			['SELECT', 'Oggetto registrato. Nella Borsa: ordina'],
+		],
+		'en' => [
+			[:dpad, 'Move and scroll through lists'],
+			['A', 'Interact and confirm'],
+			['B', 'Back. Hold it to run'],
+			['X', 'Open the menu (START too)'],
+			['Y', 'Turbo in battles'],
+			['L', 'Hold: skip texts. Map: 2nd registered item'],
+			['R', 'Text log. In battle: quick Poke Ball'],
+			['SELECT', 'Registered item. In the Bag: sort'],
+		],
+		'es' => [
+			[:dpad, "Mu\u00e9vete y recorre las listas"],
+			['A', "Interact\u00faa y confirma"],
+			['B', "Atr\u00e1s. Mantenlo pulsado para correr"],
+			['X', "Abre el men\u00fa (tambi\u00e9n START)"],
+			['Y', 'Turbo en los combates'],
+			['L', "Mant\u00e9n: salta textos. Mapa: 2.\u00ba objeto"],
+			['R', "Registro de textos. En combate: Pok\u00e9 Ball r\u00e1pida"],
+			['SELECT', 'Objeto registrado. En la Mochila: ordenar'],
+		],
+		'fr' => [
+			[:dpad, "D\u00e9place-toi et parcours les listes"],
+			['A', 'Interagis et confirme'],
+			['B', 'Retour. Maintiens-le pour courir'],
+			['X', 'Ouvre le menu (START aussi)'],
+			['Y', 'Turbo en combat'],
+			['L', 'Maintiens : passe les textes. Carte : 2e objet'],
+			['R', "Journal des textes. En combat : Pok\u00e9 Ball rapide"],
+			['SELECT', "Objet enregistr\u00e9. Dans le Sac : trier"],
+		],
+	}
+	PRESS = { 'it' => 'PREMI A', 'en' => 'PRESS A', 'es' => 'PULSA A', 'fr' => 'APPUIE SUR A' }
+	ITEM_BUTTONS = %w[SELECT L].freeze
+
+	# Texts of the game in its own language ($PokemonSystem.language:
+	# 0 Spanish, 1 English, 2 French, 5 Portuguese; the others use Spanish).
+	SAY = {
+		choose: ["Escoge un bot\u00f3n.", 'Choose a button.', 'Choisis un bouton.', nil, nil, "Escolha um bot\u00e3o."],
+		empty_slot: [
+			"Un Objeto Clave de la Mochila puede ser registrado a este bot\u00f3n para su uso r\u00e1pido.",
+			'A Key Item from the Bag can be registered to this button for quick use.',
+			"Un Objet Rare du Sac peut \u00eatre enregistr\u00e9 sur ce bouton pour l'utiliser rapidement.",
+			nil, nil,
+			"Um Item Chave da Mochila pode ser registrado neste bot\u00e3o para uso r\u00e1pido.",
+		],
+	}
+
+	# Dialogue texts that name PC keys (any language of the game): the Q key
+	# skips texts (phone L), the evolution tip names X (Input::B, phone B).
+	TEXTS = [
+		[/pulses la tecla Q\b/, "pulses el bot\u00f3n L"],
+		[/pulses la Q\b/, 'pulses el L'],
+		[/press the Q key\b/, 'press the L button'],
+		[/press Q\b/, 'press L'],
+		[/sur la touche Q\b/, 'sur le bouton L'],
+		[/sur Q\b/, 'sur L'],
+		[/aperte a tecla Q\b/, "aperte o bot\u00e3o L"],
+		[/aperte o Q\b/, 'aperte o L'],
+		[/bot\u00f3n X(?= para detener)/, "bot\u00f3n B"],
+		[/bouton X(?= pour interrompre)/, 'bouton B'],
+		[/bot\u00e3o X(?= para interromper)/, "bot\u00e3o B"],
+	]
+
+	# "PRESS ENTER" (10 px tall, centred by the title screen) and the black
+	# strip of the intro (512 px wide): drawn again, a little taller.
+	TITLE_PICTURE = %r{(\A|[/\\])Graphics[/\\]Titles[/\\]pokestart(_fr)?(\.png)?\z}i
+	STRIP_PICTURE = %r{(\A|[/\\])Graphics[/\\]Titles[/\\]start(_fr)?(\.png)?\z}i
+	NAMING_PICTURE = %r{(\A|[/\\])Graphics[/\\]Pictures[/\\]Naming[/\\]namingControls(_en)?(\.png)?\z}i
+	BAG_MARK0 = %r{(\A|[/\\])Graphics[/\\]Pictures[/\\]Bag[/\\]bagReg0?(\.png)?\z}i
+	BAG_MARK1 = %r{(\A|[/\\])Graphics[/\\]Pictures[/\\]Bag[/\\]bagReg1(\.png)?\z}i
+	# Letter grid: the labels over the tabs and the DELETE and END buttons
+	# named keyboard keys (F5, X, Z): they become the phone buttons.
+	NAMING_LABELS = [[28, 4, 196, 14, 'SELECT'], [294, 4, 80, 14, 'B'], [376, 4, 80, 14, 'X']]
+
+	SCENE_MAP = [
+		# Pause menu on X/START (Input::A) instead of B.
+		["    if Input.trigger?(Input::B)\n      unless pbMapInterpreterRunning? or $game_system.menu_disabled or $game_player.moving?\n        $game_temp.menu_calling = true",
+		 "    if Input.trigger?(Input::A)\n      unless pbMapInterpreterRunning? or $game_system.menu_disabled or $game_player.moving?\n        $game_temp.menu_calling = true"],
+		# Input::A switched running on and off (run style 1): B runs now.
+		["    if Input.trigger?(Input::A)\n      if !pbMapInterpreterRunning? && $PokemonGlobal && $PokemonSystem && $PokemonSystem.runstyle==1",
+		 "    if false\n      if !pbMapInterpreterRunning? && $PokemonGlobal && $PokemonSystem && $PokemonSystem.runstyle==1"],
+	]
+	WALK_RUN = [
+		["input=($PokemonSystem.runstyle==1) ? ($PokemonGlobal && $PokemonGlobal.runtoggle) : Input.press?(Input::A)",
+		 "input=Input.press?(Input::B)"],
+	]
+	MIXED_RUN = [
+		["input = ($PokemonGlobal && $PokemonGlobal.runtoggle) || Input.press?(Input::A)",
+		 "input = Input.press?(Input::B)"],
+		["      if Input.press?(Input::A)\n        @besmix_aframes += 1",
+		 "      if false\n        @besmix_aframes += 1"],
+	]
+	# Registered items: two buttons on the phone (SELECT and L).
+	CONTROLS = [
+		['ITEMKEYS      = [Input::F5,Input::F4,Input::F3]', 'ITEMKEYS      = [Input::F5,Input::F4]'],
+		['ITEMKEYSNAMES = [_INTL("F5"),_INTL("F4"),_INTL("F3")]', 'ITEMKEYSNAMES = RetrodexGSVitro::ITEM_BUTTONS'],
+	]
+	HOTKEYS = [
+		# "Keyboard shortcuts" option (named F1): no keyboard on the phone.
+		["  \"name\"        => _INTL(\"Atajos del Teclado\"),\n  \"order\"       => 90,",
+		 "  \"name\"        => _INTL(\"Atajos del Teclado\"),\n  \"order\"       => 90,\n  \"condition\"   => proc { next false },"],
+	]
+	OPTIONS = [
+		# Run style: B is held to run on the phone.
+		["  \"parameters\"  => [_INTL(\"Mantener\"), _INTL(\"Alternar\"), _INTL(\"Mixto\")],",
+		 "  \"parameters\"  => [_INTL(\"Mantener\"), _INTL(\"Alternar\"), _INTL(\"Mixto\")],\n  \"condition\"   => proc { next false },"],
+		# PC keyboard or letter grid: always the grid.
+		['  "condition"   => proc { next !$joiplay && !$kirin},', '  "condition"   => proc { next false },'],
+		# Size of the PC window: the phone screen is fixed.
+		['  "condition"   => proc { next $MKXP },', '  "condition"   => proc { next false },'],
+	]
+	TEXT_ENTRY = [
+		['  if $PokemonSystem.keyboardEntry == 0 #USEKEYBOARDTEXTENTRY', '  if false'],
+	]
+	CONTROLS_PAGE = [
+		['  PAGES = 2', '  PAGES = 1'],
+		["  def drawPage(id=0)\n    @overlay.clear", "  def drawPage(id=0)\n    @overlay.clear\n    return RetrodexGSVitro.draw_controls(@overlay)"],
+	]
+	BAG = [
+		['_INTL("Escoge una tecla.",itemname)', 'RetrodexGSVitro.say(:choose)'],
+		# Sorting keys under the pockets: Z (auto) is phone X, A is SELECT.
+		['_INTL("[Z] Organizar Auto")', '_INTL("[Z] Organizar Auto").sub("[Z]", "[X]")'],
+		['_INTL("[A] Organizar")', '_INTL("[A] Organizar").sub("[A]", "[SELECT]")'],
+	]
+	FIELD = [
+		["def pbUseKeyItem(itemKeyNumber)\n",
+		 "def pbUseKeyItem(itemKeyNumber)\n  return Kernel.pbMessage(RetrodexGSVitro.say(:empty_slot)) if $PokemonBag.registeredItem[itemKeyNumber]==nil\n"],
+	]
+
+	def self.game?
+		RetrodexControls.game_title =~ /\APok[e\u00e9]mon GS Vitro\z/i ? true : false
+	end
+
+	def self.say(key)
+		lang = ($PokemonSystem.language rescue 0).to_i
+		SAY[key][lang] || SAY[key][0]
+	end
+
+	# What the game asks for -> phone button: F5 (first registered item, skip
+	# scene, letter grid mode) on SELECT, F4 (second item) on L, Alt (turbo)
+	# on Y. The game aliases Input's methods to its own (symbols are keyboard
+	# keys), so buttons go straight to the engine's methods, taken here.
+	RAW = %i[trigger? press? repeat?].map { |m| [m, Input.method(m)] }.to_h
+
+	def self.phone_button(b)
+		if b == :F5 || (defined?(Input::F5) && b == Input::F5)
+			Input::X
+		elsif b == :F4 || (defined?(Input::F4) && b == Input::F4)
+			Input::L
+		elsif defined?(Input::ALT) && b == Input::ALT
+			Input::Z
+		end
+	end
+
+	module Buttons
+		%i[trigger? press? repeat?].each do |m|
+			define_method(m) do |b, *rest|
+				alt = RetrodexGSVitro.phone_button(b)
+				own = b.is_a?(Symbol) ? super(b, *rest) : RetrodexGSVitro::RAW[m].call(b, *rest)
+				own || (alt ? RetrodexGSVitro::RAW[m].call(alt) : false)
+			end
+		end
+	end
+
+	# Texts naming PC keys. A source patch at the top of pbMessageDisplay, not
+	# a prepend: the game's French Patch aliases Kernel.pbMessageDisplay, and an
+	# alias taken over a prepended module calls itself forever.
+	def self.fix_text(message)
+		return message unless message.is_a?(String)
+		TEXTS.each { |re, to| message = message.gsub(re, to) if message =~ re }
+		message
+	rescue StandardError
+		message
+	end
+
+	MESSAGES = [
+		["def Kernel.pbMessageDisplay(msgwindow,message,letterbyletter=true,commandProc=nil)\n",
+		 "def Kernel.pbMessageDisplay(msgwindow,message,letterbyletter=true,commandProc=nil)\n  message = RetrodexGSVitro.fix_text(message)\n"],
+	]
+
+	def self.draw_controls(b)
+		RetrodexControls.draw_page(b, RetrodexControls.pick(ROWS), :back)
+	end
+
+	# "PRESS ENTER": the same strip, with the phone button.
+	def self.draw_title(b, strip = false)
+		b.clear
+		b.fill_rect(0, 0, b.width, b.height, Color.new(0, 0, 0)) if strip
+		b.font.bold = true rescue nil
+		b.font.size = [b.height, 12].max
+		text = RetrodexControls.pick(PRESS)
+		y = RetrodexControls.ink_offset(b, b.height)
+		[[-1, 0], [1, 0], [0, -1], [0, 1], [1, 1]].each do |dx, dy|
+			b.font.color = Color.new(40, 40, 48)
+			b.draw_text(dx, y + dy, b.width, b.height, text, 1)
+		end
+		b.font.color = Color.new(248, 248, 248)
+		b.draw_text(0, y, b.width, b.height, text, 1)
+	end
+
+	def self.draw_naming(b)
+		return unless b.width == 480 && b.height == 206
+		NAMING_LABELS.each do |x, y, w, h, label|
+			b.fill_rect(x, y, w, h, b.get_pixel(x + 1, y + 1))
+			b.font.bold = true rescue nil
+			b.font.size = 14
+			b.font.color = Color.new(248, 248, 240)
+			b.draw_text(x, y + RetrodexControls.ink_offset(b, h), w, h, label, 1)
+		end
+	end
+
+	# Bag mark of a registered item: a dot and "F5"/"F4" -> the phone button.
+	def self.draw_mark(b, label)
+		return unless b.width == 44 && b.height == 24
+		x = 18
+		fill = b.get_pixel(x - 1, 4)
+		ink = b.get_pixel(1, 12)
+		b.fill_rect(x, 3, b.width - x - 3, b.height - 6, fill)
+		b.font.bold = true rescue nil
+		b.font.size = label.length > 1 ? 11 : 16
+		b.font.color = Color.new(248, 248, 248)
+		b.draw_text(x, 3 + RetrodexControls.ink_offset(b, b.height - 6), b.width - x - 3, b.height - 6, label, 1)
+	rescue Exception
+	end
+
+	def self.run
+		return unless game?
+		Input.singleton_class.prepend(Buttons)
+		RetrodexSource.patch_script('Messages', 'GS Vitro: phone buttons in texts', MESSAGES)
+		RetrodexSource.patch_script('Scene_Map', 'GS Vitro: X/START menu', SCENE_MAP)
+		RetrodexSource.patch_script('Walk_Run', 'GS Vitro: hold B to run', WALK_RUN)
+		RetrodexSource.patch_script('Mixed runtoogle', 'GS Vitro: hold B to run (mixed style)', MIXED_RUN)
+		RetrodexSource.patch_script('PSystem_Controls', 'GS Vitro: registered items on SELECT and L', CONTROLS)
+		RetrodexSource.patch_script('Atajos Teclado', 'GS Vitro: no keyboard shortcuts option', HOTKEYS)
+		RetrodexSource.patch_script('PScreen_Options', 'GS Vitro: no PC keyboard options', OPTIONS)
+		RetrodexSource.patch_script('TextEntry', 'GS Vitro: names with the letter grid', TEXT_ENTRY)
+		RetrodexSource.patch_script('PScreen_Controls', 'GS Vitro: phone controls page', CONTROLS_PAGE)
+		RetrodexSource.patch_script('PScreen_Bag', 'GS Vitro: register to a button', BAG)
+		RetrodexSource.patch_script('PField_Field', 'GS Vitro: registered item button text', FIELD)
+		RetrodexControls.replace_picture(TITLE_PICTURE, 174, 18) { |b| draw_title(b) }
+		RetrodexControls.replace_picture(STRIP_PICTURE, 512, 18) { |b| draw_title(b, true) }
+		RetrodexControls.modify_picture(NAMING_PICTURE) { |b| draw_naming(b) }
+		RetrodexControls.modify_picture(BAG_MARK0) { |b| draw_mark(b, 'SEL') }
+		RetrodexControls.modify_picture(BAG_MARK1) { |b| draw_mark(b, 'L') }
+		RetrodexSource.log('GS Vitro: phone buttons ready, Y = turbo')
+	rescue Exception => e
+		RetrodexSource.log("GS Vitro controls not set: #{e.class}: #{e.message}")
+	end
+end
+# <<< retrodex-gsvitro
+
 # >>> retrodex-using (tested by modules/retrodex-engine/test/retrodex_using_test.rb)
 # Old Essentials (Opalo...) defines a top-level helper using(window) { ... } that
 # disposes the window after the block. In Ruby 2+ Module has its own private
@@ -3172,3 +3485,4 @@ RetrodexUT.run
 RetrodexXeno.run
 RetrodexPokeZ.run
 RetrodexDesolation.run
+RetrodexGSVitro.run

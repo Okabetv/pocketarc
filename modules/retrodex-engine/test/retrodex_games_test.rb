@@ -2,9 +2,9 @@
 # (modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb,
 # sections retrodex-controls, retrodex-source, retrodex-snapshot, retrodex-reborn,
 # retrodex-fireash, retrodex-ut, retrodex-xeno, retrodex-silent-midi, retrodex-pokez,
-# retrodex-desolation). The script lines below are the few lines of each game
+# retrodex-desolation, retrodex-gsvitro). The script lines below are the few lines of each game
 # that the preload expects, as they are in Reborn 19.5.0, Fire Ash 3.7.1,
-# Pokemon Z 2.13 and Pokemon Desolation 6.0.0.
+# Pokemon Z 2.13, Pokemon Desolation 6.0.0 and Pokemon GS Vitro 2.0.3.
 # Run: ruby modules/retrodex-engine/test/retrodex_games_test.rb
 require "minitest/autorun"
 require "minitest/mock"
@@ -68,7 +68,7 @@ end
 PRELOAD = File.expand_path("../android/src/main/assets/retrodex/win32_wrap.rb", __dir__)
 SRC = File.read(PRELOAD)
 eval(SRC[/^module RetrodexRuby18\n.*?^end\n/m] || raise("RetrodexRuby18 not found"), TOPLEVEL_BINDING, PRELOAD)
-%w[retrodex-controls retrodex-source retrodex-snapshot retrodex-reborn retrodex-fireash retrodex-ut retrodex-xeno retrodex-silent-midi retrodex-pokez retrodex-desolation].each do |name|
+%w[retrodex-controls retrodex-source retrodex-snapshot retrodex-reborn retrodex-fireash retrodex-ut retrodex-xeno retrodex-silent-midi retrodex-pokez retrodex-desolation retrodex-gsvitro].each do |name|
   section = SRC[/^# >>> #{name}.*?^# <<< #{name}$/m] or raise "#{name} section not found"
   eval(section, TOPLEVEL_BINDING, PRELOAD)
 end
@@ -505,14 +505,14 @@ class RetrodexGamesTest < Minitest::Test
     # Opalo's module needs the whole game; only its texts are read here.
     opalo = eval(SRC[/^module RetrodexOpalo\n.*?^\tROWS = (\{.*?^\t\})/m, 1] || raise("Opalo ROWS not found"))
     tables = [opalo, RetrodexReborn::ROWS, RetrodexFireAsh::ROWS, RetrodexUT::ROWS,
-              RetrodexPokeZ::ROWS, RetrodexDesolation::ROWS]
+              RetrodexPokeZ::ROWS, RetrodexDesolation::ROWS, RetrodexGSVitro::ROWS]
     tables.each do |rows|
       assert_equal langs, rows.keys
       rows.each_value { |list| assert_equal rows["en"].map(&:first), list.map(&:first) }
     end
     [RetrodexReborn::CHOICE, RetrodexReborn::AFTER, RetrodexUT::TYPE_HELP,
      RetrodexUT::TURBO_TEXT, RetrodexUT::SHOOT_TEXT, RetrodexXeno::TYPE_HELP,
-     RetrodexPokeZ::PRESS, RetrodexPokeZ::AFTER_PAGE].each { |t| assert_equal langs, t.keys }
+     RetrodexPokeZ::PRESS, RetrodexPokeZ::AFTER_PAGE, RetrodexGSVitro::PRESS].each { |t| assert_equal langs, t.keys }
   end
 
   # Opalo "Map - Klein": a screen capture made of Windows calls gave an empty
@@ -535,7 +535,9 @@ class RetrodexGamesTest < Minitest::Test
     RetrodexSnapshot.stub(:capture, ->(w, h) { [:engine, w, h] }) do
       assert_equal [:engine, 512, 384], SnapTest.snap_to_bitmap
     end
-    assert_nil RetrodexSnapshot.fix("def self.snap_to_bitmap; return nil; end")
+    # GS Vitro, Xenoverse, Opalo: an empty capture when no resize script is found.
+    assert_equal "    def self.snap_to_bitmap; RetrodexSnapshot.capture(width, height); end\n",
+                 RetrodexSnapshot.fix("    def self.snap_to_bitmap; return nil; end\n")
     assert_nil RetrodexSnapshot.fix("bmp = Graphics.snap_to_bitmap")
   end
 
@@ -675,6 +677,77 @@ class RetrodexGamesTest < Minitest::Test
     assert_match RetrodexPokeZ::BALL_PICTURE, "Graphics/Pictures/shortBall"
     refute_match RetrodexPokeZ::BALL_PICTURE, "Graphics/Pictures/shortBallX.png"
     assert RetrodexPokeZ.respond_to?(:draw_ball_key)
+  end
+
+  # Pokemon GS Vitro 2.0.3 (Essentials BES-T, Data/Scripts.rxdata, Ruby 1.8).
+  def test_gsvitro_map_and_run
+    map = "    if Input.trigger?(Input::B)\n      unless pbMapInterpreterRunning? or $game_system.menu_disabled or $game_player.moving?\n        $game_temp.menu_calling = true\n" \
+          "    if Input.trigger?(Input::A)\n      if !pbMapInterpreterRunning? && $PokemonGlobal && $PokemonSystem && $PokemonSystem.runstyle==1\n"
+    out = RetrodexSource.apply(map, RetrodexGSVitro::SCENE_MAP, "test")
+    assert_includes out, "    if Input.trigger?(Input::A)\n      unless pbMapInterpreterRunning?"
+    assert_includes out, "    if false\n      if !pbMapInterpreterRunning?"
+    run = "    input=($PokemonSystem.runstyle==1) ? ($PokemonGlobal && $PokemonGlobal.runtoggle) : Input.press?(Input::A)\n"
+    assert_equal "    input=Input.press?(Input::B)\n", RetrodexSource.apply(run, RetrodexGSVitro::WALK_RUN, "test")
+    mixed = "    input = ($PokemonGlobal && $PokemonGlobal.runtoggle) || Input.press?(Input::A)\n      if Input.press?(Input::A)\n        @besmix_aframes += 1\n"
+    out = RetrodexSource.apply(mixed, RetrodexGSVitro::MIXED_RUN, "test")
+    refute_includes out, "Input::A"
+  end
+
+  def test_gsvitro_menus_and_options
+    keys = "  ITEMKEYS      = [Input::F5,Input::F4,Input::F3]\n  ITEMKEYSNAMES = [_INTL(\"F5\"),_INTL(\"F4\"),_INTL(\"F3\")]\n"
+    out = RetrodexSource.apply(keys, RetrodexGSVitro::CONTROLS, "test")
+    assert_includes out, "ITEMKEYSNAMES = RetrodexGSVitro::ITEM_BUTTONS"
+    refute_includes out, "F3"
+    opts = "  \"parameters\"  => [_INTL(\"Mantener\"), _INTL(\"Alternar\"), _INTL(\"Mixto\")],\n" \
+           "  \"condition\"   => proc { next !$joiplay && !$kirin},\n  \"condition\"   => proc { next $MKXP },\n"
+    out = RetrodexSource.apply(opts, RetrodexGSVitro::OPTIONS, "test")
+    assert_equal 3, out.scan("proc { next false }").length
+    entry = "  if $PokemonSystem.keyboardEntry == 0 #USEKEYBOARDTEXTENTRY\n"
+    assert_equal "  if false\n", RetrodexSource.apply(entry, RetrodexGSVitro::TEXT_ENTRY, "test")
+    page = "  PAGES = 2\n  def drawPage(id=0)\n    @overlay.clear\n"
+    assert_includes RetrodexSource.apply(page, RetrodexGSVitro::CONTROLS_PAGE, "test"), "return RetrodexGSVitro.draw_controls(@overlay)"
+    msg = "def Kernel.pbMessageDisplay(msgwindow,message,letterbyletter=true,commandProc=nil)\n  return if !msgwindow\n"
+    assert_includes RetrodexSource.apply(msg, RetrodexGSVitro::MESSAGES, "test"), "message = RetrodexGSVitro.fix_text(message)"
+    field = "def pbUseKeyItem(itemKeyNumber)\n"
+    assert_includes RetrodexSource.apply(field, RetrodexGSVitro::FIELD, "test"), "RetrodexGSVitro.say(:empty_slot)"
+  end
+
+  def test_gsvitro_texts
+    assert_equal "Si mantienes pulsado, o pulses el bot\u00f3n L, se saltan.", RetrodexGSVitro.fix_text("Si mantienes pulsado, o pulses la tecla Q, se saltan.")
+    assert_equal "Hold or press the L button to skip.", RetrodexGSVitro.fix_text("Hold or press the Q key to skip.")
+    assert_equal "Appuie sur le bouton L.", RetrodexGSVitro.fix_text("Appuie sur la touche Q.")
+    assert_equal "Pulsa el bot\u00f3n B para detener", RetrodexGSVitro.fix_text("Pulsa el bot\u00f3n X para detener")
+    assert_equal "Quick question", RetrodexGSVitro.fix_text("Quick question")
+    assert_equal 5, RetrodexGSVitro.fix_text(5)
+    assert_match RetrodexGSVitro::TITLE_PICTURE, "Graphics/Titles/pokestart_fr"
+    refute_match RetrodexGSVitro::TITLE_PICTURE, "Graphics/Titles/start"
+    assert_match RetrodexGSVitro::STRIP_PICTURE, "Graphics/Titles/start.png"
+    assert_match RetrodexGSVitro::NAMING_PICTURE, "Graphics/Pictures/Naming/namingControls_en"
+    assert_match RetrodexGSVitro::BAG_MARK0, "Graphics/Pictures/Bag/bagReg"
+    assert_match RetrodexGSVitro::BAG_MARK1, "Graphics/Pictures/Bag/bagReg1.png"
+  end
+
+  # The game's Input methods take keyboard symbols; F5, F4 and Alt are
+  # SELECT, L and Y on the phone, without calling the game's methods again.
+  def test_gsvitro_buttons
+    raw = RetrodexGSVitro::RAW
+    eng = { trigger?: ->(b, *r) { [Input::X, Input::L, Input::Z].include?(b) }, press?: ->(b, *r) { false }, repeat?: ->(b, *r) { false } }
+    RetrodexGSVitro.send(:remove_const, :RAW)
+    RetrodexGSVitro.const_set(:RAW, eng)
+    mod = Module.new do
+      def self.trigger?(b) b == :F11 end
+      def self.press?(b) false end
+      def self.repeat?(b) false end
+    end
+    mod.singleton_class.prepend(RetrodexGSVitro::Buttons)
+    assert mod.trigger?(:F5), "first registered item on SELECT"
+    assert mod.trigger?(:F4), "second registered item on L"
+    assert mod.trigger?(:F11), "other keyboard keys go to the game"
+    refute mod.trigger?(:F3)
+    refute mod.press?(Input::A)
+  ensure
+    RetrodexGSVitro.send(:remove_const, :RAW)
+    RetrodexGSVitro.const_set(:RAW, raw)
   end
 
 end
