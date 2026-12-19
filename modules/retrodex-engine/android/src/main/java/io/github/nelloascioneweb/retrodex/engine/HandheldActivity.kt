@@ -4,12 +4,18 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.format.DateUtils
+import android.util.TypedValue
+import android.view.Gravity
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -19,6 +25,9 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -54,7 +63,8 @@ import java.io.File
  *
  * Saves: the cartridge save (SRAM) is kept in files/saves/<game>/game.sav,
  * the raw format PC emulators use, written when the game is paused or closed
- * and every minute while playing. One quick save state per game.
+ * and every minute while playing. Three save state slots per game,
+ * each with a picture of the game and the time it was saved.
  */
 class HandheldActivity : Activity() {
   private enum class Mode { GBA, DS_PORTRAIT, DS_LANDSCAPE }
@@ -70,10 +80,13 @@ class HandheldActivity : Activity() {
   private var swapped = false
   private var started = false
   private var menuOpen = false
+  private var dialog: AlertDialog? = null
   private var backCallback: Any? = null
 
   private val sramFile get() = File(saveDir, SRAM_FILE)
-  private val stateFile get() = File(saveDir, "quick.state")
+  /** Slot 1 keeps the name of the single quick save of 0.2.15, so it is not lost. */
+  private fun stateFile(slot: Int) = File(saveDir, if (slot == 1) "quick.state" else "state-$slot.state")
+  private fun thumbFile(slot: Int) = File(saveDir, "state-$slot.png")
 
   private val autosave = object : Runnable {
     override fun run() {
@@ -402,58 +415,190 @@ class HandheldActivity : Activity() {
     if (menuOpen || !started) return
     menuOpen = true
     LibretroDroidSession.stop()
+    showMainMenu()
+  }
+
+  private fun showMainMenu() {
     val items = mutableListOf(
       getString(R.string.emu_continue) to { },
-      getString(R.string.emu_save_state) to { saveState() },
-      getString(R.string.emu_load_state) to { loadState() },
+      getString(R.string.emu_save_state) to { showSlots(saving = true) },
+      getString(R.string.emu_load_state) to {
+        if ((1..SLOTS).any { stateFile(it).isFile }) showSlots(saving = false) else toast(getString(R.string.emu_no_state))
+      },
     )
     if (mode == Mode.DS_LANDSCAPE) items.add(getString(R.string.emu_swap_screens) to { swapScreens() })
     items.add(getString(R.string.back_to_library) to { exitGame() })
-    AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-      .setTitle(intent.getStringExtra(EXTRA_TITLE) ?: "")
-      .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
-      .setOnDismissListener {
-        menuOpen = false
-        if (!isFinishing) {
-          LibretroDroidSession.start()
-          hideSystemBars()
-        }
-      }
-      .show()
+    show(
+      AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        .setTitle(intent.getStringExtra(EXTRA_TITLE) ?: "")
+        .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() },
+    )
   }
 
-  private fun saveState() {
+  /**
+   * Shows [builder]'s dialog as the menu's current step. The game goes on
+   * only when the last step closes without opening another one.
+   */
+  private fun show(builder: AlertDialog.Builder) = show(builder.create())
+
+  private fun show(d: AlertDialog) {
+    d.setOnDismissListener {
+      if (dialog === d) dialog = null
+      handler.post {
+        if (dialog == null && menuOpen) {
+          menuOpen = false
+          if (!isFinishing) {
+            LibretroDroidSession.start()
+            hideSystemBars()
+          }
+        }
+      }
+    }
+    dialog = d
+    d.show()
+  }
+
+  /** The 3 slots, with picture and time: pick one to save into or to load. */
+  private fun showSlots(saving: Boolean) {
+    val dp = resources.displayMetrics.density
+    val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val row = LinearLayout(this).apply {
+      orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+      setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0)
+    }
+    lateinit var d: AlertDialog
+    for (slot in 1..SLOTS) {
+      val file = stateFile(slot)
+      val full = file.isFile
+      val enabled = saving || full
+      val card = LinearLayout(this).apply {
+        orientation = if (landscape) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        gravity = if (landscape) Gravity.START else Gravity.CENTER_VERTICAL
+        val pad = (10 * dp).toInt()
+        setPadding(pad, pad, pad, pad)
+        background = GradientDrawable().apply {
+          cornerRadius = 14 * dp
+          setColor(if (enabled) 0xFF261B57.toInt() else 0xFF1B1340.toInt())
+          setStroke((2 * dp).toInt(), if (enabled) 0xFF7A62F0.toInt() else 0xFF33266E.toInt())
+        }
+        alpha = if (enabled) 1f else 0.45f
+        isEnabled = enabled
+      }
+      val thumb = ImageView(this).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        background = GradientDrawable().apply {
+          cornerRadius = 8 * dp
+          setColor(0xFF0F0A24.toInt())
+        }
+        clipToOutline = true
+        val bmp = if (full) thumbFile(slot).takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path) } else null
+        if (bmp != null) setImageBitmap(bmp)
+      }
+      val tw = (if (landscape) 132 else 96) * dp
+      card.addView(thumb, LinearLayout.LayoutParams(tw.toInt(), (tw * 2 / 3).toInt()))
+      val texts = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        if (landscape) setPadding(0, (6 * dp).toInt(), 0, 0) else setPadding((12 * dp).toInt(), 0, 0, 0)
+      }
+      texts.addView(TextView(this).apply {
+        text = getString(R.string.emu_slot_name, slot)
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+      })
+      texts.addView(TextView(this).apply {
+        text = if (full) savedAt(file.lastModified()) else getString(R.string.emu_slot_empty)
+        setTextColor(0xFFB9B0E0.toInt())
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+      })
+      card.addView(texts)
+      if (enabled) {
+        card.setOnClickListener {
+          d.dismiss()
+          if (!saving) loadState(slot)
+          else if (full) confirmReplace(slot)
+          else saveState(slot)
+        }
+      }
+      val lp = if (landscape) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-1, -2)
+      val gap = (6 * dp).toInt()
+      lp.setMargins(gap, gap, gap, gap)
+      row.addView(card, lp)
+    }
+    val builder = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+      .setTitle(getString(if (saving) R.string.emu_slot_save_title else R.string.emu_slot_load_title))
+      .setView(row)
+      .setNegativeButton(R.string.emu_cancel) { _, _ -> showMainMenu() }
+    d = builder.create()
+    show(d)
+  }
+
+  private fun confirmReplace(slot: Int) {
+    show(
+      AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        .setTitle(getString(R.string.emu_slot_replace_title, slot))
+        .setMessage(R.string.emu_slot_replace_body)
+        .setNegativeButton(R.string.emu_cancel) { _, _ -> showSlots(saving = true) }
+        .setPositiveButton(R.string.emu_slot_replace) { _, _ -> saveState(slot) },
+    )
+  }
+
+  /** "today 09:12" or the date and time, in the phone's language and clock. */
+  private fun savedAt(time: Long): String {
+    val clock = DateUtils.formatDateTime(this, time, DateUtils.FORMAT_SHOW_TIME)
+    return if (DateUtils.isToday(time)) getString(R.string.emu_slot_today, clock)
+    else DateUtils.formatDateTime(this, time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME)
+  }
+
+  private fun saveState(slot: Int) {
     scope.launch {
       val ok = try {
         val data = LibretroDroidSession.serializeState()
-        withContext(Dispatchers.IO) { writeAtomically(stateFile, data) }
+        val shot = try {
+          LibretroDroidSession.takeScreenshot(THUMB_MAX, THUMB_MAX)
+        } catch (e: Throwable) {
+          Log.w(TAG, "No picture for the save state", e)
+          null
+        }
+        withContext(Dispatchers.IO) {
+          writeAtomically(stateFile(slot), data)
+          val png = thumbFile(slot)
+          if (shot != null) {
+            val tmp = File(png.path + ".part")
+            tmp.outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (!tmp.renameTo(png)) { png.delete(); tmp.renameTo(png) }
+          } else {
+            png.delete()
+          }
+        }
         true
       } catch (e: Throwable) {
         Log.e(TAG, "Save state failed", e)
         false
       }
-      toast(if (ok) R.string.emu_state_saved else R.string.emu_state_error)
+      toast(if (ok) getString(R.string.emu_state_saved, slot) else getString(R.string.emu_state_error))
     }
   }
 
-  private fun loadState() {
-    if (!stateFile.isFile) {
-      toast(R.string.emu_no_state)
+  private fun loadState(slot: Int) {
+    val file = stateFile(slot)
+    if (!file.isFile) {
+      toast(getString(R.string.emu_no_state))
       return
     }
     scope.launch {
       val ok = try {
-        val data = withContext(Dispatchers.IO) { stateFile.readBytes() }
+        val data = withContext(Dispatchers.IO) { file.readBytes() }
         LibretroDroidSession.unserializeState(data)
       } catch (e: Throwable) {
         Log.e(TAG, "Load state failed", e)
         false
       }
-      toast(if (ok) R.string.emu_state_loaded else R.string.emu_state_error)
+      toast(if (ok) getString(R.string.emu_state_loaded, slot) else getString(R.string.emu_state_error))
     }
   }
 
-  private fun toast(res: Int) = Toast.makeText(this, getString(res), Toast.LENGTH_SHORT).show()
+  private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
   // ---------------------------------------------------------------- saves
 
@@ -562,6 +707,9 @@ class HandheldActivity : Activity() {
     /** Cartridge save in files/saves/<game>/ (raw SRAM, the same as a .sav on PC). */
     const val SRAM_FILE = "game.sav"
     private const val AUTOSAVE_MS = 60_000L
+    private const val SLOTS = 3
+    /** Largest side of a slot's picture, in pixels. */
+    private const val THUMB_MAX = 320
     private const val BUTTON_ALPHA = 0.55f
     /** Width kept free at the right of the DS landscape picture (layout units of 380 = height). */
     private const val DS_RIGHT_BAND = 150f
