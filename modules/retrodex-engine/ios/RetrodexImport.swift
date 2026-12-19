@@ -333,6 +333,14 @@ enum RetrodexImport {
         done += e.size; files += 1
         if done - last > 8 * 1024 * 1024 { last = done; progress(done, total, files) }
       }
+      // Empty folders too: some games need them (Reborn's mkxp.json mounts
+      // an empty "patch" folder, and mkxp-z stops if it is missing).
+      for e in archive where e.type == .directory {
+        let name = entryName(e)
+        if name.hasPrefix("__MACOSX/") { continue }
+        let out = dest.appendingPathComponent(name, isDirectory: true)
+        if isInside(out, dest) { try? fm.createDirectory(at: out, withIntermediateDirectories: true) }
+      }
       progress(total, total, files)
     } catch {
       if !existed { try? fm.removeItem(at: dest) }
