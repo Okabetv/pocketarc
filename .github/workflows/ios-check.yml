@@ -78,16 +78,19 @@ jobs:
           printf 'accent test' > "ziproot/TestGame/Propriétaire.txt"
           (cd ziproot && zip -qr ../TestGame.zip TestGame)
           mkdir -p "$DATA/tmp" && cp TestGame.zip "$DATA/tmp/TestGame.zip"
+          # A zip like Opalo's: old Windows tool, CP850 names without the UTF-8 flag.
+          python3 engine/ios/test/make_dos_zip.py testgame "$DATA/tmp/DosGame.zip"
           mkdir -p "$GAMES"
           xcrun simctl spawn "$DEVICE" log stream --level debug --predicate 'process == "Retrodex"' > app.log 2>&1 &
           LOGPID=$!
-          SIMCTL_CHILD_RETRODEX_IMPORT_ZIP="$DATA/tmp/TestGame.zip" \
+          SIMCTL_CHILD_RETRODEX_IMPORT_ZIP="$DATA/tmp/TestGame.zip|$DATA/tmp/DosGame.zip" \
           SIMCTL_CHILD_RETRODEX_AUTOPLAY=TestGame SIMCTL_CHILD_RETRODEX_AUTOPLAY_TIMES=2 \
             xcrun simctl launch --stdout="$PWD/shots/engine-stdout.txt" --stderr="$PWD/shots/engine-stderr.txt" \
             "$DEVICE" io.github.nelloascioneweb.retrodex
           for i in $(seq -w 1 20); do sleep 2.5; xcrun simctl io "$DEVICE" screenshot "shots/test-$i.png" >/dev/null 2>&1 || true; done
           kill $LOGPID || true
-          echo "--- imported"; ls -R "$GAMES" | head -30 || true; cat "$GAMES/TestGame/TestGame/retrodex.json" 2>/dev/null || true; echo
+          echo "--- imported"; ls -R "$GAMES" | head -60 || true;
+          echo "--- import lines"; grep -h "import ok\|import failed" shots/engine-stdout.txt app.log 2>/dev/null | head || true; cat "$GAMES/TestGame/TestGame/retrodex.json" 2>/dev/null || true; echo
           echo "--- result"; cat "$DATA/Library/Application Support/retrodex/saves/TestGame/retrodex-test.txt" || echo "no result file"
           cp "$DATA/Library/Application Support/retrodex/saves/TestGame/"* shots/ 2>/dev/null || true
           echo "--- engine stdout"; tail -100 shots/engine-stdout.txt || true

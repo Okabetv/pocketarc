@@ -20,12 +20,13 @@ public class RetrodexEngineModule: Module {
       let env = ProcessInfo.processInfo.environment
       // Tests the zip import the same way: RETRODEX_IMPORT_ZIP = a zip inside
       // the app's container, imported before the autoplay.
-      if let zip = env["RETRODEX_IMPORT_ZIP"], !zip.isEmpty {
+      // Several zips are separated by "|".
+      for zip in (env["RETRODEX_IMPORT_ZIP"] ?? "").split(separator: "|").map(String.init) where !zip.isEmpty {
         do {
           let path = try RetrodexImport.importZip(uri: URL(fileURLWithPath: zip).absoluteString, pickedName: (zip as NSString).lastPathComponent) { _, _, _ in }
           print("[retrodex] import ok: \(path)")
         } catch {
-          print("[retrodex] import failed: \(error)")
+          print("[retrodex] import failed: \(zip): \(error)")
         }
       }
       if let auto = env["RETRODEX_AUTOPLAY"], !auto.isEmpty {
