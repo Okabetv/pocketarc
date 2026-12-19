@@ -27,11 +27,24 @@ public class RetrodexEngineModule: Module {
         for item in (env["RETRODEX_IMPORT_ZIP"] ?? "").split(separator: "|").map(String.init) where !item.isEmpty {
           let parts = item.split(separator: "+").map(String.init)
           do {
-            let path = try RetrodexImport.importZip(uri: URL(fileURLWithPath: parts[0]).absoluteString, pickedName: (parts[0] as NSString).lastPathComponent) { _, _, _ in }
+            // The same steps as the Add screen: prepareZip, inspectZip, then import.
+            let gameUri = URL(fileURLWithPath: parts[0]).absoluteString
+            let gameName = (parts[0] as NSString).lastPathComponent
+            let gp = try RetrodexImport.prepareZip(uri: gameUri, want: "game") { _, _, _ in }
+            let gi = try RetrodexImport.inspectZip(uri: gameUri, name: gameName)
+            testLog("[retrodex] game zip: inner=\(String(describing: gp["inner"] ?? nil)) kind=\(gi["kind"] ?? "") files=\(gi["files"] ?? "")")
+            let path = try RetrodexImport.importZip(uri: gameUri, pickedName: gameName) { _, _, _ in }
+            RetrodexImport.release(gameUri)
             testLog("[retrodex] import ok: \(path)")
             imported = path
             if parts.count > 1 {
-              let n = try RetrodexImport.applyPatch(uri: URL(fileURLWithPath: parts[1]).absoluteString, pickedName: (parts[1] as NSString).lastPathComponent, gamePath: path) { _, _, _ in }
+              let patchUri = URL(fileURLWithPath: parts[1]).absoluteString
+              let patchName = (parts[1] as NSString).lastPathComponent
+              let pp = try RetrodexImport.prepareZip(uri: patchUri, want: "patch") { _, _, _ in }
+              let pi = try RetrodexImport.inspectZip(uri: patchUri, name: patchName)
+              testLog("[retrodex] patch zip: inner=\(String(describing: pp["inner"] ?? nil)) kind=\(pi["kind"] ?? "") files=\(pi["files"] ?? "")")
+              let n = try RetrodexImport.applyPatch(uri: patchUri, pickedName: patchName, gamePath: path) { _, _, _ in }
+              RetrodexImport.release(patchUri)
               testLog("[retrodex] patch ok: \(n) files")
             }
           } catch {
