@@ -102,6 +102,8 @@
     "readErrorTitle": "Non riesco a leggere il file",
     "importErrorTitle": "Importazione non riuscita",
     "errorIncomplete": "Il file non è completo o è danneggiato. Se lo stai ancora scaricando, aspetta la fine del download e sceglilo di nuovo.",
+    "errorPassword": "L'archivio è protetto da password e Retrodex non può aprirlo. Estrailo sul PC e comprimilo di nuovo come .zip senza password.",
+    "errorUnsupported": "Questo archivio usa un tipo di compressione che Retrodex non conosce. Estrailo sul PC e comprimilo di nuovo come .zip normale.",
     "errorInstaller": "Questa patch è un programma di installazione per Windows (file .bat, .ps1 o .exe), non un insieme di file da copiare: per ora non si può applicare dal telefono.",
     "errorPatchAlready": "Questo gioco è già tradotto con questa patch: non serve applicarla di nuovo.",
     "errorPatchWrongGame": "Questa patch non riconosce il gioco scelto: controlla di averla abbinata al gioco giusto. Il gioco non è stato modificato.",

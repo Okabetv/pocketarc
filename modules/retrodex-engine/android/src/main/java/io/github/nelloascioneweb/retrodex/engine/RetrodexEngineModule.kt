@@ -18,8 +18,6 @@ import java.nio.charset.Charset
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 import org.json.JSONObject
 
 /**
@@ -54,10 +52,11 @@ class RetrodexEngineModule : Module() {
    * the same exception here makes the retry work on every version.
    */
   private fun zipName(entry: ZipEntry, charset: Charset): String {
-    if (charset == Charsets.UTF_8 && entry.name.contains('\uFFFD')) {
-      throw IllegalArgumentException("Zip entry name is not UTF-8: ${entry.name}")
+    val name = strictEntryName(entry, charset)
+    if (charset == Charsets.UTF_8 && name.contains('\uFFFD')) {
+      throw IllegalArgumentException("Zip entry name is not UTF-8: $name")
     }
-    return entry.name.replace('\\', '/')
+    return name.replace('\\', '/')
   }
   private var pendingSaves: Pair<Promise, String>? = null
   private var pendingCover: Pair<Promise, String>? = null
@@ -318,6 +317,14 @@ class RetrodexEngineModule : Module() {
     return if (hasInstaller && !hasGameFolders) "installer" else "files"
   }
 
+  /** ERR_ZIP_PASSWORD for a password-protected zip, ERR_ZIP_UNSUPPORTED for a rare method. */
+  private fun unsupportedZip(e: org.apache.commons.compress.archivers.zip.UnsupportedZipFeatureException) =
+    if (e.feature == org.apache.commons.compress.archivers.zip.UnsupportedZipFeatureException.Feature.ENCRYPTION) {
+      CodedException("ERR_ZIP_PASSWORD", e.message ?: "Encrypted zip", e)
+    } else {
+      CodedException("ERR_ZIP_UNSUPPORTED", e.message ?: "Unsupported zip", e)
+    }
+
   /**
    * Runs [block], turning errors from a truncated or damaged zip (typically a
    * file chosen while it was still downloading) into ERR_ZIP_INCOMPLETE, so
@@ -327,10 +334,19 @@ class RetrodexEngineModule : Module() {
     block()
   } catch (e: CodedException) {
     throw e
+  } catch (e: org.apache.commons.compress.archivers.zip.UnsupportedZipFeatureException) {
+    // Password-protected zips and rare methods (PPMd, AES…).
+    throw unsupportedZip(e)
   } catch (e: java.util.zip.ZipException) {
     throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Damaged zip", e)
   } catch (e: java.io.EOFException) {
     throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
+  } catch (e: IOException) {
+    // Commons Compress reports a cut-off zip as "Truncated ZIP file".
+    if (e.message?.contains("Truncated", ignoreCase = true) == true) {
+      throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
+    }
+    throw e
   }
 
   // ---------------------------------------------------------------------------
@@ -431,13 +447,16 @@ class RetrodexEngineModule : Module() {
    */
   private fun innerZips(entries: List<ZipEntryInfo>): List<ZipEntryInfo>? {
     val real = entries.filter { !it.name.startsWith("__MACOSX/") && !it.name.substringAfterLast('/').startsWith("._") }
-    val zips = real.filter { it.name.endsWith(".zip", ignoreCase = true) }
+    val zips = real.filter { isArchiveName(it.name) }
     if (zips.isEmpty()) return null
     val others = real.filter {
-      !it.name.endsWith(".zip", ignoreCase = true) && it.name.substringAfterLast('.', "").lowercase() !in wrapperExtras
+      !isArchiveName(it.name) && it.name.substringAfterLast('.', "").lowercase() !in wrapperExtras
     }
     return if (others.isEmpty()) zips else null
   }
+
+  private fun isArchiveName(name: String) =
+    name.substringAfterLast('.', "").lowercase() in setOf("zip", "rar", "7z")
 
   /** Names inside a zip that is itself an entry of [zf] (read as a stream, nothing written). */
   private fun innerNames(zf: ZipFile, entry: ZipEntry): List<String> {
@@ -486,7 +505,9 @@ class RetrodexEngineModule : Module() {
       val chosen = if (sorted.size == 1) {
         sorted[0]
       } else {
-        sorted.firstOrNull { (_, e) ->
+        sorted.firstOrNull { (n, e) ->
+          // A .rar or .7z can't be looked into here: only the largest fallback.
+          if (!n.endsWith(".zip", ignoreCase = true)) return@firstOrNull false
           val kind = classify(innerNames(zf, e))
           if (want == "patch") kind == "files" || kind == "installer" else kind == "game"
         } ?: sorted[0]
@@ -518,6 +539,34 @@ class RetrodexEngineModule : Module() {
   }
 
   /**
+   * Turns a .rar or .7z at [uri] into a zip at [dest] ("unpack" progress for
+   * [key]); false when [uri] is not one of those. A password-protected
+   * archive is ERR_ZIP_PASSWORD, a damaged one ERR_ZIP_INCOMPLETE.
+   */
+  private fun unpackArchive(uri: Uri, dest: File, key: String): Boolean {
+    val kind = NativeArchive.kindOf(Handheld.readHead(context.contentResolver, uri, 8)) ?: return false
+    val pfd = (if (uri.scheme == "file") {
+      android.os.ParcelFileDescriptor.open(File(uri.path!!), android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+    } else {
+      context.contentResolver.openFileDescriptor(uri, "r")
+    }) ?: throw IOException("Cannot open the file")
+    pfd.use {
+      val total = it.statSize.toDouble()
+      try {
+        NativeArchive.toZip(it, dest) { done ->
+          sendEvent("onExtractProgress", mapOf("path" to key, "phase" to "unpack", "done" to done.toDouble(), "total" to total))
+        }
+      } catch (e: NativeArchive.Encrypted) {
+        throw CodedException("ERR_ZIP_PASSWORD", "$kind: ${e.message}", e)
+      } catch (e: IOException) {
+        if (e.message == "librdxarchive is missing") throw e
+        throw CodedException("ERR_ZIP_INCOMPLETE", "$kind: ${e.message ?: "Damaged archive"}", e)
+      }
+    }
+    return true
+  }
+
+  /**
    * [extractInnerZip] for a document that can only be read as a stream: one
    * pass over the archive, copying each candidate out and keeping the first
    * that fits [want] (or else the largest), so at most two copies exist.
@@ -537,7 +586,7 @@ class RetrodexEngineModule : Module() {
             if (name !in wanted) continue
             val size = candidates.first { it.name == name }.size
             copyWithProgress(zip, temp, key, size)
-            val fits = candidates.size == 1 || run {
+            val fits = candidates.size == 1 || name.endsWith(".zip", ignoreCase = true) && run {
               val kind = classify(zipNamesOf(temp))
               if (want == "patch") kind == "files" || kind == "installer" else kind == "game"
             }
@@ -658,10 +707,19 @@ class RetrodexEngineModule : Module() {
           work.deleteRecursively()
           work.mkdirs()
           continue
+        } catch (e: org.apache.commons.compress.archivers.zip.UnsupportedZipFeatureException) {
+          // Password-protected zips and rare methods (PPMd, AES…).
+          throw unsupportedZip(e)
         } catch (e: java.util.zip.ZipException) {
           throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Damaged zip", e)
         } catch (e: java.io.EOFException) {
           throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
+        } catch (e: IOException) {
+          // Commons Compress reports a cut-off zip as "Truncated ZIP file".
+          if (e.message?.contains("Truncated", ignoreCase = true) == true) {
+            throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
+          }
+          throw e
         }
       }
       val steps = listOf("scripts", "messages", "maps", "pictures", "writing")
@@ -1003,7 +1061,10 @@ class RetrodexEngineModule : Module() {
         .setType("*/*")
         .putExtra(
           Intent.EXTRA_MIME_TYPES,
-          arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+          arrayOf(
+            "application/zip", "application/x-zip-compressed", "application/octet-stream",
+            "application/vnd.rar", "application/x-rar-compressed", "application/x-rar", "application/x-7z-compressed"
+          )
         )
       pendingPick = promise
       activity.startActivityForResult(intent, PICK_ZIP_REQUEST)
@@ -1162,7 +1223,17 @@ class RetrodexEngineModule : Module() {
           copied = true
         }
         var inner: String? = null
+        // A .rar or .7z becomes a zip in the cache first (and so does one
+        // found inside a wrapper zip, at the next level).
+        fun unpackOther() {
+          val out = newCacheFile()
+          if (!unpackArchive(uri, out, uriString)) return
+          files.add(out)
+          uri = Uri.fromFile(out)
+          length = out.length()
+        }
         for (level in 0 until 3) {
+          unpackOther()
           // A ROM or a patch picked as a plain file: nothing to open.
           if (!Handheld.looksLikeZip(Handheld.readHead(context.contentResolver, uri, 4))) break
           val entries = zipErrors { zipEntries(uri) }
@@ -1173,6 +1244,7 @@ class RetrodexEngineModule : Module() {
           uri = Uri.fromFile(out)
           length = out.length()
         }
+        unpackOther()
         if (files.isNotEmpty()) {
           // Only the last copy is read from now on.
           files.dropLast(1).forEach { it.delete() }
@@ -1263,10 +1335,19 @@ class RetrodexEngineModule : Module() {
           break
         } catch (e: IllegalArgumentException) {
           continue
+        } catch (e: org.apache.commons.compress.archivers.zip.UnsupportedZipFeatureException) {
+          // Password-protected zips and rare methods (PPMd, AES…).
+          throw unsupportedZip(e)
         } catch (e: java.util.zip.ZipException) {
           throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Damaged zip", e)
         } catch (e: java.io.EOFException) {
           throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
+        } catch (e: IOException) {
+          // Commons Compress reports a cut-off zip as "Truncated ZIP file".
+          if (e.message?.contains("Truncated", ignoreCase = true) == true) {
+            throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
+          }
+          throw e
         }
       }
       prepareForAndroid(game)
