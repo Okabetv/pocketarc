@@ -76,7 +76,8 @@ internal object NativeArchive {
               read(handle, buffer, 0, buffer.size)
             } catch (e: IOException) {
               if (e.message?.contains("ncrypt") == true) throw Encrypted(e.message!!)
-              throw e
+              // Which file and where, for the error report.
+              throw IOException("${e.message} (in $name at ${position(handle)})", e)
             }
             if (n <= 0) break
             zip.write(buffer, 0, n)
