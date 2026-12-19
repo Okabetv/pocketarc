@@ -1,5 +1,6 @@
 #import "RetrodexGamepad.h"
 #import <GameController/GameController.h>
+#import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <stdlib.h>
 
@@ -458,6 +459,23 @@ static __weak UIWindow *sAppWindow;
   UIWindow *app = sAppWindow;
   if (app && !app.hidden && gameWindow.isKeyWindow && !getenv("RETRODEX_TEST_NO_HIDE"))
     app.hidden = YES;
+  // An iPad does not turn the screen by itself when the window on top only
+  // allows landscape (an iPhone does): ask for it.
+  if (@available(iOS 16.0, *)) {
+    UIWindowScene *scene = gameWindow.windowScene;
+    static CFTimeInterval lastAsk;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (scene && UIInterfaceOrientationIsPortrait(scene.interfaceOrientation) && gameWindow.isKeyWindow && now - lastAsk > 1.5) {
+      lastAsk = now;
+      [gameWindow.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+      UIWindowSceneGeometryPreferencesIOS *prefs =
+        [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];
+      [scene requestGeometryUpdateWithPreferences:prefs errorHandler:^(NSError *error) {
+        NSLog(@"[Retrodex] landscape request failed: %@", error);
+      }];
+    }
+  }
+
   // With a controller connected the on-screen pad goes away, and the game
   // gets the whole screen back.
   BOOL controller = GCController.controllers.count > 0;

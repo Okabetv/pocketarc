@@ -63,6 +63,10 @@ static BOOL sRunning = NO;
     [appWindow makeKeyAndVisible];
     if (@available(iOS 16.0, *)) {
       [appWindow.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+      // Back to portrait for the Library (an iPad stays as it is otherwise).
+      UIWindowSceneGeometryPreferencesIOS *prefs =
+        [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskPortrait];
+      [appWindow.windowScene requestGeometryUpdateWithPreferences:prefs errorHandler:nil];
     }
     if (completion)
       completion(code);

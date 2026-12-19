@@ -97,18 +97,6 @@ jobs:
           echo "--- engine stderr"; tail -100 shots/engine-stderr.txt || true
           echo "--- app log (filtered)"
           grep -vE "\((CoreFoundation|AudioToolbox|AudioToolboxCore|libEmbeddedSystemAUs.dylib|CoreAudio|caulk|UIKitCore|FrontBoardServices|RunningBoardServices|BaseBoard|CFNetwork|libsystem_info.dylib|Network|CoreMotion|GameController)\)" app.log | tail -150 || true
-      - name: Variants (which window change hides the game)
-        run: |
-          DATA=$(xcrun simctl get_app_container "$DEVICE" io.github.nelloascioneweb.retrodex data)
-          for v in NONE NO_KEY NO_HIDE NO_ORIENT NO_SCALE; do
-            xcrun simctl terminate "$DEVICE" io.github.nelloascioneweb.retrodex || true; sleep 2
-            env "SIMCTL_CHILD_RETRODEX_TEST_$v=1" SIMCTL_CHILD_RETRODEX_AUTOPLAY=TestGame \
-              xcrun simctl launch "$DEVICE" io.github.nelloascioneweb.retrodex >/dev/null
-            for i in 1 2 3; do sleep 4; xcrun simctl io "$DEVICE" screenshot "shots/var-$v-$i.png" >/dev/null 2>&1 || true; done
-            python3 -c "
-          from PIL import Image; import sys
-          print(sys.argv[1], [Image.open(f).convert('RGB').resize((1,1)).getpixel((0,0)) for f in sys.argv[2:]])" "$v" shots/var-$v-*.png 2>/dev/null || ls shots/var-$v-*
-          done
       - name: iPad
         run: |
           # The same test game on an iPad: the game is shrunk so the pad has
@@ -124,7 +112,7 @@ jobs:
           mkdir -p "$DATA/tmp" && cp TestGame.zip "$DATA/tmp/TestGame.zip"
           SIMCTL_CHILD_RETRODEX_IMPORT_ZIP="$DATA/tmp/TestGame.zip" SIMCTL_CHILD_RETRODEX_AUTOPLAY=@imported \
             xcrun simctl launch "$IPAD" io.github.nelloascioneweb.retrodex
-          for i in $(seq -w 1 8); do sleep 2.5; xcrun simctl io "$IPAD" screenshot "shots/ipad-$i.png" >/dev/null 2>&1 || true; done
+          for i in $(seq -w 1 10); do sleep 3; xcrun simctl io "$IPAD" screenshot "shots/ipad-$i.png" >/dev/null 2>&1 || true; done
       - name: Crash reports
         if: always()
         run: |

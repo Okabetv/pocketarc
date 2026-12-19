@@ -21,7 +21,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ios-games-${{ github.sha }}
@@ -167,6 +167,18 @@ jobs:
       - name: Clean up
         if: always()
         run: rm -rf games enc key.txt
+      - name: Publish screenshots and logs (release ios-games-shots)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GAME: ${{ matrix.game }}
+        run: |
+          # Only screenshots and logs: never the game files.
+          zip -qr "ios-game-$GAME.zip" shots app.log || true
+          gh release view ios-games-shots -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ios-games-shots -R "$GITHUB_REPOSITORY" --prerelease --title "iOS games check (screenshots)" \
+              --notes "Screenshots and logs of the iOS simulator games check. No game files." || true
+          gh release upload ios-games-shots -R "$GITHUB_REPOSITORY" --clobber "ios-game-$GAME.zip"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
