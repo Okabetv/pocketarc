@@ -58,7 +58,11 @@
     "coverSearchHint": "Type the game's name as on SteamGridDB (e.g. OneShot) or paste the link to its page.",
     "coverSearchGo": "Search",
     "coverFound": "Cover taken from: {{name}}",
-    "coverNotFound": "No cover found for \"{{query}}\"."
+    "coverNotFound": "No cover found for \"{{query}}\".",
+    "rename": "Rename",
+    "renameHint": "The name you see for this game in the Library.",
+    "renameGo": "Save",
+    "renameError": "Could not rename the game: {{message}}"
   },
   "add": {
     "title": "Add game",
@@ -101,7 +105,20 @@
     "errorPatchWrongGame": "This patch doesn't recognise the chosen game: check that you matched it with the right game. The game was not changed.",
     "errorPatchVersion": "This version of the game is too different from the one the patch was made for. The game was not changed.",
     "errorPatchData": "The patch data is damaged or in an unknown format. The game was not changed.",
-    "errorPatchWrite": "The translation files could not be written (storage full?). The game was put back as it was."
+    "errorPatchWrite": "The translation files could not be written (storage full?). The game was put back as it was.",
+    "gameZipHintRom": "The game's .zip archive (also with the patch already inside), or a .gba, .gb or .nds ROM",
+    "patchZipHintRom": "Optional · the translation .zip, or a .ups, .bps or .ips patch for the ROM",
+    "errorNotGameRom": "This file does not contain a complete game (RPG Maker, GBA or DS). If it is a patch, put it in box 2.",
+    "errorRomPatchInGame": "This file is a patch for a ROM: put it in box 2 and choose the ROM in box 1.",
+    "errorRomInPatch": "This file is a ROM, not a patch: put it in box 1.",
+    "errorNotRomPatch": "A GBA or DS game needs a .ups, .bps or .ips patch (also inside a zip).",
+    "errorRomPatchForRpg": "This is a patch for GBA or DS games: it does not apply to an RPG Maker game.",
+    "errorRomNeedsUpdate": "GBA and DS games need a newer version of Retrodex.",
+    "errorNotRom": "This file is not a valid ROM (GBA, GB or DS), or it is damaged.",
+    "errorRomWrong": "This patch was made for another version of the ROM (different region or revision). The patch's readme says which one it needs. The ROM was not changed.",
+    "errorRomAlreadyPatched": "This ROM already has the patch: you can play it as it is.",
+    "errorPatchDamaged": "The patch is damaged or incomplete: download it again. The ROM was not changed.",
+    "errorPatchXdelta": "xdelta patches will come with a future Retrodex update. The ROM was not changed."
   },
   "settings": {
     "title": "Settings",
