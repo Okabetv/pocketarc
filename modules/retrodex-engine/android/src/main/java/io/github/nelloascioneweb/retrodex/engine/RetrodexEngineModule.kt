@@ -810,7 +810,7 @@ class RetrodexEngineModule : Module() {
         continue
       }
       val data = try {
-        context.contentResolver.openInputStream(uri)?.use { readAtMost(it, Handheld.MAX_SAVE_BYTES + 1) }
+        context.contentResolver.openInputStream(uri)?.use { Handheld.readAtMost(it, Handheld.MAX_SAVE_BYTES + 1) }
           ?.takeIf { it.size in 1..Handheld.MAX_SAVE_BYTES }
       } catch (e: Exception) {
         null
@@ -832,16 +832,6 @@ class RetrodexEngineModule : Module() {
     return imported to skipped
   }
 
-  private fun readAtMost(input: java.io.InputStream, limit: Int): ByteArray {
-    val out = java.io.ByteArrayOutputStream()
-    val buf = ByteArray(64 * 1024)
-    while (out.size() < limit) {
-      val n = input.read(buf, 0, minOf(buf.size, limit - out.size()))
-      if (n < 0) break
-      out.write(buf, 0, n)
-    }
-    return out.toByteArray()
-  }
 
   private fun isZip(uri: Uri) = Handheld.looksLikeZip(Handheld.readHead(context.contentResolver, uri, 4))
 
@@ -938,18 +928,36 @@ class RetrodexEngineModule : Module() {
     } else {
       null
     }
-    val patch = zipErrors { Handheld.openSource(context.contentResolver, uri, entry) { it.readBytes() } }
-    val format = RomPatch.detect(patch) ?: throw CodedException("ERR_NOT_A_PATCH", "Unknown patch format: $name", null)
-    if (format == RomPatch.Format.VCDIFF) {
-      throw CodedException("ERR_PATCH_XDELTA", "xdelta patches are not supported yet", null)
-    }
+    val head = zipErrors { Handheld.openSource(context.contentResolver, uri, entry) { Handheld.readAtMost(it, 8) } }
+    val format = RomPatch.detect(head) ?: throw CodedException("ERR_NOT_A_PATCH", "Unknown patch format: $name", null)
     val out = File(game, rom.name + ".patched")
-    try {
-      RomPatch.apply(rom, patch, out)
-    } catch (e: RomPatch.WrongRomException) {
-      throw CodedException(if (e.alreadyPatched) "ERR_ROM_ALREADY_PATCHED" else "ERR_ROM_WRONG", e.message, e)
-    } catch (e: RomPatch.BadPatchException) {
-      throw CodedException("ERR_PATCH_DAMAGED", e.message, e)
+    if (format == RomPatch.Format.VCDIFF) {
+      if (!XDelta.available) throw CodedException("ERR_PATCH_XDELTA", "xdelta library missing", null)
+      // xdelta patches of DS games can be large: copied to a file, never held in memory.
+      val patchFile = File(importCacheDir(), "patch-${System.nanoTime()}.xdelta")
+      try {
+        zipErrors {
+          Handheld.openSource(context.contentResolver, uri, entry) { input ->
+            patchFile.outputStream().use { input.copyTo(it, 256 * 1024) }
+          }
+        }
+        XDelta.apply(rom, patchFile, out)
+      } catch (e: XDelta.WrongRomException) {
+        throw CodedException("ERR_ROM_WRONG", e.message, e)
+      } catch (e: XDelta.BadPatchException) {
+        throw CodedException("ERR_PATCH_DAMAGED", e.message, e)
+      } finally {
+        patchFile.delete()
+      }
+    } else {
+      val patch = zipErrors { Handheld.openSource(context.contentResolver, uri, entry) { it.readBytes() } }
+      try {
+        RomPatch.apply(rom, patch, out)
+      } catch (e: RomPatch.WrongRomException) {
+        throw CodedException(if (e.alreadyPatched) "ERR_ROM_ALREADY_PATCHED" else "ERR_ROM_WRONG", e.message, e)
+      } catch (e: RomPatch.BadPatchException) {
+        throw CodedException("ERR_PATCH_DAMAGED", e.message, e)
+      }
     }
     if (Handheld.checkHeader(out, system) == null) {
       out.delete()

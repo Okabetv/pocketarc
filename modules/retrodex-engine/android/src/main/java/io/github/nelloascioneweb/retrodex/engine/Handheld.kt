@@ -30,6 +30,18 @@ object Handheld {
 
   private val DESMUME_MARKER = "|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:".toByteArray()
 
+  /** Reads up to [limit] bytes (fewer at the end of the stream). */
+  fun readAtMost(input: java.io.InputStream, limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(minOf(64 * 1024, maxOf(limit, 1)))
+    while (out.size() < limit) {
+      val n = input.read(buf, 0, minOf(buf.size, limit - out.size()))
+      if (n < 0) break
+      out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+  }
+
   /** Drops the footer DeSmuME (and DraStic) append to .dsv saves. */
   fun stripDesmumeFooter(data: ByteArray): ByteArray {
     val m = DESMUME_MARKER
