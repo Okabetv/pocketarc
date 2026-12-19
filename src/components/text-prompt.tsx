@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Button } from '@/components/button';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
@@ -21,8 +21,12 @@ export function TextPrompt({ title, hint, initial, confirmLabel, cancelLabel, bu
   const [text, setText] = useState(initial ?? '');
   return (
     <Modal visible={title !== null} transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior="padding" style={styles.fill}>
-        {/* "handled": a tap on a button works at once, even with the keyboard open. */}
+      {/*
+        The box sits in the upper part of the screen, above the keyboard, and
+        never moves: when the keyboard opened or closed under a finger, the tap
+        on Save was lost. "handled" keeps the keyboard from eating the tap.
+      */}
+      <View style={styles.fill}>
         <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled" scrollEnabled={false}>
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -55,7 +59,7 @@ export function TextPrompt({ title, hint, initial, confirmLabel, cancelLabel, bu
             </View>
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
@@ -64,8 +68,9 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: {
     flexGrow: 1,
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     padding: Spacing.lg,
+    paddingTop: '18%',
     backgroundColor: 'rgba(7,5,26,0.6)',
   },
   box: {
