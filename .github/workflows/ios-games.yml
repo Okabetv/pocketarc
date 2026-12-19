@@ -101,19 +101,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ secrets.IOS_GAMES_KEY }}
+          KEY2: ${{ secrets.IOS_GAMES_KEY2 }}
           GAME: ${{ matrix.game }}
         run: |
           mkdir -p enc games
           gh release download ios-test-games -R "$GITHUB_REPOSITORY" -D enc -p "$GAME.zip.enc*" -p "$GAME-patch.zip.enc*"
           ls -l enc
           OPENSSL=$(brew --prefix openssl@3)/bin/openssl
+          # Games added later may use the second key (IOS_GAMES_KEY2): try both.
           printf '%s' "$KEY" > key.txt
+          printf '%s' "$KEY2" > key2.txt
           for base in "$GAME" "$GAME-patch"; do
             if ls enc/"$base".zip.enc.part* >/dev/null 2>&1; then cat enc/"$base".zip.enc.part* > enc/"$base".zip.enc; fi
             [ -f enc/"$base".zip.enc ] || continue
-            "$OPENSSL" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:key.txt -in enc/"$base".zip.enc -out games/"$base".zip
+            ok=no
+            for k in key.txt key2.txt; do
+              [ -s "$k" ] || continue
+              if "$OPENSSL" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:$k -in enc/"$base".zip.enc -out games/"$base".zip 2>/dev/null \
+                 && unzip -tqq games/"$base".zip >/dev/null 2>&1; then ok=yes; break; fi
+            done
+            [ "$ok" = yes ] || { echo "cannot decrypt $base"; exit 1; }
           done
-          rm -rf enc key.txt
+          rm -rf enc key.txt key2.txt
           ls -l games
           for z in games/*.zip; do shasum -a 256 "$z"; done
       - name: Start a simulator
@@ -188,7 +197,7 @@ jobs:
         if: always()
         run: |
           # Never keep the game files.
-          rm -rf games enc key.txt
+          rm -rf games enc key.txt key2.txt
           [ -n "${DATA:-}" ] && rm -rf "$DATA/tmp" "$DATA/Library/Application Support/retrodex/games" || true
       - name: Publish screenshots and logs (release ios-games-shots)
         if: always()
