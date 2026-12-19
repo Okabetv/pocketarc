@@ -7,7 +7,7 @@
   "library": {
     "title": "Libreria",
     "emptyTitle": "Nessun gioco, per ora",
-    "emptyBody": "Aggiungi un fan game RPG Maker XP: scegli il file del gioco e, se vuoi, la patch di traduzione. Al resto pensa Retrodex.",
+    "emptyBody": "Aggiungi un gioco: scegli il file del gioco e, se vuoi, la patch. Al resto pensa Retrodex.",
     "addFirst": "Aggiungi il primo gioco",
     "play": "Gioca",
     "launchError": "Non riesco ad avviare il gioco: {{message}}",

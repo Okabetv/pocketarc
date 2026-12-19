@@ -7,7 +7,7 @@
   "library": {
     "title": "Bibliothèque",
     "emptyTitle": "Aucun jeu pour l'instant",
-    "emptyBody": "Ajoute un fan game RPG Maker XP : choisis le fichier du jeu et, si tu veux, le patch de traduction. Retrodex s'occupe du reste.",
+    "emptyBody": "Ajoute un jeu : choisis le fichier du jeu et, si tu veux, le patch. Retrodex s'occupe du reste.",
     "addFirst": "Ajoute ton premier jeu",
     "play": "Jouer",
     "launchError": "Impossible de lancer le jeu : {{message}}",
@@ -63,7 +63,7 @@
     "coverFound": "Jaquette prise de : {{name}}",
     "coverNotFound": "Aucune jaquette trouvée pour « {{query}} ».",
     "rename": "Renommer",
-    "renameHint": "Le nom sous lequel vous voyez ce jeu dans la Bibliothèque.",
+    "renameHint": "Le nom sous lequel tu vois ce jeu dans la Bibliothèque.",
     "renameGo": "Enregistrer",
     "renameError": "Impossible de renommer le jeu : {{message}}"
   },
@@ -119,7 +119,7 @@
     "errorRomNeedsUpdate": "Les jeux GBA et DS demandent une version plus récente de Retrodex.",
     "errorNotRom": "Ce fichier n'est pas une ROM valide (GBA, GB ou DS), ou il est endommagé.",
     "errorRomWrong": "Ce patch a été fait pour une autre version de la ROM (autre région ou révision). Le fichier lisez-moi du patch indique laquelle il faut. La ROM n'a pas été modifiée.",
-    "errorRomAlreadyPatched": "Cette ROM a déjà le patch : vous pouvez y jouer telle quelle.",
+    "errorRomAlreadyPatched": "Cette ROM a déjà le patch : tu peux y jouer telle quelle.",
     "errorPatchDamaged": "Le patch est endommagé ou incomplet : téléchargez-le à nouveau. La ROM n'a pas été modifiée.",
     "errorPatchXdelta": "Les patchs xdelta arriveront avec une prochaine mise à jour de Retrodex. La ROM n'a pas été modifiée."
   },

@@ -11,6 +11,7 @@ import {
   canSetPatchInfo,
   canManageArt,
   canManageSaves,
+  canRenameGames,
   clearArt,
   deleteGame,
   exportSaves,
@@ -24,6 +25,7 @@ import {
   listGames,
   pickCover,
   pickZip,
+  renameGame,
   setPatchInfo,
   type GameArchive,
   type InstalledGame,
@@ -148,6 +150,21 @@ export default function LibraryScreen() {
     }
   };
 
+  // Game being renamed.
+  const [renameFor, setRenameFor] = useState<InstalledGame | null>(null);
+
+  const runRename = async (text: string) => {
+    const game = renameFor;
+    if (!game) return;
+    setRenameFor(null);
+    try {
+      await renameGame(game.path, text.trim());
+    } catch (e) {
+      Alert.alert(t('library.renameError', { message: (e as Error).message }));
+    }
+    setGames(listGames());
+  };
+
   // Game whose options menu is open.
   const [optionsFor, setOptionsFor] = useState<InstalledGame | null>(null);
 
@@ -156,7 +173,9 @@ export default function LibraryScreen() {
   };
 
   const optionActions = (game: InstalledGame): SheetAction[] => [
-    ...(canManageSaves()
+    ...(canRenameGames() ? [{ label: t('library.rename'), onPress: () => setRenameFor(game) }] : []),
+    // Cartridge saves of GBA/DS games are not exported yet.
+    ...(canManageSaves() && !isHandheld(game)
       ? [
           { label: t('library.exportSaves'), onPress: () => saveExport(game) },
           { label: t('library.importSaves'), onPress: () => saveImport(game) },
@@ -170,7 +189,7 @@ export default function LibraryScreen() {
           },
         ]
       : []),
-    ...(canSetPatchInfo()
+    ...(canSetPatchInfo() && !isHandheld(game)
       ? [{ label: t('library.patchIncluded'), onPress: () => markPatch(game) }]
       : []),
     ...(canManageArt()
@@ -346,6 +365,7 @@ export default function LibraryScreen() {
               {featured.title}
             </Text>
             <View style={styles.heroMetaRow}>
+              <SystemBadge game={featured} />
               <LanguageBadge game={featured} />
               <Text style={styles.heroMeta} numberOfLines={2}>
                 {heroMeta(featured)}
@@ -380,6 +400,7 @@ export default function LibraryScreen() {
           playTime={playTimeText(game)}
           cover={cartridgeCover(game)}
           badge={languageOf(game)}
+          system={systemLabel(game)}
           playLabel={t('library.play')}
           disabled={extracting !== null}
           onPress={() => play(game)}
@@ -443,6 +464,17 @@ export default function LibraryScreen() {
         onClose={() => setSearchFor(null)}
       />
 
+      <TextPrompt
+        key={`rename-${renameFor?.path ?? 'none'}`}
+        title={renameFor ? t('library.rename') : null}
+        hint={t('library.renameHint')}
+        initial={renameFor?.title}
+        confirmLabel={t('library.renameGo')}
+        cancelLabel={t('library.cancel')}
+        onConfirm={runRename}
+        onClose={() => setRenameFor(null)}
+      />
+
       <ActionSheet
         title={optionsFor?.title ?? null}
         actions={optionsFor ? optionActions(optionsFor) : []}
@@ -456,6 +488,24 @@ export default function LibraryScreen() {
 /** Language from the imported patch, or guessed from the file name. */
 function languageOf(game: InstalledGame): string | null {
   return game.patchLanguage ?? guessLanguage(game.path, game.title);
+}
+
+/** True for GBA/GB/DS games, run by an emulator instead of RPG Maker. */
+function isHandheld(game: InstalledGame): boolean {
+  return !!game.system && game.system !== 'rgss';
+}
+
+const SYSTEM_LABELS: Record<string, string> = { gba: 'GBA', gb: 'GB', gbc: 'GBC', nds: 'DS' };
+
+/** Console tag: shown only once the library holds emulator games, i.e. builds that report the system. */
+function systemLabel(game: InstalledGame): string | null {
+  if (!game.system) return null;
+  return SYSTEM_LABELS[game.system] ?? 'RPG';
+}
+
+function SystemBadge({ game }: { game: InstalledGame }) {
+  const label = systemLabel(game);
+  return label ? <Badge label={label} tone={label === 'RPG' ? 'muted' : 'main'} /> : null;
 }
 
 function LanguageBadge({ game }: { game: InstalledGame }) {

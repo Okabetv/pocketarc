@@ -12,6 +12,8 @@ type Props = {
   cover?: string;
   /** Language label such as "ITA", when known. */
   badge?: string | null;
+  /** Console label such as "GBA" ("RPG" for RPG Maker games). */
+  system?: string | null;
   playLabel: string;
   disabled?: boolean;
   onPress: () => void;
@@ -26,6 +28,7 @@ export function Cartridge({
   playTime,
   cover,
   badge,
+  system,
   playLabel,
   disabled,
   onPress,
@@ -62,6 +65,7 @@ export function Cartridge({
                 {subtitle}
               </Text>
               <View style={styles.infoRow}>
+                {system && <Badge label={system} tone={system === 'RPG' ? 'muted' : 'main'} />}
                 {badge && <Badge label={badge} />}
                 {playTime && (
                   <Text style={styles.subtitle} numberOfLines={1}>
