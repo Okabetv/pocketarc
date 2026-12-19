@@ -24,8 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-games
-  cancel-in-progress: true
+  group: ios-games-${{ github.sha }}
 
 jobs:
   list:
