@@ -16,7 +16,7 @@ import { AppState, Platform } from 'react-native';
 
 import { setOnlineSession } from '../../modules/retrodex-engine';
 import { SUPABASE_KEY, SUPABASE_URL } from './error-report';
-import { randomUuid } from './random-id';
+import { isUuid, randomUuid } from './random-id';
 
 const ENABLED_KEY = 'retrodex.online.enabled';
 /** Id of the session that started a game, until the app is back. */
@@ -114,14 +114,15 @@ async function closeGameSession(): Promise<void> {
   try {
     const id = await AsyncStorage.getItem(GAME_SESSION_KEY);
     if (!id) return;
-    if (id !== sessionId && !(await sayBye(id))) return; // offline: retry next time
+    // Broken ids (saved on emulators by older versions) are just dropped.
+    if (isUuid(id) && id !== sessionId && !(await sayBye(id))) return; // offline: retry next time
     await AsyncStorage.removeItem(GAME_SESSION_KEY);
   } catch {
     // ignore
   }
 }
 
-/** Removes a session from the counter; true if the server answered. */
+/** Removes a session from the counter; false only when it should be retried. */
 async function sayBye(id: string): Promise<boolean> {
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/retrodex_bye`, {
@@ -133,7 +134,7 @@ async function sayBye(id: string): Promise<boolean> {
       },
       body: JSON.stringify({ session_id: id }),
     });
-    return res.ok;
+    return res.status < 500; // 4xx: retrying would not help
   } catch {
     return false;
   }
