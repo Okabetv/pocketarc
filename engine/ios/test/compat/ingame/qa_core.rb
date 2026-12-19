@@ -13,7 +13,9 @@ module QA
 		f.write(msg.to_s.dup.force_encoding('UTF-8').scrub('?') + "\n"); f.flush
 	end
 	def self.err(e)
-		"#{e.class}: #{e.message.to_s[0, 400].gsub("\n", ' | ')} @ #{((e.is_a?(SystemStackError) ? e.backtrace.first(6) : (e.backtrace || []).reject { |l| l =~ /win32_wrap/ }.first(8))).join(' < ')}"
+		u = lambda { |x| x.to_s.dup.force_encoding('UTF-8').scrub('?') }
+		bt = (e.backtrace || []).map(&u)
+		"#{e.class}: #{u[e.message][0, 400].gsub("\n", ' | ')} @ #{((e.is_a?(SystemStackError) ? bt.first(6) : bt.reject { |l| l =~ /win32_wrap/ }.first(8))).join(' < ')}"
 	end
 	def self.hook
 		return if $qa_started
@@ -35,28 +37,8 @@ module QA
 		def update(*a)
 			r = qa_update(*a)
 			$qa_pre_frames = ($qa_pre_frames || 0) + 1
-			QA.pre_scene_keys
 			QA.hook
 			r
-		end
-	end
-	# Prompts shown before the first scene (language choice of Re:Union and
-	# Fire Ash): confirm the first choice, as a player pressing A would.
-	# Installed late with alias (not prepend): games alias Input methods in
-	# their own scripts, and alias + prepend loop forever.
-	def self.pre_scene_keys
-		return if @pre_keys || $qa_started || !CFG[:scene] || $scene || ($qa_pre_frames || 0) < 120
-		@pre_keys = true
-		class << Input
-			%i[trigger? repeat? press?].each do |m|
-				alias_method "qa_pre_#{m}", m
-				define_method(m) do |b, *r|
-					orig = send("qa_pre_#{m}", b, *r)
-					next orig if $qa_started || $scene
-					c = (Input.const_get(:C) rescue nil); u = (Input.const_get(:USE) rescue nil)
-					[c, u, :C, :USE].compact.include?(b) ? ($qa_pre_frames % 20 == 0) : orig
-				end
-			end
 		end
 	end
 

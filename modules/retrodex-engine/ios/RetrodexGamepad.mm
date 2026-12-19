@@ -476,6 +476,23 @@ static __weak UIWindow *sAppWindow;
     }
   }
 
+#if TARGET_OS_SIMULATOR
+  // Compatibility check: RETRODEX_TEST_PRESS_A = seconds during which A is
+  // pressed every 2 s from the game's start (answers first-launch prompts
+  // such as the language choice, through the same keys as the pad).
+  if (const char *pressFor = getenv("RETRODEX_TEST_PRESS_A")) {
+    static CFTimeInterval gameStart;
+    static NSUInteger ticks;
+    CFTimeInterval t = CACurrentMediaTime();
+    if (!gameStart) gameStart = t;
+    if (t - gameStart < atof(pressFor)) {
+      ticks++;
+      if (ticks % 8 == 0) SDL_SendKeyboardKey(1, kScanC);
+      else if (ticks % 8 == 1) SDL_SendKeyboardKey(0, kScanC);
+    }
+  }
+#endif
+
   // With a controller connected the on-screen pad goes away, and the game
   // gets the whole screen back.
   BOOL controller = GCController.controllers.count > 0;

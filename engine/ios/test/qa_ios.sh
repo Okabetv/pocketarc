@@ -56,7 +56,7 @@ launch() { # $1 = cfg options
   # The simulator sometimes refuses a launch right after a terminate: retry.
   local i
   for i in 1 2 3 4 5 6; do
-    SIMCTL_CHILD_RETRODEX_TEST_PRELOAD="$PRE" SIMCTL_CHILD_RETRODEX_AUTOPLAY="$GAME" \
+    SIMCTL_CHILD_RETRODEX_TEST_PRELOAD="$PRE" SIMCTL_CHILD_RETRODEX_AUTOPLAY="$GAME" SIMCTL_CHILD_RETRODEX_TEST_PRESS_A=30 \
       xcrun simctl launch --stdout="$OUT/stdout-$TAG.txt" --stderr="$OUT/stderr-$TAG.txt" \
       "$DEVICE" $APP >/dev/null && return 0
     echo "launch refused, retry $i"; sleep 5

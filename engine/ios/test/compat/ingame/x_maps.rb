@@ -33,23 +33,24 @@ module QA
 			Game.start_new
 		else
 			reb = CFG[:game] == 'reborn'
-			$game_temp = Game_Temp.new; $PokemonTemp = PokemonTemp.new
-			$PokemonSystem ||= PokemonSystem.new if defined?(PokemonSystem) && !reb
+			mk = lambda { |*names| n = names.find { |x| Object.const_defined?(x) }; n && Object.const_get(n).new }
+			$game_temp = Game_Temp.new; $PokemonTemp = mk.call(:PokemonTemp)
+			$PokemonSystem ||= mk.call(:PokemonSystem) if !reb
 			$game_system = Game_System.new; $game_switches = Game_Switches.new
 			$game_variables = Game_Variables.new; $game_self_switches = Game_SelfSwitches.new
 			$game_screen = Game_Screen.new; $game_player = Game_Player.new
 			$ItemData = readItemList('Data/items.dat') unless reb || !Object.private_method_defined?(:readItemList)
-			$PokemonMap = PokemonMapMetadata.new; $PokemonGlobal = PokemonGlobalMetadata.new
-			$PokemonStorage = PokemonStorage.new; $PokemonEncounters = PokemonEncounters.new
-			$PokemonTemp.begunNewGame = true
+			$PokemonMap = mk.call(:PokemonMapMetadata); $PokemonGlobal = mk.call(:PokemonGlobalMetadata)
+			$PokemonStorage = mk.call(:PokemonStorage); $PokemonEncounters = mk.call(:PokemonEncounters)
+			($PokemonTemp.begunNewGame = true) rescue nil
 			if reb
 				$PokemonBag ||= PokemonBag.new
 				$Trainer ||= PokeBattle_Trainer.new('QA', $cache.trainertypes.keys.first)
 				$MapFactory = PokemonMapFactory.new; sys = $cache.RXsystem
 				$MapFactory.setup(sys.start_map_id)
 			else
-				$PokemonBag ||= PokemonBag.new
-				sys = $data_system = pbLoadRxData('Data/System')
+				$PokemonBag ||= mk.call(:PokemonBag)
+				sys = $data_system = (Object.private_method_defined?(:pbLoadRxData) ? pbLoadRxData('Data/System') : load_data('Data/System.rxdata'))
 				$MapFactory = PokemonMapFactory.new(sys.start_map_id)
 			end
 			$game_player.moveto(sys.start_x, sys.start_y); $game_player.refresh
