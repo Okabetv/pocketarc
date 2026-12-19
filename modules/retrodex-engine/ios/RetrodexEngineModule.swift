@@ -20,17 +20,31 @@ public class RetrodexEngineModule: Module {
       let env = ProcessInfo.processInfo.environment
       // Tests the zip import the same way: RETRODEX_IMPORT_ZIP = a zip inside
       // the app's container, imported before the autoplay.
-      // Several zips are separated by "|".
-      for zip in (env["RETRODEX_IMPORT_ZIP"] ?? "").split(separator: "|").map(String.init) where !zip.isEmpty {
-        do {
-          let path = try RetrodexImport.importZip(uri: URL(fileURLWithPath: zip).absoluteString, pickedName: (zip as NSString).lastPathComponent) { _, _, _ in }
-          print("[retrodex] import ok: \(path)")
-        } catch {
-          print("[retrodex] import failed: \(zip): \(error)")
+      // Off the main thread: big games take minutes to extract.
+      DispatchQueue.global(qos: .userInitiated).async {
+        // Several zips are separated by "|"; "game.zip+patch.zip" also applies a patch.
+        var imported: String?
+        for item in (env["RETRODEX_IMPORT_ZIP"] ?? "").split(separator: "|").map(String.init) where !item.isEmpty {
+          let parts = item.split(separator: "+").map(String.init)
+          do {
+            let path = try RetrodexImport.importZip(uri: URL(fileURLWithPath: parts[0]).absoluteString, pickedName: (parts[0] as NSString).lastPathComponent) { _, _, _ in }
+            testLog("[retrodex] import ok: \(path)")
+            imported = path
+            if parts.count > 1 {
+              let n = try RetrodexImport.applyPatch(uri: URL(fileURLWithPath: parts[1]).absoluteString, pickedName: (parts[1] as NSString).lastPathComponent, gamePath: path) { _, _, _ in }
+              testLog("[retrodex] patch ok: \(n) files")
+            }
+          } catch {
+            testLog("[retrodex] import failed: \(item): \(error)")
+          }
         }
-      }
-      if let auto = env["RETRODEX_AUTOPLAY"], !auto.isEmpty {
-        RetrodexEngineModule.autoplay(RetrodexPaths.resolveGame(auto), times: Int(env["RETRODEX_AUTOPLAY_TIMES"] ?? "") ?? 1)
+        if let auto = env["RETRODEX_AUTOPLAY"], !auto.isEmpty {
+          // "@imported" = the game just imported above.
+          let game = auto == "@imported" ? (imported ?? "") : RetrodexPaths.resolveGame(auto)
+          DispatchQueue.main.async {
+            RetrodexEngineModule.autoplay(game, times: Int(env["RETRODEX_AUTOPLAY_TIMES"] ?? "") ?? 1)
+          }
+        }
       }
     }
 
@@ -368,4 +382,11 @@ enum RetrodexReports {
     guard !id.isEmpty, !id.contains("/"), !id.contains("..") else { return }
     try? FileManager.default.removeItem(at: dir.appendingPathComponent(id + ".json"))
   }
+}
+
+/// Test output (simulator checks read the app's stdout): flushed at once.
+func testLog(_ text: String) {
+  print(text)
+  fflush(stdout)
+  NSLog("%@", text)
 }
