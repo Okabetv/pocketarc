@@ -7,4 +7,15 @@
     <string name="show_fps">Mostra FPS</string>
     <string name="report_problem">Segnala un problema</string>
     <string name="report_saved">Segnalazione salvata: verrà inviata quando torni alla Libreria.</string>
+
+    <!-- GBA / DS games (HandheldActivity) -->
+    <string name="emu_continue">Continua</string>
+    <string name="emu_save_state">Salvataggio rapido</string>
+    <string name="emu_load_state">Carica salvataggio rapido</string>
+    <string name="emu_swap_screens">Scambia schermi</string>
+    <string name="emu_state_saved">Partita salvata</string>
+    <string name="emu_state_loaded">Partita caricata</string>
+    <string name="emu_no_state">Nessun salvataggio rapido</string>
+    <string name="emu_state_error">Impossibile salvare o caricare la partita</string>
+    <string name="emu_error_start">Non è stato possibile avviare questo gioco</string>
 </resources>

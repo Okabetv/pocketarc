@@ -2,4 +2,15 @@
 <resources>
     <string name="report_problem">Signaler un problème</string>
     <string name="report_saved">Signalement enregistré : il sera envoyé quand tu reviendras à la Bibliothèque.</string>
+
+    <!-- GBA / DS games (HandheldActivity) -->
+    <string name="emu_continue">Continuer</string>
+    <string name="emu_save_state">Sauvegarde rapide</string>
+    <string name="emu_load_state">Charger la sauvegarde rapide</string>
+    <string name="emu_swap_screens">Inverser les écrans</string>
+    <string name="emu_state_saved">Partie sauvegardée</string>
+    <string name="emu_state_loaded">Partie chargée</string>
+    <string name="emu_no_state">Aucune sauvegarde rapide</string>
+    <string name="emu_state_error">Impossible de sauvegarder ou de charger la partie</string>
+    <string name="emu_error_start">Impossible de lancer ce jeu</string>
 </resources>

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Retrodex",
     "slug": "retrodex",
-    "version": "0.2.14",
+    "version": "0.2.15",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "retrodex",
@@ -28,7 +28,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 214
+      "versionCode": 215
     },
     "web": {
       "output": "single",

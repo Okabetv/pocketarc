@@ -2,9 +2,14 @@ import { Platform } from 'react-native';
 import { requireOptionalNativeModule, type EventSubscription } from 'expo-modules-core';
 import { PRELOAD_SOURCE } from './preload.generated';
 
+/** Which engine runs a game: RPG Maker (mkxp-z) or a handheld emulator. */
+export type GameSystem = 'rgss' | 'gba' | 'gb' | 'gbc' | 'nds';
+
 export type InstalledGame = {
   /** Folder name inside the games directory. */
   folder: string;
+  /** Missing in builds without the GBA/DS emulators (always RPG Maker there). */
+  system?: GameSystem;
   /** Absolute path of the game folder (contains Game.ini). */
   path: string;
   /** Title read from Game.ini, or the folder name. */
@@ -88,8 +93,12 @@ export type PickedZip = { uri: string; name: string; size: number };
 
 /** What a picked archive contains, read from its index (nothing is extracted). */
 export type ZipInfo = {
-  /** "game": a complete RPG Maker XP/VX/VX Ace game; "mvmz": RPG Maker MV/MZ (not supported); "installer": a Windows installer (.bat/.ps1/.exe) instead of files; "files": anything else (e.g. a patch). */
-  kind: 'game' | 'mvmz' | 'installer' | 'files';
+  /** "game": a complete RPG Maker XP/VX/VX Ace game; "mvmz": RPG Maker MV/MZ (not supported); "installer": a Windows installer (.bat/.ps1/.exe) instead of files; "rom": a GBA/GB/DS ROM (raw or zipped); "rompatch": a ROM hack patch (.ips/.ups/.bps/.xdelta); "files": anything else (e.g. a patch). */
+  kind: 'game' | 'mvmz' | 'installer' | 'rom' | 'rompatch' | 'files';
+  /** For a ROM: its console. */
+  system?: GameSystem;
+  /** For a ROM or ROM patch: a readable name taken from the file name. */
+  title?: string;
   files: number;
   /** Uncompressed size in bytes. */
   bytes: number;
@@ -109,11 +118,14 @@ type NativeEngine = {
   extractArchive?(path: string): Promise<string>;
   launchGame(path: string): void;
   setPreload?(source: string): void;
+  setOnlineSession?(json: string): void;
   engineTag?(): string;
   listErrorReports?(): { id: string; json: string }[];
   deleteErrorReport?(id: string): void;
   saveErrorReport?(json: string): void;
   deleteGame?(path: string): Promise<void>;
+  renameGame?(path: string, title: string): Promise<void>;
+  emulatorsInstalled?(): boolean;
   pickZip?(): Promise<PickedZip | null>;
   importZip?(uri: string, name: string, size: number): Promise<string>;
   inspectZip?(uri: string, name: string): Promise<ZipInfo>;
@@ -322,6 +334,26 @@ export async function importSaves(gamePath: string): Promise<SavesImport | null>
   return native.importSaves(gamePath);
 }
 
+/** True when this build has the GBA / GB / DS emulators. */
+export function emulatorsAvailable(): boolean {
+  try {
+    return !!native?.emulatorsInstalled && native.emulatorsInstalled();
+  } catch {
+    return false;
+  }
+}
+
+/** True when this build can rename games in the Library. */
+export function canRenameGames(): boolean {
+  return !!native?.renameGame;
+}
+
+/** Changes the name shown in the Library ('' goes back to the game's own name). */
+export async function renameGame(path: string, title: string): Promise<void> {
+  if (!native?.renameGame) throw new Error('Engine not available in this build');
+  await native.renameGame(path, title);
+}
+
 /** True when this build can delete games (0.2 and later). */
 export function canDeleteGames(): boolean {
   return !!native?.deleteGame;
@@ -345,6 +377,21 @@ export function launchGame(path: string, language?: string): void {
   const lang = /^[a-z]{2,3}$/.test(language ?? '') ? language : 'en';
   native.setPreload?.(`$RETRODEX_LANG = '${lang}'\n${PRELOAD_SOURCE}`);
   native.launchGame(path);
+}
+
+/**
+ * Gives the engine the "players online" session (JSON with id, url, key), or
+ * '' to stop. Returns false on APKs older than 0.2.15, whose engine sends no
+ * signals during a game.
+ */
+export function setOnlineSession(json: string): boolean {
+  try {
+    if (!native?.setOnlineSession) return false;
+    native.setOnlineSession(json);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** True when this build can store cover art for games. */

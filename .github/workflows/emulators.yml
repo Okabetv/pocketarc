@@ -1,0 +1,207 @@
+# Builds the handheld emulators used by Retrodex for GBA and DS games and
+# publishes the native libraries as assets of the "emu-build" pre-release:
+#   - liblibretrodroid.so     LibretroDroid (GPL-3.0), libretro frontend
+#   - libmgba_libretro.so     mGBA (MPL-2.0), GBA / GB / GBC
+#   - libmelondsds_libretro.so melonDS DS (GPL-3.0), Nintendo DS
+#   - librdxdelta.so          xdelta3 (GPL-2.0+) + liblzma (0BSD), ROM patches
+# Pinned versions: emulators/versions.env. No game, BIOS or firmware is
+# downloaded or shipped. All libraries are 16 KB aligned (Google Play).
+name: Build handheld emulators (Android)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/emulators.yml"
+      - "emulators/**"
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: emu-build
+  # Same NDK as React Native and the mkxp-z engine.
+  NDK_VERSION: 27.1.12297006
+
+concurrency:
+  group: emulators-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.lib }} (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        lib: [libretrodroid, mgba, melondsds, xdelta]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read pinned versions
+        run: grep -v '^#' emulators/versions.env | grep . >> "$GITHUB_ENV"
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config
+          pipx install --force "cmake<4"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install NDK
+        run: |
+          NDK_DIR="$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          fi
+          echo "NDK=$NDK_DIR" >> "$GITHUB_ENV"
+      - name: Clone sources
+        run: |
+          clone() { # url ref dir
+            for i in 1 2 3; do
+              rm -rf "$3" && git clone -q "$1" "$3" && break
+              sleep 10
+            done
+            git -C "$3" checkout -q "$2"
+          }
+          if [ "${{ matrix.lib }}" = xdelta ]; then
+            # Two upstream projects plus Retrodex's own wrapper (emulators/xdelta).
+            mkdir -p src
+            clone "$XDELTA_REPO" "$XDELTA_REF" src/xdelta
+            clone "$XZ_REPO" "$XZ_REF" src/xz
+            cp -r emulators/xdelta src/rdxdelta
+            for d in xdelta xz; do echo "$d $(git -C src/$d log -1 --format='%H %ci')"; done | tee commit.txt
+            tar --exclude=.git -czf emu-xdelta-src.tar.gz src
+            exit 0
+          fi
+          case "${{ matrix.lib }}" in
+            libretrodroid) REPO=$LIBRETRODROID_REPO; REF=$LIBRETRODROID_REF ;;
+            mgba) REPO=$MGBA_REPO; REF=$MGBA_REF ;;
+            melondsds) REPO=$MELONDSDS_REPO; REF=$MELONDSDS_REF ;;
+          esac
+          for i in 1 2 3; do
+            rm -rf src && git clone -q "$REPO" src && break
+            sleep 10
+          done
+          git -C src checkout -q "$REF"
+          git -C src submodule update --init --recursive --depth 1 || git -C src submodule update --init --recursive
+          git -C src log -1 --format="%H %ci %s" | tee commit.txt
+          # Applied in order when present: emulators/patches/<lib>/*.patch
+          shopt -s nullglob
+          for p in emulators/patches/${{ matrix.lib }}/*.patch; do
+            echo "Applying $p"; git -C src apply --verbose "$GITHUB_WORKSPACE/$p"
+          done
+          tar --exclude=.git -czf "emu-${{ matrix.lib }}-src.tar.gz" src
+      - name: Configure and build
+        run: |
+          COMMON=(-G Ninja
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake"
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24
+            -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON
+            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384")
+          case "${{ matrix.lib }}" in
+            libretrodroid)
+              cmake -S src/libretrodroid/src/main/cpp -B build "${COMMON[@]}" -DANDROID_STL=c++_static
+              cmake --build build --target libretrodroid -j"$(nproc)"
+              # System.loadLibrary("libretrodroid") opens liblibretrodroid.so.
+              OUT=$(find build -name 'liblibretrodroid.so' | head -1); NAME=liblibretrodroid.so ;;
+            mgba)
+              cmake -S src -B build "${COMMON[@]}" -DANDROID_STL=c++_static \
+                -DBUILD_LIBRETRO=ON -DBUILD_SHARED=OFF -DBUILD_STATIC=OFF \
+                -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_GL=OFF -DBUILD_GLES2=OFF -DBUILD_GLES3=OFF \
+                -DBUILD_LTO=OFF -DSKIP_GIT=ON \
+                -DUSE_DEBUGGERS=OFF -DUSE_GDB_STUB=OFF -DUSE_EDITLINE=OFF -DUSE_FFMPEG=OFF \
+                -DUSE_ZLIB=OFF -DUSE_PNG=OFF -DUSE_LIBZIP=OFF -DUSE_MINIZIP=OFF -DUSE_SQLITE3=OFF \
+                -DUSE_ELF=OFF -DUSE_LZMA=OFF -DUSE_EPOXY=OFF -DUSE_DISCORD_RPC=OFF -DUSE_LUA=OFF \
+                -DUSE_JSON_C=OFF -DENABLE_SCRIPTING=OFF -DM_CORE_GB=ON -DM_CORE_GBA=ON
+              cmake --build build --target mgba_libretro -j"$(nproc)"
+              OUT=$(find build -name 'mgba_libretro*.so' | head -1); NAME=libmgba_libretro.so ;;
+            melondsds)
+              cmake -S src -B build "${COMMON[@]}" -DANDROID_STL=c++_static -DENABLE_OGLRENDERER=OFF
+              cmake --build build -j"$(nproc)"
+              OUT=$(find build -name 'melondsds_libretro*.so' | head -1); NAME=libmelondsds_libretro.so
+              # melonDS itself and the other libraries are fetched while
+              # configuring: their sources go in the source archive too.
+              tar --exclude=.git -czf emu-melondsds-src.tar.gz src build/_deps/*-src ;;
+            xdelta)
+              # Round trip on the PC first: real xdelta3 patches (LZMA, DJW,
+              # none) must rebuild the target, a wrong ROM must be refused.
+              cmake -S src/rdxdelta -B host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DXDELTA_DIR="$PWD/src/xdelta/xdelta3" -DXZ_DIR="$PWD/src/xz"
+              cmake --build host --target rdx-apply
+              gcc -O2 -DXD3_MAIN=1 -DSIZEOF_SIZE_T=8 -DSIZEOF_UNSIGNED_INT=4 -DSIZEOF_UNSIGNED_LONG=8 \
+                -DSIZEOF_UNSIGNED_LONG_LONG=8 -DXD3_USE_LARGEFILE64=1 -DXD3_POSIX=1 -DSECONDARY_DJW=1 \
+                -DSECONDARY_FGK=1 -DSECONDARY_LZMA=1 -DHAVE_LZMA_H=1 -w -Isrc/xz/src/liblzma/api \
+                -Isrc/xdelta/xdelta3 src/xdelta/xdelta3/xdelta3.c host/xz/liblzma.a -o host/xdelta3
+              python3 - <<'PY'
+          import random
+          r = random.Random(7)
+          src = bytearray(r.randbytes(24 << 20)); tgt = bytearray(src)
+          for _ in range(2000):
+              o = r.randrange(len(tgt) - 64); tgt[o:o + 16] = r.randbytes(16)
+          tgt[3_000_000:3_000_000] = r.randbytes(200_000); tgt += r.randbytes(4 << 20)
+          open("t-src", "wb").write(src); open("t-tgt", "wb").write(tgt)
+          src[1234] ^= 1; open("t-wrong", "wb").write(src)
+          PY
+              for S in lzma djw none; do
+                host/xdelta3 -f -e -9 -S $S -s t-src t-tgt "t-$S.xdelta"
+                host/rdx-apply t-src "t-$S.xdelta" t-out && cmp t-out t-tgt && echo "ok $S"
+              done
+              if host/rdx-apply t-wrong t-lzma.xdelta t-out; then echo "wrong ROM accepted"; exit 1; fi
+              host/rdx-apply t-wrong t-lzma.xdelta t-out | grep '^source:'
+              head -c 3000 t-none.xdelta > t-cut
+              host/rdx-apply t-src t-cut t-out | grep '^patch:'
+              cmake -S src/rdxdelta -B build "${COMMON[@]}" \
+                -DXDELTA_DIR="$PWD/src/xdelta/xdelta3" -DXZ_DIR="$PWD/src/xz"
+              cmake --build build --target rdxdelta -j"$(nproc)"
+              OUT=build/librdxdelta.so; NAME=librdxdelta.so ;;
+          esac
+          echo "Built: $OUT"
+          mkdir -p out/jniLibs/arm64-v8a
+          cp "$OUT" "out/jniLibs/arm64-v8a/$NAME"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "out/jniLibs/arm64-v8a/$NAME"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d "out/jniLibs/arm64-v8a/$NAME" | grep -E "NEEDED|SONAME" || true
+          ls -la out/jniLibs/arm64-v8a
+      - name: Check 16 KB page alignment (Google Play)
+        run: |
+          READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          bad=0
+          for so in out/jniLibs/arm64-v8a/*.so; do
+            for a in $("$READELF" -lW "$so" | awk '$1=="LOAD"{print $NF}'); do
+              if [ $((a)) -lt 16384 ]; then echo "NOT 16 KB aligned: $so ($a)"; bad=1; fi
+            done
+            # A shared C++ runtime would clash with the one React Native ships.
+            if "$READELF" -d "$so" | grep -q 'libc++_shared'; then echo "Uses libc++_shared: $so"; bad=1; fi
+          done
+          [ $bad -eq 0 ] && echo "All libraries are 16 KB aligned and self-contained."
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emu-${{ matrix.lib }}
+          path: |
+            out/jniLibs
+            emu-${{ matrix.lib }}-src.tar.gz
+            commit.txt
+
+  publish:
+    name: Publish to the emu-build release
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Pack and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p all/jniLibs/arm64-v8a
+          cp parts/*/out/jniLibs/arm64-v8a/*.so all/jniLibs/arm64-v8a/
+          for d in parts/*; do echo "$(basename "$d"): $(cat "$d/commit.txt")"; done | tee emu-commits.txt
+          tar -czf emu-jnilibs-arm64-v8a.tar.gz -C all jniLibs
+          ls -la all/jniLibs/arm64-v8a
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --prerelease \
+              --title "Handheld emulators build (development)" \
+              --notes "Automatic build of LibretroDroid (GPL-3.0), mGBA (MPL-2.0), melonDS DS (GPL-3.0) and xdelta3 (GPL-2.0+) with liblzma for Retrodex. Sources are attached. No games, BIOS or firmware included. Not a Retrodex release."
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber \
+            emu-jnilibs-arm64-v8a.tar.gz emu-commits.txt parts/*/emu-*-src.tar.gz

@@ -6,6 +6,7 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'rea
 import {
   applyPatch,
   canApplyPatches,
+  emulatorsAvailable,
   importZip,
   inspectZip,
   isEngineAvailable,
@@ -37,6 +38,8 @@ export default function AddGameScreen() {
   const { t } = useTranslation();
   const engine = isEngineAvailable();
   const patches = engine && canApplyPatches();
+  // GBA / GB / DS ROMs and their hack patches (builds with the emulators).
+  const roms = engine && emulatorsAvailable();
 
   const [game, setGame] = useState<Picked | null>(null);
   const [patch, setPatch] = useState<Picked | null>(null);
@@ -144,23 +147,46 @@ export default function AddGameScreen() {
       ERR_PATCH_VERSION: t('add.errorPatchVersion'),
       ERR_PATCH_DATA: t('add.errorPatchData'),
       ERR_PATCH_WRITE: t('add.errorPatchWrite'),
+      ERR_NOT_A_ROM: t('add.errorNotRom'),
+      ERR_NOT_A_PATCH: t('add.errorNotRomPatch'),
+      ERR_ROM_WRONG: t('add.errorRomWrong'),
+      ERR_ROM_ALREADY_PATCHED: t('add.errorRomAlreadyPatched'),
+      ERR_PATCH_DAMAGED: t('add.errorPatchDamaged'),
+      ERR_PATCH_XDELTA: t('add.errorPatchXdelta'),
     };
     const message = (code && messages[code]) || ((e as Error).message ?? String(e));
     Alert.alert(title, message);
   };
 
+  // Is the game a ROM? The picked one, or the Library game the patch goes on.
+  const targetGame = installed.find((g) => g.path === target);
+  const romGame = game
+    ? game.info?.kind === 'rom'
+    : !!targetGame?.system && targetGame.system !== 'rgss';
+  const gameKind = game?.info?.kind;
+  const patchKind = patch?.info?.kind;
   const gameProblem =
-    game?.info?.kind === 'mvmz'
+    gameKind === 'mvmz'
       ? t('add.errorMvMz')
-      : game?.info?.kind === 'files'
-        ? t('add.errorNotGame')
-        : null;
+      : gameKind === 'rompatch'
+        ? t('add.errorRomPatchInGame')
+        : gameKind === 'rom' && !roms
+          ? t('add.errorRomNeedsUpdate')
+          : gameKind === 'files'
+            ? t(roms ? 'add.errorNotGameRom' : 'add.errorNotGame')
+            : null;
   const patchProblem =
-    patch?.info?.kind === 'mvmz'
+    patchKind === 'mvmz'
       ? t('add.errorMvMz')
-      : patch?.info?.kind === 'installer'
+      : patchKind === 'installer'
         ? t('add.errorInstaller')
-        : null;
+        : patchKind === 'rom'
+          ? t('add.errorRomInPatch')
+          : romGame && patchKind && patchKind !== 'rompatch'
+            ? t('add.errorNotRomPatch')
+            : !romGame && (game || targetGame) && patchKind === 'rompatch'
+              ? t('add.errorRomPatchForRpg')
+              : null;
   const patchOnly = !game && !!patch;
   const canStart =
     !busy &&
@@ -208,7 +234,7 @@ export default function AddGameScreen() {
       <FileSlot
         step={1}
         label={t('add.gameLabel')}
-        hint={t('add.gameZipHint')}
+        hint={roms ? t('add.gameZipHintRom') : t('add.gameZipHint')}
         picked={game}
         problem={gameProblem}
         checking={checking === 'game'}
@@ -220,7 +246,9 @@ export default function AddGameScreen() {
       <FileSlot
         step={2}
         label={t('add.patchLabel')}
-        hint={patches ? t('add.patchZipHint') : t('add.patchSoon')}
+        hint={
+          !patches ? t('add.patchSoon') : roms ? t('add.patchZipHintRom') : t('add.patchZipHint')
+        }
         picked={patch}
         problem={patchProblem}
         checking={checking === 'patch'}

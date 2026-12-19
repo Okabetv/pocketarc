@@ -1,0 +1,18 @@
+diff --git a/libretrodroid/src/main/cpp/environment.cpp b/libretrodroid/src/main/cpp/environment.cpp
+index 272d147..41c7bc2 100644
+--- a/libretrodroid/src/main/cpp/environment.cpp
++++ b/libretrodroid/src/main/cpp/environment.cpp
+@@ -188,10 +188,12 @@ void Environment::callback_retro_log(enum retro_log_level level, const char *fmt
+         case RETRO_LOG_DEBUG:
+             __android_log_vprint(ANDROID_LOG_DEBUG, MODULE_NAME_CORE, fmt, argptr);
+             break;
+-#endif
+         case RETRO_LOG_INFO:
+             __android_log_vprint(ANDROID_LOG_INFO, MODULE_NAME_CORE, fmt, argptr);
+             break;
++#endif
++        /* Retrodex: cores log at info level many times per frame (mGBA "GBA DMA"),
++         * which costs time and fills logcat: only warnings and errors are kept. */
+         case RETRO_LOG_WARN:
+             __android_log_vprint(ANDROID_LOG_WARN, MODULE_NAME_CORE, fmt, argptr);
+             break;

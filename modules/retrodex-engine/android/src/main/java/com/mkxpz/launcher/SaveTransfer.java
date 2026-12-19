@@ -167,6 +167,33 @@ public final class SaveTransfer
         return exported;
     }
 
+    /** Copies {@code source} into the folder {@code treeUri} as {@code name}. */
+    public static boolean exportAs(Context context, Uri treeUri, File source, String name)
+        throws IOException
+    {
+        ContentResolver resolver = context.getContentResolver();
+        Uri document = findOrCreateDocument(resolver, treeUri, name, SAVE_MIME);
+        if (document == null)
+            return false;
+        try (InputStream in = new FileInputStream(source);
+             OutputStream out = resolver.openOutputStream(document, "w")) {
+            if (out == null)
+                return false;
+            copy(in, out);
+        }
+        return true;
+    }
+
+    /** The file name shown by the picker for {@code uri}, or null. */
+    public static String displayName(Context context, Uri uri)
+    {
+        try {
+            return queryDisplayName(context.getContentResolver(), uri);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** Names imported and names skipped (not save files, or unreadable). */
     public static final class ImportResult
     {

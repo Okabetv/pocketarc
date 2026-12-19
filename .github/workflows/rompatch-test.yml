@@ -1,0 +1,42 @@
+# Tests the ROM patchers (IPS/UPS/BPS, RomPatch.java) against patches made by
+# Floating IPS (flips), on fake random ROMs.
+name: ROM patch tests
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "modules/retrodex-engine/android/src/main/java/io/github/nelloascioneweb/retrodex/engine/RomPatch.java"
+      - "modules/retrodex-engine/test/rompatch/**"
+      - ".github/workflows/rompatch-test.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build Floating IPS (reference patcher)
+        run: |
+          git clone -q --depth 1 https://github.com/Alcaro/Flips.git flips-src
+          cd flips-src && make CFLAGS="-O2" TARGET=cli >/dev/null 2>&1 || ./make.sh --cli
+          ls -la; cp flips ../flips-bin || cp flips* ../flips-bin
+      - name: Make fake ROMs and patches
+        run: |
+          python3 modules/retrodex-engine/test/rompatch/make-roms.py roms
+          ./flips-bin --create --bps-delta roms/src.gba roms/dst.gba roms/delta.bps
+          ./flips-bin --create --bps-linear roms/src.gba roms/dst.gba roms/linear.bps
+          ./flips-bin --create --ips roms/src2.gba roms/dst2.gba roms/small.ips
+          ls -la roms
+      - name: Compile and run
+        run: |
+          mkdir -p classes
+          javac -d classes modules/retrodex-engine/android/src/main/java/io/github/nelloascioneweb/retrodex/engine/RomPatch.java modules/retrodex-engine/test/rompatch/RomPatchTest.java
+          java -cp classes RomPatchTest roms/src.gba roms/delta.bps roms/dst.gba roms/wrong.gba
+          java -cp classes RomPatchTest roms/src.gba roms/linear.bps roms/dst.gba roms/wrong.gba
+          java -cp classes RomPatchTest roms/src2.gba roms/small.ips roms/dst2.gba
+          java -cp classes RomPatchTest roms/src.gba roms/hack.ups roms/dst.gba roms/wrong.gba

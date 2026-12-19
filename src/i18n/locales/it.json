@@ -7,7 +7,7 @@
   "library": {
     "title": "Libreria",
     "emptyTitle": "Nessun gioco, per ora",
-    "emptyBody": "Aggiungi un fan game RPG Maker XP: scegli il file del gioco e, se vuoi, la patch di traduzione. Al resto pensa Retrodex.",
+    "emptyBody": "Aggiungi un gioco: scegli il file del gioco e, se vuoi, la patch. Al resto pensa Retrodex.",
     "addFirst": "Aggiungi il primo gioco",
     "play": "Gioca",
     "launchError": "Non riesco ad avviare il gioco: {{message}}",
@@ -44,6 +44,8 @@
     "exportNone": "Nessun salvataggio da esportare: non hai ancora salvato in questo gioco.",
     "importNone": "Nessun salvataggio importato: scegli file .rxdata esportati da Retrodex o dal PC.",
     "importHint": "Se il gioco non trova la partita, controlla di aver scelto il tuo salvataggio (di solito Game.rxdata o A.rxdata), non i file inclusi nel gioco.",
+    "importNoneRom": "Nessun salvataggio importato: scegli un file .sav (o .srm, .dsv) di questo gioco, fatto da un altro emulatore.",
+    "importHintRom": "Il salvataggio di prima è tenuto da parte. Avvia il gioco e scegli Continua.",
     "coverPick": "Scegli copertina dal telefono",
     "coverNext": "Altra copertina online",
     "coverReset": "Togli copertina scelta",
@@ -58,7 +60,11 @@
     "coverSearchHint": "Scrivi il nome del gioco com'è su SteamGridDB (es. OneShot) oppure incolla il link della sua pagina.",
     "coverSearchGo": "Cerca",
     "coverFound": "Copertina presa da: {{name}}",
-    "coverNotFound": "Nessuna copertina trovata per \"{{query}}\"."
+    "coverNotFound": "Nessuna copertina trovata per \"{{query}}\".",
+    "rename": "Rinomina",
+    "renameHint": "Il nome con cui vedi il gioco nella Libreria.",
+    "renameGo": "Salva",
+    "renameError": "Non riesco a rinominare il gioco: {{message}}"
   },
   "add": {
     "title": "Aggiungi gioco",
@@ -101,7 +107,20 @@
     "errorPatchWrongGame": "Questa patch non riconosce il gioco scelto: controlla di averla abbinata al gioco giusto. Il gioco non è stato modificato.",
     "errorPatchVersion": "Questa versione del gioco è troppo diversa da quella per cui è stata fatta la patch. Il gioco non è stato modificato.",
     "errorPatchData": "I dati della patch sono danneggiati o in un formato sconosciuto. Il gioco non è stato modificato.",
-    "errorPatchWrite": "Non è stato possibile scrivere i file della traduzione (memoria piena?). Il gioco è stato rimesso com'era."
+    "errorPatchWrite": "Non è stato possibile scrivere i file della traduzione (memoria piena?). Il gioco è stato rimesso com'era.",
+    "gameZipHintRom": "Archivio .zip del gioco (anche con la patch già dentro), oppure una ROM .gba, .gb o .nds",
+    "patchZipHintRom": "Facoltativa · .zip della traduzione, oppure patch .ups, .bps o .ips per la ROM",
+    "errorNotGameRom": "Questo file non contiene un gioco completo (RPG Maker, GBA o DS). Se è una patch, mettila nel riquadro 2.",
+    "errorRomPatchInGame": "Questo file è una patch per una ROM: mettilo nel riquadro 2 e scegli la ROM nel riquadro 1.",
+    "errorRomInPatch": "Questo file è una ROM, non una patch: mettilo nel riquadro 1.",
+    "errorNotRomPatch": "Per un gioco GBA o DS serve una patch .ups, .bps o .ips (anche dentro uno zip).",
+    "errorRomPatchForRpg": "Questa è una patch per giochi GBA o DS: non si applica a un gioco RPG Maker.",
+    "errorRomNeedsUpdate": "Per i giochi GBA e DS serve una versione più recente di Retrodex.",
+    "errorNotRom": "Questo file non è una ROM valida (GBA, GB o DS) oppure è danneggiato.",
+    "errorRomWrong": "Questa patch è fatta per un'altra versione della ROM (regione o revisione diversa). Il file leggimi della patch dice quale serve. La ROM non è stata modificata.",
+    "errorRomAlreadyPatched": "Questa ROM ha già la patch: puoi giocarla così com'è.",
+    "errorPatchDamaged": "La patch è danneggiata o incompleta: scaricala di nuovo. La ROM non è stata modificata.",
+    "errorPatchXdelta": "Le patch xdelta arriveranno con un prossimo aggiornamento di Retrodex. La ROM non è stata modificata."
   },
   "settings": {
     "title": "Impostazioni",
