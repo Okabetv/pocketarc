@@ -344,9 +344,11 @@ enum RetrodexImport {
     let archive = try open(url(for: uri))
     let list = entries(archive)
     let names = list.map(\.name)
-    if adaptiveDataPrefix(names) != nil || classify(names) == "installer" {
-      // The adaptive installer is not on iPhone yet: same message as for any
-      // Windows installer.
+    if let dataPrefix = adaptiveDataPrefix(names) {
+      return try applyAdaptivePatch(archive: archive, list: list, prefix: dataPrefix, name: name, pickedName: pickedName,
+                                    names: names, game: game, progress: progress)
+    }
+    if classify(names) == "installer" {
       throw Exception(name: "ERR_PATCH_INSTALLER", description: "The patch is a Windows installer", code: "ERR_PATCH_INSTALLER")
     }
     let prefix = patchRoot(names, game: game)
@@ -372,6 +374,57 @@ enum RetrodexImport {
       meta["patchAuthor"] = guessAuthor(name) ?? guessAuthor(pickedName)
     }
     return written
+  }
+
+  /// A patch shipped as a Windows installer that adapts the translation to
+  /// the player's game version (RetrodexAdaptivePatch): extracts its data
+  /// folder to a temporary folder, runs the installer's steps, removes the copy.
+  static func applyAdaptivePatch(archive: Archive, list: [Entry], prefix: String, name: String, pickedName: String,
+                                 names: [String], game: URL, progress: @escaping (Int64, Int64, Int) -> Void) throws -> Int {
+    let fm = FileManager.default
+    let work = fm.temporaryDirectory.appendingPathComponent("adaptive-patch-" + UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: work, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: work) }
+    let wanted = list.filter { $0.name.hasPrefix(prefix) && !$0.name.hasSuffix("/") }
+    let total = max(Int64(1), wanted.reduce(Int64(0)) { $0 + $1.size })
+    var done: Int64 = 0, last: Int64 = 0
+    for e in wanted {
+      let relative = String(e.name.dropFirst(prefix.count))
+      if relative.isEmpty { continue }
+      let out = work.appendingPathComponent(relative)
+      guard isInside(out, work) else {
+        throw Exception(name: "ERR_ZIP_INCOMPLETE", description: "Invalid path in archive: \(e.name)", code: "ERR_ZIP_INCOMPLETE")
+      }
+      try extract(archive, e.entry, to: out)
+      done += e.size
+      // The extraction is the first half of the bar, adapting the game the second.
+      if done - last > 2 * 1024 * 1024 { last = done; progress(done / 2, total, 0) }
+    }
+    let steps = ["scripts", "messages", "maps", "pictures", "writing"]
+    let patch = RetrodexAdaptivePatch(game: game, data: work, resolve: { resolveCaseInsensitive(game, $0) }) { step in
+      if let i = steps.firstIndex(of: step) {
+        progress(Int64(Double(total) * (0.5 + 0.5 * Double(i + 1) / Double(steps.count + 1))), total, 0)
+      }
+    }
+    let result: RetrodexAdaptivePatch.Result
+    do {
+      result = try patch.install()
+    } catch let stop as RetrodexAdaptivePatch.Stop {
+      throw Exception(name: stop.code, description: stop.message, code: stop.code)
+    }
+    progress(total, total, result.filesChanged)
+    prepareGame(game)
+    writeMeta(game) { meta in
+      meta["patchName"] = name
+      meta["patchFiles"] = result.filesChanged
+      meta["patchedAt"] = nowMs()
+      meta["patchUnknownSentences"] = result.unknownSentences
+      meta["patchNotes"] = result.notes
+      meta["patchLanguage"] = guessLanguage(name, names)
+      meta["patchAuthor"] = guessAuthor(name)
+    }
+    print("[retrodex] adaptive patch \(name): version=\(result.version ?? "-") ready=\(result.readyFiles) files=\(result.filesChanged) unknown=\(result.unknownSentences) notes=\(result.notes)")
+    return result.filesChanged
   }
 
   static func deleteGame(path: String) throws {
