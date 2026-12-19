@@ -220,7 +220,57 @@ enum RetrodexImport {
   }
 
   /// Turns off the plugin updater some games ship (it would go online).
+  /// Renames every file and folder of the game whose name is in decomposed
+  /// Unicode (NFD) to the composed form (NFC) the game's scripts use.
+  /// Foundation writes file names decomposed on Apple systems ("capitán" is
+  /// stored as "capita" + accent): Ruby still opens them (APFS ignores the
+  /// difference), but the engine's file list compares the bytes, so images
+  /// with accents in the name failed to load ("Unsupported image format",
+  /// invisible characters in Opalo). Works on the raw bytes with POSIX calls,
+  /// which keep the name exactly as given.
+  @discardableResult
+  static func composeNames(_ root: URL) -> Int {
+    var renamed = 0
+    func walk(_ dir: [CChar]) {
+      guard let d = opendir(dir) else { return }
+      var names: [([CChar], Bool)] = []
+      while let e = readdir(d) {
+        var nameBytes = withUnsafeBytes(of: e.pointee.d_name) { raw -> [CChar] in
+          Array(raw.bindMemory(to: CChar.self).prefix { $0 != 0 })
+        }
+        if nameBytes == [46] || nameBytes == [46, 46] { continue }
+        nameBytes.append(0)
+        names.append((nameBytes, e.pointee.d_type == DT_DIR))
+      }
+      closedir(d)
+      let parent = Array(dir.dropLast())
+      for (raw, isDir) in names {
+        var path = parent + [47] + raw.dropLast()
+        path.append(0)
+        let name = String(cString: raw)
+        let composed = name.precomposedStringWithCanonicalMapping
+        if composed != name || Array(name.utf8) != Array(composed.utf8) {
+          var target = parent + [47] + Array(composed.utf8CString.dropLast())
+          target.append(0)
+          var temp = parent + [47] + Array(".retrodex-nfc-\(UUID().uuidString)".utf8CString.dropLast())
+          temp.append(0)
+          // Through a temporary name: APFS sees both forms as the same file.
+          if rename(path, temp) == 0 {
+            if rename(temp, target) == 0 { renamed += 1; path = target } else { _ = rename(temp, path) }
+          }
+        }
+        if isDir { walk(path) }
+      }
+    }
+    var root = Array(root.path.precomposedStringWithCanonicalMapping.utf8CString.dropLast())
+    root.append(0)
+    walk(root)
+    return renamed
+  }
+
   static func prepareGame(_ game: URL) {
+    let renamed = composeNames(game)
+    if renamed > 0 { print("[retrodex] composed \(renamed) file names (NFC) in \(game.lastPathComponent)") }
     let fm = FileManager.default
     guard let walker = fm.enumerator(at: game, includingPropertiesForKeys: [.fileSizeKey]) else { return }
     for case let f as URL in walker {
@@ -351,7 +401,7 @@ enum RetrodexImport {
       throw Exception(name: "ERR_NOT_A_GAME", description: "Game.ini not found in the archive", code: "ERR_NOT_A_GAME")
     }
     prepareGame(game)
-    writeMeta(game) { $0["source"] = name; $0["importedAt"] = nowMs() }
+    writeMeta(game) { $0["source"] = name; $0["importedAt"] = nowMs(); $0["namesComposed"] = true }
     return game.path
   }
 

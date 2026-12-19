@@ -52,7 +52,7 @@ module QA
 				log('images', "#{f}\tdim #{b.width}x#{b.height}") if b.width <= 1 && b.height <= 1
 				b.dispose
 			rescue Exception => e
-				log('images', "#{f}\t#{err(e)}")
+				log('images', "#{f}\t#{f.bytes.include?(0xCC) ? 'NFD ' : ''}#{err(e)}")
 			end
 			(Graphics.qa_update; GC.start if i % 1000 == 0) if i % 100 == 0
 		end

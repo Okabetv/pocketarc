@@ -220,6 +220,12 @@ public class RetrodexEngineModule: Module {
     guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("Game.ini").path) else {
       throw Exception(name: "ERR_NO_GAME", description: "Game.ini not found in \(path)", code: "ERR_NO_GAME")
     }
+    // Games imported by older builds still have decomposed file names (see
+    // RetrodexImport.composeNames): fixed once, before the first start.
+    if RetrodexImport.readMeta(dir)["namesComposed"] == nil {
+      RetrodexImport.composeNames(dir)
+      RetrodexImport.writeMeta(dir) { $0["namesComposed"] = true }
+    }
     RetrodexPaths.installEngineFiles()
     let saves = RetrodexPaths.saveDir(for: dir)
     RetrodexInGameMenu.gamePath = dir.path
