@@ -3177,7 +3177,7 @@ module RetrodexGSVitro
 			['B', 'Indietro. Tienilo premuto per correre'],
 			['X', 'Apri il menu (anche START)'],
 			['Y', 'Turbo nelle lotte'],
-			['L', 'Tienilo premuto per saltare i testi. In mappa: 2o oggetto registrato'],
+			['L', "Tieni premuto: salta i testi. Mappa: 2\u00ba oggetto"],
 			['R', 'Registro dei testi. In lotta: Poke Ball rapida'],
 			['SELECT', 'Oggetto registrato. Nella Borsa: ordina'],
 		],
@@ -3187,7 +3187,7 @@ module RetrodexGSVitro
 			['B', 'Back. Hold it to run'],
 			['X', 'Open the menu (START too)'],
 			['Y', 'Turbo in battles'],
-			['L', 'Hold it to skip texts. On the map: 2nd registered item'],
+			['L', 'Hold: skip texts. Map: 2nd registered item'],
 			['R', 'Text log. In battle: quick Poke Ball'],
 			['SELECT', 'Registered item. In the Bag: sort'],
 		],
@@ -3197,7 +3197,7 @@ module RetrodexGSVitro
 			['B', "Atr\u00e1s. Mantenlo pulsado para correr"],
 			['X', "Abre el men\u00fa (tambi\u00e9n START)"],
 			['Y', 'Turbo en los combates'],
-			['L', "Mantenlo pulsado para saltar textos. En el mapa: 2.\u00ba objeto registrado"],
+			['L', "Mant\u00e9n: salta textos. Mapa: 2.\u00ba objeto"],
 			['R', "Registro de textos. En combate: Pok\u00e9 Ball r\u00e1pida"],
 			['SELECT', 'Objeto registrado. En la Mochila: ordenar'],
 		],
@@ -3207,7 +3207,7 @@ module RetrodexGSVitro
 			['B', 'Retour. Maintiens-le pour courir'],
 			['X', 'Ouvre le menu (START aussi)'],
 			['Y', 'Turbo en combat'],
-			['L', "Maintiens-le pour passer les textes. Sur la carte : 2e objet enregistr\u00e9"],
+			['L', 'Maintiens : passe les textes. Carte : 2e objet'],
 			['R', "Journal des textes. En combat : Pok\u00e9 Ball rapide"],
 			['SELECT', "Objet enregistr\u00e9. Dans le Sac : trier"],
 		],
@@ -3301,6 +3301,9 @@ module RetrodexGSVitro
 	]
 	BAG = [
 		['_INTL("Escoge una tecla.",itemname)', 'RetrodexGSVitro.say(:choose)'],
+		# Sorting keys under the pockets: Z (auto) is phone X, A is SELECT.
+		['_INTL("[Z] Organizar Auto")', '_INTL("[Z] Organizar Auto").sub("[Z]", "[X]")'],
+		['_INTL("[A] Organizar")', '_INTL("[A] Organizar").sub("[A]", "[SELECT]")'],
 	]
 	FIELD = [
 		["def pbUseKeyItem(itemKeyNumber)\n",
