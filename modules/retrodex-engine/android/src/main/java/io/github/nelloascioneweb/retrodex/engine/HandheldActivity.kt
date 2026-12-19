@@ -95,10 +95,7 @@ class HandheldActivity : Activity() {
     saveDir = MainActivity.saveDirFor(this, gamePath).apply { mkdirs() }
 
     requestedOrientation = if (system == "nds") {
-      // Held as it is while the game loads: the screen layout is chosen from
-      // the orientation at start, and turning the phone during loading left
-      // the DS screens drawn for the other orientation. Freed once ready.
-      ActivityInfo.SCREEN_ORIENTATION_LOCKED
+      ActivityInfo.SCREEN_ORIENTATION_FULL_USER
     } else {
       ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
@@ -148,10 +145,10 @@ class HandheldActivity : Activity() {
     scope.launch {
       LibretroDroidSession.state.collect { state ->
         if (state is SessionState.Ready && system == "nds") {
-          // Layout for the orientation now (relayout sends it to the core),
-          // then the player may turn the phone.
+          // The layout given at start is for the orientation at start: if the
+          // phone was turned while the game loaded (relayout could not reach
+          // the core yet), send the layout for the orientation now.
           relayout()
-          requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         }
         if (state is SessionState.Failed) {
           Log.e(TAG, "Emulator failed", state.error)
@@ -227,7 +224,7 @@ class HandheldActivity : Activity() {
     val h = root.height.toFloat()
     if (w <= 0 || h <= 0) return
     mode = currentMode()
-    // Before the core is ready, the layout given at start is still right.
+    // Before the core is ready this is skipped; the Ready state calls relayout again.
     if (system == "nds" && LibretroDroidSession.state.value is SessionState.Ready) {
       setVariable("melonds_screen_layout1", dsLayout())
     }
