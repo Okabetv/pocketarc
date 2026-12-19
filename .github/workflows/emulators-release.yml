@@ -1,0 +1,33 @@
+# Freezes the latest successful emulators build (pre-release "emu-build") as
+# "emu-<version>", the tag that modules/retrodex-engine downloads.
+# Bump emulators/RELEASE to publish a new frozen version.
+name: Freeze handheld emulators release
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "emulators/RELEASE"
+      - ".github/workflows/emulators-release.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="emu-$(tr -d '[:space:]' < emulators/RELEASE)"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG already exists"; exit 0; fi
+          mkdir assets && cd assets
+          gh release download emu-build -p 'emu-*'
+          ls -la
+          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
+            --title "Handheld emulators ${TAG#emu-} (GBA/DS for Android)" \
+            --notes "Native libraries for GBA and DS games in Retrodex (arm64-v8a): LibretroDroid (GPL-3.0), mGBA (MPL-2.0), melonDS DS (GPL-3.0). Built by .github/workflows/emulators.yml; commits in emu-commits.txt, sources attached. Downloaded by modules/retrodex-engine at build time. No games, BIOS or firmware. Not a Retrodex app release." \
+            emu-*
