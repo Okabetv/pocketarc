@@ -6,6 +6,7 @@
  * of the import reads it like any other zip.
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <archive.h>
@@ -15,6 +16,12 @@
 struct rdx_archive {
 	struct archive *a;
 	struct archive_entry *entry;
+	/* Current libarchive block, served to rdx_read() piece by piece. */
+	const uint8_t *block;
+	size_t block_len;   /* bytes of [block] not handed out yet */
+	int64_t block_off;  /* entry offset of block[0] */
+	int64_t out_off;    /* entry offset of the next byte to hand out */
+	int at_end;
 	char error[512];
 };
 
@@ -52,6 +59,10 @@ int rdx_next(struct rdx_archive *r, const char **name, int64_t *size, int *is_di
 {
 	if (r->error[0])
 		return -1;
+	r->block = NULL;
+	r->block_len = 0;
+	r->block_off = r->out_off = 0;
+	r->at_end = 0;
 	int rc = archive_read_next_header(r->a, &r->entry);
 	if (rc == ARCHIVE_EOF)
 		return 0;
@@ -69,15 +80,59 @@ int rdx_next(struct rdx_archive *r, const char **name, int64_t *size, int *is_di
 	return 1;
 }
 
-/* Bytes read (0 at the end of the entry), or -1 on error. */
+/* Bytes read (0 at the end of the entry), or -1 on error.
+ * Built on archive_read_data_block(), not archive_read_data(): with RAR5
+ * files that use the DELTA filter (8-bit audio, for example), libarchive's
+ * archive_read_data() hands out the whole, correct file and then fails with
+ * "Block checksum error" while looking past its end; the block reader stops
+ * cleanly there (the file CRC is checked by libarchive either way). */
 int64_t rdx_read(struct rdx_archive *r, void *buf, size_t len)
 {
-	la_ssize_t n = archive_read_data(r->a, buf, len);
-	if (n < 0) {
-		keep_error(r, "Cannot read the archive data");
-		return -1;
+	uint8_t *out = buf;
+	size_t done = 0;
+	while (done < len) {
+		if (r->block_len == 0 || r->block_off > r->out_off) {
+			if (r->block_off > r->out_off) {
+				/* Sparse hole before the current block: zeros. */
+				int64_t gap = r->block_off - r->out_off;
+				size_t n = gap < (int64_t)(len - done) ? (size_t)gap : len - done;
+				memset(out + done, 0, n);
+				done += n;
+				r->out_off += n;
+				continue;
+			}
+			if (r->at_end)
+				break;
+			const void *b;
+			size_t s;
+			la_int64_t off;
+			int rc = archive_read_data_block(r->a, &b, &s, &off);
+			if (rc == ARCHIVE_EOF) {
+				r->at_end = 1;
+				break;
+			}
+			if (rc < ARCHIVE_WARN) {
+				keep_error(r, "Cannot read the archive data");
+				return -1;
+			}
+			if (off < r->out_off) {
+				snprintf(r->error, sizeof(r->error), "Out-of-order data blocks");
+				return -1;
+			}
+			r->block = b;
+			r->block_len = s;
+			r->block_off = off;
+			continue;
+		}
+		size_t n = r->block_len < len - done ? r->block_len : len - done;
+		memcpy(out + done, r->block, n);
+		r->block += n;
+		r->block_len -= n;
+		r->block_off += n;
+		r->out_off += n;
+		done += n;
 	}
-	return n;
+	return (int64_t)done;
 }
 
 /* Compressed bytes consumed so far (for the progress bar). */
