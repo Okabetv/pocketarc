@@ -1726,8 +1726,8 @@ static void CoreOptions(NSString *system)
 
   NSString *systemDir = [[NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject]
     stringByAppendingPathComponent:@"retrodex/emu/system"];
-  [NSFileManager.defaultManager createDirectoryAtPath:systemDir withIntermediateDirectories:YES attributes:nil];
-  [NSFileManager.defaultManager createDirectoryAtPath:saveDir withIntermediateDirectories:YES attributes:nil];
+  [NSFileManager.defaultManager createDirectoryAtPath:systemDir withIntermediateDirectories:YES attributes:nil error:nil];
+  [NSFileManager.defaultManager createDirectoryAtPath:saveDir withIntermediateDirectories:YES attributes:nil error:nil];
   gSystemDir = systemDir.fileSystemRepresentation;
   gSaveDir = saveDir.fileSystemRepresentation;
   CoreOptions(system);
