@@ -55,6 +55,7 @@ public class RetrodexEngineModule: Module {
             "title": RetrodexPaths.readTitle(ini) ?? dir.lastPathComponent,
           ]
           if let cover = RetrodexPaths.findCover(dir) { game["cover"] = cover }
+          for (k, v) in RetrodexArt.listFields(dir) { game[k] = v }
           let meta = RetrodexImport.readMeta(dir)
           for key in ["patchLanguage", "patchAuthor"] {
             if let v = meta[key] as? String, !v.isEmpty { game[key] = v }
@@ -115,6 +116,34 @@ public class RetrodexEngineModule: Module {
     AsyncFunction("deleteGame") { (path: String) in
       try RetrodexImport.deleteGame(path: path)
     }
+
+    // MARK: Cover art (see RetrodexArt.swift)
+
+    Function("canManageArt") { true }
+
+    AsyncFunction("downloadArt") { (gamePath: String, kind: String, url: String, credit: String?) async throws -> String? in
+      try await RetrodexArt.download(gamePath: gamePath, kind: kind, url: url, credit: credit)
+    }
+
+    AsyncFunction("pickCover") { (gamePath: String, promise: Promise) in
+      RetrodexCoverPicker.present(gamePath: gamePath, from: self.appContext?.utilities?.currentViewController(), promise: promise)
+    }.runOnQueue(.main)
+
+    AsyncFunction("clearArt") { (gamePath: String, kind: String) in
+      RetrodexArt.clear(gamePath: gamePath, kind: kind)
+    }
+
+    // MARK: Saves (see RetrodexSaves.swift)
+
+    Function("canManageSaves") { true }
+
+    AsyncFunction("exportSaves") { (gamePath: String, promise: Promise) in
+      RetrodexSavesPicker.present(export: true, gamePath: gamePath, from: self.appContext?.utilities?.currentViewController(), promise: promise)
+    }.runOnQueue(.main)
+
+    AsyncFunction("importSaves") { (gamePath: String, promise: Promise) in
+      RetrodexSavesPicker.present(export: false, gamePath: gamePath, from: self.appContext?.utilities?.currentViewController(), promise: promise)
+    }.runOnQueue(.main)
 
     AsyncFunction("setPatchInfo") { (gamePath: String, patchName: String, language: String?, author: String?) in
       let game = URL(fileURLWithPath: gamePath)

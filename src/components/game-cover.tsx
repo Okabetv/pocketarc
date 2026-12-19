@@ -20,7 +20,8 @@ export function GameCover({ uri, seed, style }: Props) {
     <View style={[styles.frame, style]}>
       {uri && !failed ? (
         <Image
-          source={{ uri: uri.startsWith('file://') ? uri : `file://${uri}` }}
+          // Paths can hold spaces (iOS: "Application Support"): encode them.
+          source={{ uri: uri.startsWith('file://') ? uri : `file://${encodeURI(uri)}` }}
           style={StyleSheet.absoluteFill}
           contentFit="cover"
           transition={150}
