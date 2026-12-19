@@ -427,8 +427,14 @@ static __weak UIWindow *sAppWindow;
   UIView *root = [self gameRootView];
   if (!root)
     return;
+  // The game window must stay the key window: when another window takes it
+  // (e.g. after rotating an iPad) SDL tells the game it lost focus, and the
+  // game stops reading the keys the gamepad sends.
+  UIWindow *gameWindow = root.window;
+  if (sAppWindow && !gameWindow.isKeyWindow && !gameWindow.rootViewController.presentedViewController)
+    [gameWindow makeKeyWindow];
   UIWindow *app = sAppWindow;
-  if (app && !app.hidden && root.window.isKeyWindow)
+  if (app && !app.hidden && gameWindow.isKeyWindow)
     app.hidden = YES;
   RetrodexGamepadView *view = sView;
   if (view && view.superview == root) {
