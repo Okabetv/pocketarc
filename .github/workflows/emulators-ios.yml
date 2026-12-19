@@ -101,7 +101,7 @@ jobs:
               # The core is a CMake MODULE (a Mach-O bundle): build it as a
               # dylib instead, which an app can link and embed as a framework.
               cmake -S src/melondsds -B build "${COMMON[@]}" -DENABLE_OGLRENDERER=OFF -DENABLE_JIT=OFF \
-                -DCMAKE_SHARED_MODULE_CREATE_C_FLAGS=-dynamiclib -DCMAKE_SHARED_MODULE_CREATE_CXX_FLAGS=-dynamiclib 2>&1 | tail -40
+                -DBUILD_AS_SHARED_LIBRARY=ON 2>&1 | tail -40
               cmake --build build 2>&1 | tail -40
               find build -name 'melondsds_libretro*' -type f | head
               cp "$(find build -name 'melondsds_libretro*' -type f \( -name '*.dylib' -o -name '*.so' \) | head -1)" out/melondsds_libretro
