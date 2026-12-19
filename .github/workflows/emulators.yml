@@ -1,0 +1,153 @@
+# Builds the handheld emulators used by Retrodex for GBA and DS games and
+# publishes the native libraries as assets of the "emu-build" pre-release:
+#   - libretrodroid.so        LibretroDroid (GPL-3.0), libretro frontend
+#   - libmgba_libretro.so     mGBA (MPL-2.0), GBA / GB / GBC
+#   - libmelondsds_libretro.so melonDS DS (GPL-3.0), Nintendo DS
+# Pinned versions: emulators/versions.env. No game, BIOS or firmware is
+# downloaded or shipped. All libraries are 16 KB aligned (Google Play).
+name: Build handheld emulators (Android)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/emulators.yml"
+      - "emulators/**"
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: emu-build
+  # Same NDK as React Native and the mkxp-z engine.
+  NDK_VERSION: 27.1.12297006
+
+concurrency:
+  group: emulators-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.lib }} (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        lib: [libretrodroid, mgba, melondsds]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read pinned versions
+        run: grep -v '^#' emulators/versions.env | grep . >> "$GITHUB_ENV"
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config
+          pipx install --force "cmake<4"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install NDK
+        run: |
+          NDK_DIR="$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          fi
+          echo "NDK=$NDK_DIR" >> "$GITHUB_ENV"
+      - name: Clone sources
+        run: |
+          case "${{ matrix.lib }}" in
+            libretrodroid) REPO=$LIBRETRODROID_REPO; REF=$LIBRETRODROID_REF ;;
+            mgba) REPO=$MGBA_REPO; REF=$MGBA_REF ;;
+            melondsds) REPO=$MELONDSDS_REPO; REF=$MELONDSDS_REF ;;
+          esac
+          for i in 1 2 3; do
+            rm -rf src && git clone -q "$REPO" src && break
+            sleep 10
+          done
+          git -C src checkout -q "$REF"
+          git -C src submodule update --init --recursive --depth 1 || git -C src submodule update --init --recursive
+          git -C src log -1 --format="%H %ci %s" | tee commit.txt
+          # Applied in order when present: emulators/patches/<lib>/*.patch
+          shopt -s nullglob
+          for p in emulators/patches/${{ matrix.lib }}/*.patch; do
+            echo "Applying $p"; git -C src apply --verbose "$GITHUB_WORKSPACE/$p"
+          done
+          tar --exclude=.git -czf "emu-${{ matrix.lib }}-src.tar.gz" src
+      - name: Configure and build
+        run: |
+          COMMON=(-G Ninja
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake"
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24
+            -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON
+            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384")
+          case "${{ matrix.lib }}" in
+            libretrodroid)
+              cmake -S src/libretrodroid/src/main/cpp -B build "${COMMON[@]}" -DANDROID_STL=c++_static
+              cmake --build build --target libretrodroid -j"$(nproc)"
+              OUT=$(find build -name 'libretrodroid.so' | head -1); NAME=libretrodroid.so ;;
+            mgba)
+              cmake -S src -B build "${COMMON[@]}" -DANDROID_STL=c++_static \
+                -DBUILD_LIBRETRO=ON -DBUILD_SHARED=OFF -DBUILD_STATIC=OFF \
+                -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_GL=OFF -DBUILD_GLES2=OFF -DBUILD_GLES3=OFF \
+                -DBUILD_LTO=OFF -DSKIP_GIT=ON \
+                -DUSE_DEBUGGERS=OFF -DUSE_GDB_STUB=OFF -DUSE_EDITLINE=OFF -DUSE_FFMPEG=OFF \
+                -DUSE_ZLIB=OFF -DUSE_PNG=OFF -DUSE_LIBZIP=OFF -DUSE_MINIZIP=OFF -DUSE_SQLITE3=OFF \
+                -DUSE_ELF=OFF -DUSE_LZMA=OFF -DUSE_EPOXY=OFF -DUSE_DISCORD_RPC=OFF -DUSE_LUA=OFF \
+                -DUSE_JSON_C=OFF -DENABLE_SCRIPTING=OFF -DM_CORE_GB=ON -DM_CORE_GBA=ON
+              cmake --build build --target mgba_libretro -j"$(nproc)"
+              OUT=$(find build -name 'mgba_libretro*.so' | head -1); NAME=libmgba_libretro.so ;;
+            melondsds)
+              cmake -S src -B build "${COMMON[@]}" -DANDROID_STL=c++_static -DENABLE_OGLRENDERER=OFF
+              cmake --build build -j"$(nproc)"
+              OUT=$(find build -name 'melondsds_libretro*.so' | head -1); NAME=libmelondsds_libretro.so ;;
+          esac
+          echo "Built: $OUT"
+          mkdir -p out/jniLibs/arm64-v8a
+          cp "$OUT" "out/jniLibs/arm64-v8a/$NAME"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "out/jniLibs/arm64-v8a/$NAME"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d "out/jniLibs/arm64-v8a/$NAME" | grep -E "NEEDED|SONAME" || true
+          ls -la out/jniLibs/arm64-v8a
+      - name: Check 16 KB page alignment (Google Play)
+        run: |
+          READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          bad=0
+          for so in out/jniLibs/arm64-v8a/*.so; do
+            for a in $("$READELF" -lW "$so" | awk '$1=="LOAD"{print $NF}'); do
+              if [ $((a)) -lt 16384 ]; then echo "NOT 16 KB aligned: $so ($a)"; bad=1; fi
+            done
+            # A shared C++ runtime would clash with the one React Native ships.
+            if "$READELF" -d "$so" | grep -q 'libc++_shared'; then echo "Uses libc++_shared: $so"; bad=1; fi
+          done
+          [ $bad -eq 0 ] && echo "All libraries are 16 KB aligned and self-contained."
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emu-${{ matrix.lib }}
+          path: |
+            out/jniLibs
+            emu-${{ matrix.lib }}-src.tar.gz
+            commit.txt
+
+  publish:
+    name: Publish to the emu-build release
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Pack and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p all/jniLibs/arm64-v8a
+          cp parts/*/out/jniLibs/arm64-v8a/*.so all/jniLibs/arm64-v8a/
+          for d in parts/*; do echo "$(basename "$d"): $(cat "$d/commit.txt")"; done | tee emu-commits.txt
+          tar -czf emu-jnilibs-arm64-v8a.tar.gz -C all jniLibs
+          ls -la all/jniLibs/arm64-v8a
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --prerelease \
+              --title "Handheld emulators build (development)" \
+              --notes "Automatic build of LibretroDroid (GPL-3.0), mGBA (MPL-2.0) and melonDS DS (GPL-3.0) for Retrodex. Sources are attached. No games, BIOS or firmware included. Not a Retrodex release."
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber \
+            emu-jnilibs-arm64-v8a.tar.gz emu-commits.txt parts/*/emu-*-src.tar.gz
