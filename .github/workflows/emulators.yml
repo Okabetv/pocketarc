@@ -100,7 +100,10 @@ jobs:
             melondsds)
               cmake -S src -B build "${COMMON[@]}" -DANDROID_STL=c++_static -DENABLE_OGLRENDERER=OFF
               cmake --build build -j"$(nproc)"
-              OUT=$(find build -name 'melondsds_libretro*.so' | head -1); NAME=libmelondsds_libretro.so ;;
+              OUT=$(find build -name 'melondsds_libretro*.so' | head -1); NAME=libmelondsds_libretro.so
+              # melonDS itself and the other libraries are fetched while
+              # configuring: their sources go in the source archive too.
+              tar --exclude=.git -czf emu-melondsds-src.tar.gz src build/_deps/*-src ;;
           esac
           echo "Built: $OUT"
           mkdir -p out/jniLibs/arm64-v8a
