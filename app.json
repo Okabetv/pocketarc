@@ -10,7 +10,14 @@
     "backgroundColor": "#0F0A24",
     "ios": {
       "bundleIdentifier": "io.github.nelloascioneweb.retrodex",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "requireFullScreen": true,
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "Retrodex uses Bluetooth only to connect wireless game controllers."
+      }
     },
     "android": {
       "package": "io.github.nelloascioneweb.retrodex",

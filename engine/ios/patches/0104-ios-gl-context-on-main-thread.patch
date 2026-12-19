@@ -1,0 +1,32 @@
+diff --git a/meson.build b/meson.build
+index ef7f30d..49bcd6d 100644
+--- a/meson.build
++++ b/meson.build
+@@ -119,7 +119,12 @@ if get_option('static_executable') == true and not is_android and not is_ios
+     build_static = true
+ endif
+ 
+-global_args += '-DMKXPZ_INIT_GL_LATER'
++# Retrodex (iOS): UIKit may only be used from the main thread, so the GL
++# context is created there (as in the macOS build) and the RGSS thread only
++# makes it current.
++if not is_ios
++    global_args += '-DMKXPZ_INIT_GL_LATER'
++endif
+ 
+ if is_android
+     global_args += '-DMKXPZ_BUILD_ANDROID'
+diff --git a/src/main.cpp b/src/main.cpp
+index 7e65d9e..953a93d 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -208,6 +208,9 @@ struct RgssWorker {
+         job = w->job;
+       }
+       rgssThreadFun(job);
++      /* The game's GL context is deleted by the main thread when the game
++       * ends: release it here first, or this thread keeps it alive. */
++      SDL_GL_MakeCurrent(job->window, NULL);
+       {
+         std::lock_guard<std::mutex> lock(w->m);
+         w->job = nullptr;

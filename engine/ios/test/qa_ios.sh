@@ -1,0 +1,105 @@
+#!/bin/bash
+# Compatibility check of one imported game on the iOS simulator, with the
+# tools of the Android check (engine/ios/test/compat/ingame).
+#
+#   qa_ios.sh <slug> <game folder> <out dir>
+#
+# Needs DEVICE (booted simulator) and the app installed. Runs, each in its
+# own launch of the app (a crash or hang restarts after the map it stopped at):
+#   1. names events maps   static check of the scripts + tour of every map
+#   2. play                battles, menus, shop, PC, naming, egg, evolution
+#   3. data audio images   sprites of every species/item, every sound and image
+# Results (text logs + screenshots, never game files) go to <out dir>/<part>/.
+set -u
+SLUG=$1; GAME=$2; mkdir -p "$3"; OUT=$(cd "$3" && pwd)  # absolute: simctl --stdout needs it
+APP=io.github.nelloascioneweb.retrodex
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
+QA=$HERE/compat/ingame
+DATA=$(xcrun simctl get_app_container "$DEVICE" $APP data)
+SUP="$DATA/Library/Application Support/retrodex"
+PRE="$SUP/qa_pre/preload.rb"
+QDIR="$SUP/qa"
+mkdir -p "$SUP/qa_pre" "$QDIR" "$OUT"
+
+# Names the Android tools use for game-specific code.
+case $SLUG in
+  unbreakableties) NAME=ut;; xenoverse) NAME=xeno;; *) NAME=$SLUG;;
+esac
+# Outdoor map for the play part (as on Android; the others start from the
+# game's start map).
+case $NAME in
+  reunion) BMAP=32;; opalo) BMAP=2;; fireash) BMAP=33;; reborn) BMAP=36;; ut) BMAP=32;; xeno) BMAP=68;; *) BMAP=nil;;
+esac
+
+build_preload() { # $1 = parts
+  {
+    echo "\$RETRODEX_LANG = 'it'"
+    cat "$ROOT/modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb"
+    [ $NAME = xeno ] && cat "$QA/xeno/qa_extra.rb"
+    cat "$QA/qa_core.rb" "$QA/x_maps.rb"
+    [ $NAME = xeno ] && cat "$QA/xeno/qa_late.rb"
+    case " $1 " in *" play "*|*" data "*|*" strip "*) cat "$QA/y_play.rb";; esac
+    case " $1 " in *" audio "*|*" images "*) cat "$QA/y_media.rb";; esac
+    case " $1 " in *" strip "*) cat "$QA/y_strip.rb";; esac
+    true
+  } > "$PRE"
+}
+
+app_pid() { pgrep -f "Retrodex.app/Retrodex" | head -1; }
+
+launch() { # $1 = cfg options
+  xcrun simctl terminate "$DEVICE" $APP >/dev/null 2>&1 || true
+  sleep 2
+  echo "{game: '$NAME', $1}" > "$QDIR/cfg.rb"
+  rm -f "$QDIR/$NAME/done.txt"
+  # The simulator sometimes refuses a launch right after a terminate: retry.
+  local i
+  for i in 1 2 3 4 5 6; do
+    SIMCTL_CHILD_RETRODEX_TEST_PRELOAD="$PRE" SIMCTL_CHILD_RETRODEX_AUTOPLAY="$GAME" SIMCTL_CHILD_RETRODEX_TEST_PRESS_A=30 \
+      xcrun simctl launch --stdout="$OUT/stdout-$TAG.txt" --stderr="$OUT/stderr-$TAG.txt" \
+      "$DEVICE" $APP >/dev/null && return 0
+    echo "launch refused, retry $i"; sleep 5
+  done
+  return 1
+}
+
+# Runs one group of parts until done.txt, restarting after a crash or a hang.
+run() { # $1 = tag, $2 = parts, $3 = extra cfg, $4 = minutes allowed
+  TAG=$1; local parts=$2 extra=$3 limit=$(( $4 * 60 )) start=$SECONDS tries=0
+  local p; local list=$(for p in $parts; do printf ':%s,' $p; done)
+  rm -rf "$QDIR/$NAME"
+  build_preload "$parts"
+  echo "== $SLUG $TAG ($parts)"
+  launch "parts: [$list], scene: true, pl: 0, pics: 1, $extra"
+  local last= same=0 st=
+  while :; do
+    sleep 10
+    if [ -f "$QDIR/$NAME/done.txt" ]; then st=ok; break; fi
+    local cur=$(tail -n1 "$QDIR/$NAME/cur.txt" 2>/dev/null)
+    if [ $(( SECONDS - start )) -gt $limit ]; then st=TIME; echo "$SLUG $TAG: time limit at $cur"; break; fi
+    if [ -z "$(app_pid)" ]; then st=CRASH; fi
+    # Progress = the current step or any log growing.
+    local sig="$cur $(cat "$QDIR/$NAME"/*.txt 2>/dev/null | wc -c)"
+    if [ -z "$st" ] && [ "$sig" = "$last" ]; then same=$((same + 1)); [ $same -ge 30 ] && st=HANG
+    elif [ -z "$st" ]; then same=0; last=$sig; fi
+    [ -z "$st" ] && continue
+    echo "$SLUG $TAG: $st at '$cur'" | tee -a "$OUT/problems.txt"
+    xcrun simctl io "$DEVICE" screenshot "$OUT/$TAG-$st-$(echo "$cur" | tr -c 'A-Za-z0-9\n' _).png" >/dev/null 2>&1 || true
+    tries=$((tries + 1))
+    # Only the map tour can go on from where it stopped.
+    if [ $TAG != maps ] || [ $tries -gt 25 ] || ! [[ "$cur" =~ ^[0-9]+$ ]]; then break; fi
+    st=; same=0; last=
+    launch "parts: [:maps,], scene: true, pl: 0, pics: 1, append: true, from: $((cur + 1)), $extra"
+  done
+  xcrun simctl io "$DEVICE" screenshot "$OUT/$TAG-end.png" >/dev/null 2>&1 || true
+  xcrun simctl terminate "$DEVICE" $APP >/dev/null 2>&1 || true
+  rm -rf "$OUT/$TAG"; cp -R "$QDIR/$NAME" "$OUT/$TAG" 2>/dev/null || mkdir -p "$OUT/$TAG"
+  echo "$st" > "$OUT/$TAG/status.txt"
+  echo "-- $SLUG $TAG: $st in $(( (SECONDS - start) / 60 )) min"
+  for f in "$OUT/$TAG"/*.txt; do [ -f "$f" ] && printf '   %-14s %s lines\n' "$(basename "$f")" "$(wc -l < "$f" | tr -d ' ')"; done
+}
+
+run maps "names events maps" "" 150
+run play "play" "bmap: $BMAP," 40
+run media "data audio images" "" 60

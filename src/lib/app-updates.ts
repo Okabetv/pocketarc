@@ -24,7 +24,7 @@ import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import * as Updates from 'expo-updates';
 import { useSyncExternalStore } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import {
   apkUpdatesAllowed,
@@ -289,6 +289,12 @@ async function checkNative(force: boolean): Promise<boolean> {
 
 /** Looks for a new APK, using the saved result when it is recent. */
 async function checkApk(force: boolean): Promise<ApkRelease | null> {
+  // APKs are Android only: on iPhone a new app version comes from the App
+  // Store or TestFlight, which tell the user themselves.
+  if (Platform.OS !== 'android') {
+    setState({ apk: null });
+    return null;
+  }
   const saved = await AsyncStorage.getItem(APK_CHECK_KEY);
   if (saved && !force) {
     const { at, apk } = JSON.parse(saved) as { at: number; apk: ApkRelease | null };

@@ -1,0 +1,77 @@
+#import "RetrodexGameLauncher.h"
+#import "RetrodexGamepad.h"
+#import <UIKit/UIKit.h>
+#include <stdlib.h>
+
+// From the engine library (libretrodex-engine.a). mkxp-z's main() is renamed
+// SDL_main by SDL_main.h on iOS.
+extern "C" int SDL_main(int argc, char *argv[]);
+extern "C" void SDL_SetMainReady(void);
+
+static BOOL sRunning = NO;
+
+@implementation RetrodexGameLauncher
+
++ (BOOL)isRunning
+{
+  return sRunning;
+}
+
++ (void)setEngineEnv:(NSString *)name value:(NSString *)value
+{
+  if (value.length > 0)
+    setenv(name.UTF8String, value.UTF8String, 1);
+  else
+    unsetenv(name.UTF8String);
+}
+
++ (BOOL)launchGameAtPath:(NSString *)path completion:(void (^)(int))completion
+{
+  if (sRunning)
+    return NO;
+  sRunning = YES;
+  [self setEngineEnv:@"RETRODEX_GAME_PATH" value:path];
+  // SDL's view controller allows only these (SDL reads hints from the
+  // environment): games are landscape, on iPad too.
+  if (!getenv("RETRODEX_TEST_NO_ORIENT"))
+    [self setEngineEnv:@"SDL_IOS_ORIENTATIONS" value:@"LandscapeLeft LandscapeRight"];
+
+  // The React Native window, shown again when the game ends.
+  UIWindow *appWindow = nil;
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class])
+      continue;
+    for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+      if (w.isKeyWindow) { appWindow = w; break; }
+    }
+  }
+
+  // Leave the current React Native call first: SDL_main only returns when
+  // the game ends, and pumps the main run loop meanwhile (UI, timers and
+  // React Native keep working).
+  dispatch_async(dispatch_get_main_queue(), ^{
+    SDL_SetMainReady();
+    static char arg0[] = "retrodex";
+    char *argv[] = { arg0, NULL };
+    NSLog(@"[Retrodex] starting game in %@", path);
+    [RetrodexGamepad startHidingAppWindow:appWindow];
+    int code = SDL_main(1, argv);
+    NSLog(@"[Retrodex] game ended (%d)", code);
+    [RetrodexGamepad stop];
+    sRunning = NO;
+    appWindow.hidden = NO;
+    [appWindow makeKeyAndVisible];
+    if (@available(iOS 16.0, *)) {
+      [appWindow.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+      // Back to portrait for the Library (an iPad stays as it is otherwise).
+      UIWindowSceneGeometryPreferencesIOS *prefs =
+        [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskPortrait];
+      [appWindow.windowScene requestGeometryUpdateWithPreferences:prefs errorHandler:nil];
+    }
+    if (completion)
+      completion(code);
+  });
+  return YES;
+}
+
+@end

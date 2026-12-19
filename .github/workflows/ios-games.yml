@@ -1,0 +1,204 @@
+# Compatibility check of real games on the iPhone simulator.
+#
+# The games are copyrighted fan games, so they are never stored in the clear:
+# release "ios-test-games" holds them encrypted (AES-256, made on Nello's PC),
+# and only this workflow can open them with the IOS_GAMES_KEY secret. Each job
+# imports one game through the real zip import (plus its patch), starts it,
+# and keeps screenshots and logs. The decrypted files are deleted at the end.
+name: iOS games check
+
+on:
+  # Also started by changing engine/ios/test/GAMES (the games to test, one
+  # line of slugs; empty = all): a workflow_dispatch only works from main.
+  push:
+    paths:
+      - "engine/ios/test/GAMES"
+  workflow_dispatch:
+    inputs:
+      games:
+        description: "Games to test (slugs separated by spaces, empty = all)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-games-${{ github.sha }}
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      games: ${{ steps.list.outputs.games }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.games }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            WANTED=$(gh api "repos/$GITHUB_REPOSITORY/contents/engine/ios/test/GAMES?ref=$GITHUB_SHA" --jq .content | base64 -d | grep -v '^#' | tr '\n' ' ')
+          fi
+          # Game slugs = the encrypted zips that are not patches.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/ios-test-games" --jq '.assets[].name' > names.txt
+          ALL=$(sed -nE 's/^(.+)\.zip\.enc(\.part00)?$/\1/p' names.txt | grep -v -- '-patch$' | sort -u)
+          if [ -n "$WANTED" ]; then ALL=$(for g in $WANTED; do echo "$ALL" | grep -qx "$g" && echo "$g"; done); fi
+          echo "games: $ALL"
+          echo "games=$(echo "$ALL" | jq -R . | jq -sc 'map(select(length>0))')" >> "$GITHUB_OUTPUT"
+
+  build:
+    # Expo SDK 58 needs a Swift newer than the one in Xcode 26.3 (macos-15).
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Pick the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+      - run: npm ci
+      - run: npx expo prebuild -p ios --no-install
+      - working-directory: ios
+        run: pod install
+      - name: Build for the simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -workspace Retrodex.xcworkspace -scheme Retrodex -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO build 2>&1 | tee ../xcodebuild.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" ../xcodebuild.log || { grep -B5 -A20 "error:" ../xcodebuild.log | head -150; exit 1; }
+          tar czf ../Retrodex-sim.tgz -C build/Build/Products/Release-iphonesimulator Retrodex.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retrodex-sim-app
+          path: Retrodex-sim.tgz
+          retention-days: 3
+
+  game:
+    needs: [list, build]
+    if: needs.list.outputs.games != '[]'
+    runs-on: macos-26
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        game: ${{ fromJSON(needs.list.outputs.games) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: retrodex-sim-app
+      - name: Decrypt the game
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ secrets.IOS_GAMES_KEY }}
+          GAME: ${{ matrix.game }}
+        run: |
+          mkdir -p enc games
+          gh release download ios-test-games -R "$GITHUB_REPOSITORY" -D enc -p "$GAME.zip.enc*" -p "$GAME-patch.zip.enc*"
+          ls -l enc
+          OPENSSL=$(brew --prefix openssl@3)/bin/openssl
+          printf '%s' "$KEY" > key.txt
+          for base in "$GAME" "$GAME-patch"; do
+            if ls enc/"$base".zip.enc.part* >/dev/null 2>&1; then cat enc/"$base".zip.enc.part* > enc/"$base".zip.enc; fi
+            [ -f enc/"$base".zip.enc ] || continue
+            "$OPENSSL" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:key.txt -in enc/"$base".zip.enc -out games/"$base".zip
+          done
+          rm -rf enc key.txt
+          ls -l games
+          for z in games/*.zip; do shasum -a 256 "$z"; done
+      - name: Start a simulator
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          tar xzf Retrodex-sim.tgz
+          DEVICE=$(xcrun simctl list devices available -j | ruby -rjson -e 'd=JSON.parse(STDIN.read)["devices"].select{|k,_|k.include?("iOS")}.values.flatten.select{|x|x["name"]=~/^iPhone/}; puts d.last["udid"]')
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" Retrodex.app
+      - name: Import and play
+        env:
+          GAME: ${{ matrix.game }}
+        run: |
+          mkdir -p shots
+          xcrun simctl launch "$DEVICE" io.github.nelloascioneweb.retrodex; sleep 8
+          xcrun simctl terminate "$DEVICE" io.github.nelloascioneweb.retrodex || true
+          DATA=$(xcrun simctl get_app_container "$DEVICE" io.github.nelloascioneweb.retrodex data)
+          mkdir -p "$DATA/tmp"
+          mv games/*.zip "$DATA/tmp/"
+          ITEM="$DATA/tmp/$GAME.zip"
+          [ -f "$DATA/tmp/$GAME-patch.zip" ] && ITEM="$ITEM+$DATA/tmp/$GAME-patch.zip"
+          xcrun simctl spawn "$DEVICE" log stream --level debug --predicate 'process == "Retrodex"' > app.log 2>&1 &
+          LOGPID=$!
+          SIMCTL_CHILD_RETRODEX_IMPORT_ZIP="$ITEM" SIMCTL_CHILD_RETRODEX_AUTOPLAY=@imported \
+            xcrun simctl launch --stdout="$PWD/shots/stdout.txt" --stderr="$PWD/shots/stderr.txt" \
+            "$DEVICE" io.github.nelloascioneweb.retrodex
+          # Wait for the import (big games take minutes), then watch the game.
+          for i in $(seq 1 180); do grep -q "import ok\|import failed" shots/stdout.txt 2>/dev/null && break; sleep 5; done
+          grep "import\|patch" shots/stdout.txt || true
+          if grep -q "import ok" shots/stdout.txt; then
+            for i in $(seq -w 1 30); do sleep 4; xcrun simctl io "$DEVICE" screenshot "shots/play-$i.png" >/dev/null 2>&1 || true; done
+          fi
+          kill $LOGPID || true
+          GAMES="$DATA/Library/Application Support/retrodex/games"
+          echo "--- imported"; ls "$GAMES"; find "$GAMES" -maxdepth 3 -name retrodex.json -exec cat {} \; ; echo
+          echo "--- stdout"; tail -150 shots/stdout.txt || true
+          echo "--- stderr"; tail -100 shots/stderr.txt || true
+          echo "--- app log (Retrodex lines)"; grep -i "retrodex\|ruby\|error" app.log | tail -150 || true
+          rm -rf "$DATA/tmp"/*.zip
+          sed -n 's/^\[retrodex\] import ok: //p' shots/stdout.txt | tail -1 > game-path.txt
+          echo "DATA=$DATA" >> "$GITHUB_ENV"
+          grep -q "import ok" shots/stdout.txt
+      - name: Compatibility check (maps, battles, menus, sounds, images)
+        env:
+          GAME: ${{ matrix.game }}
+        run: |
+          xcrun simctl spawn "$DEVICE" log stream --level debug --predicate 'process == "Retrodex"' > qa-app.log 2>&1 &
+          LOGPID=$!
+          bash engine/ios/test/qa_ios.sh "$GAME" "$(cat game-path.txt)" qa
+          kill $LOGPID || true
+          grep -i "ruby\|error\|crash\|\[QA\]" qa-app.log | tail -300 > qa/app-log.txt || true
+          echo "--- problems"; cat qa/problems.txt 2>/dev/null || echo none
+      - name: Crash reports
+        if: always()
+        run: |
+          mkdir -p shots/crashes
+          cp ~/Library/Logs/DiagnosticReports/Retrodex* shots/crashes/ 2>/dev/null || true
+          for f in shots/crashes/*.ips; do [ -f "$f" ] && python3 engine/ios/test/ips_summary.py "$f"; done || true
+      - name: Clean up
+        if: always()
+        run: |
+          # Never keep the game files.
+          rm -rf games enc key.txt
+          [ -n "${DATA:-}" ] && rm -rf "$DATA/tmp" "$DATA/Library/Application Support/retrodex/games" || true
+      - name: Publish screenshots and logs (release ios-games-shots)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GAME: ${{ matrix.game }}
+        run: |
+          # Only screenshots and logs: never the game files.
+          zip -qr "ios-game-$GAME.zip" shots app.log qa || true
+          gh release view ios-games-shots -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ios-games-shots -R "$GITHUB_REPOSITORY" --prerelease --title "iOS games check (screenshots)" \
+              --notes "Screenshots and logs of the iOS simulator games check. No game files." || true
+          gh release upload ios-games-shots -R "$GITHUB_REPOSITORY" --clobber "ios-game-$GAME.zip"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-game-${{ matrix.game }}
+          path: |
+            shots
+            app.log
+            qa
+          retention-days: 14

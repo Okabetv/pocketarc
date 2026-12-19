@@ -123,7 +123,14 @@ export async function flushErrorReports(): Promise<void> {
     } catch {
       // ignore
     }
-    const constants = Platform.constants as { Model?: string; Manufacturer?: string; Release?: string };
+    const constants = Platform.constants as {
+      Model?: string;
+      Manufacturer?: string;
+      Release?: string;
+      osVersion?: string;
+      interfaceIdiom?: string;
+    };
+    const ios = Platform.OS === 'ios';
     for (const item of pending) {
       let report: Record<string, unknown>;
       try {
@@ -152,8 +159,13 @@ export async function flushErrorReports(): Promise<void> {
         app_version: Constants.expoConfig?.version,
         update_id: Updates.isEmbeddedLaunch ? 'embedded' : Updates.updateId,
         engine_tag: engineTag(),
-        device_model: [constants.Manufacturer, constants.Model].filter(Boolean).join(' '),
-        android_version: `${constants.Release ?? ''} (API ${Platform.Version})`,
+        device_model: ios
+          ? `Apple ${constants.interfaceIdiom ?? ''}`.trim()
+          : [constants.Manufacturer, constants.Model].filter(Boolean).join(' '),
+        // On iPhone/iPad the same column holds the iOS version.
+        android_version: ios
+          ? `iOS ${constants.osVersion ?? ''}`
+          : `${constants.Release ?? ''} (API ${Platform.Version})`,
         game_title: game?.title,
         game_folder: folder,
         patch_name: game?.patchLanguage

@@ -1,0 +1,1 @@
+$game_temp.player_new_map_id = 441; $game_temp.player_new_x = 10; $game_temp.player_new_y = 10; $game_temp.player_transferring = true; 1

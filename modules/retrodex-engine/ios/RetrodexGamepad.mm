@@ -1,0 +1,543 @@
+#import "RetrodexGamepad.h"
+#import <GameController/GameController.h>
+#import <QuartzCore/QuartzCore.h>
+#include <math.h>
+#include <stdlib.h>
+
+// On-screen gamepad shown over the game on iPhone: the same Nintendo-style
+// layout and keys as the Android one (android/.../gamepad_layout.xml and
+// GamepadConfig.java). Each button sends to SDL the keyboard key that mkxp-z
+// binds by default to an RGSS button:
+//   A (right)  -> C  (confirm)      B (bottom) -> X (back)
+//   X (top)    -> Z  (menu)         Y (left)   -> D (special)
+//   L -> Q, R -> W, START -> Z (menu), SELECT -> A.
+
+typedef int SDLScancode;
+// SDL internals, linked from the engine library (libSDL2.a). They update
+// SDL's keyboard state and queue SDL_KEYDOWN/SDL_KEYUP like a real keyboard.
+extern "C" int SDL_SendKeyboardKey(unsigned char state, SDLScancode scancode);
+extern "C" int SDL_SendQuit(void);
+
+enum {
+  kScanA = 4, kScanC = 6, kScanD = 7, kScanQ = 20, kScanW = 26, kScanX = 27, kScanZ = 29,
+  kScanRight = 79, kScanLeft = 80, kScanDown = 81, kScanUp = 82,
+};
+
+static const CGFloat kOpacity = 0.45;
+
+NSString *const RetrodexInGameMenuNotification = @"RetrodexInGameMenu";
+
+// Texts of the in-game menu, in the app's language (RETRODEX_LANG, set from
+// the preload): the same words as the Android side menu (values-*/strings.xml).
+static NSString *MenuText(NSString *key)
+{
+  static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *table;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    table = @{
+      @"it": @{ @"title": @"Menu", @"library": @"Torna alla libreria", @"import": @"Importa salvataggi",
+                @"export": @"Esporta salvataggi", @"close": @"Chiudi" },
+      @"en": @{ @"title": @"Menu", @"library": @"Back to library", @"import": @"Import saves",
+                @"export": @"Export saves", @"close": @"Close" },
+      @"es": @{ @"title": @"Menú", @"library": @"Volver a la biblioteca", @"import": @"Importar partidas",
+                @"export": @"Exportar partidas", @"close": @"Cerrar" },
+      @"fr": @{ @"title": @"Menu", @"library": @"Retour à la bibliothèque", @"import": @"Importer les sauvegardes",
+                @"export": @"Exporter les sauvegardes", @"close": @"Fermer" },
+    };
+  });
+  const char *env = getenv("RETRODEX_LANG");
+  NSString *lang = env ? @(env) : @"en";
+  NSDictionary *t = table[lang] ?: table[@"en"];
+  return t[key] ?: key;
+}
+
+// Android sizes are in "sdp" (screen-scaled dp): 1 sdp = shortest side / 300.
+// Capped, so the buttons on an iPad are not twice as big as on a phone.
+static CGFloat RetrodexPadUnit(CGSize size)
+{
+  return MIN(MIN(size.width, size.height) / 300.0, 1.5);
+}
+
+// On a phone (wide screen) the game leaves room at the sides for the pad. An
+// iPad is almost 4:3 like the games, so the game would fill it and sit under
+// the buttons: shrink it so the pad has its own bands at the sides, as on a
+// phone. 1 = no change.
+static CGFloat RetrodexGameScale(CGSize size)
+{
+  CGFloat w = MAX(size.width, size.height), h = MIN(size.width, size.height);
+  if (w / h > 1.7)
+    return 1;
+  CGFloat u = RetrodexPadUnit(size);
+  CGFloat side = 160 * u;              // d-pad / face buttons and their margins
+  CGFloat game = MIN(w, h * 4.0 / 3.0); // width of a 4:3 game fitted to the screen
+  return MAX(0.5, MIN(1, (w - 2 * side) / game));
+}
+
+#pragma mark - Button
+
+@interface RetrodexPadButton : UIView
+@property (nonatomic) SDLScancode scancode;
+@property (nonatomic, copy) NSString *label;
+@property (nonatomic) BOOL round;
+@property (nonatomic) BOOL pressed;
+@end
+
+@implementation RetrodexPadButton
+
+- (instancetype)initWithLabel:(NSString *)label scancode:(SDLScancode)scancode round:(BOOL)round
+{
+  if ((self = [super initWithFrame:CGRectZero])) {
+    _label = [label copy];
+    _scancode = scancode;
+    _round = round;
+    self.opaque = NO;
+    self.backgroundColor = UIColor.clearColor;
+    self.multipleTouchEnabled = YES;
+    self.contentMode = UIViewContentModeRedraw;
+  }
+  return self;
+}
+
+- (void)setPressed:(BOOL)pressed
+{
+  if (_pressed == pressed)
+    return;
+  _pressed = pressed;
+  SDL_SendKeyboardKey(pressed ? 1 : 0, _scancode);
+  [self setNeedsDisplay];
+}
+
+- (void)drawRect:(CGRect)rect
+{
+  CGRect r = CGRectInset(self.bounds, 1.5, 1.5);
+  UIBezierPath *shape = _round
+    ? [UIBezierPath bezierPathWithOvalInRect:r]
+    : [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:r.size.height / 2];
+  [[UIColor colorWithWhite:_pressed ? 0.55 : 0.15 alpha:0.85] setFill];
+  [shape fill];
+  [[UIColor colorWithWhite:1 alpha:0.9] setStroke];
+  shape.lineWidth = 2;
+  [shape stroke];
+
+  CGFloat size = _round ? r.size.height * 0.42 : r.size.height * 0.5;
+  NSDictionary *attrs = @{
+    NSFontAttributeName: [UIFont systemFontOfSize:size weight:UIFontWeightBold],
+    NSForegroundColorAttributeName: UIColor.whiteColor,
+  };
+  CGSize text = [_label sizeWithAttributes:attrs];
+  [_label drawAtPoint:CGPointMake(CGRectGetMidX(r) - text.width / 2, CGRectGetMidY(r) - text.height / 2)
+       withAttributes:attrs];
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.pressed = YES; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.pressed = NO; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.pressed = NO; }
+
+@end
+
+#pragma mark - D-pad
+
+@interface RetrodexPadDPad : UIView
+@property (nonatomic) SDLScancode held; // 0 = none
+@end
+
+@implementation RetrodexPadDPad
+
+- (instancetype)init
+{
+  if ((self = [super initWithFrame:CGRectZero])) {
+    self.opaque = NO;
+    self.backgroundColor = UIColor.clearColor;
+    self.contentMode = UIViewContentModeRedraw;
+  }
+  return self;
+}
+
+- (void)setHeld:(SDLScancode)held
+{
+  if (_held == held)
+    return;
+  if (_held)
+    SDL_SendKeyboardKey(0, _held);
+  _held = held;
+  if (held)
+    SDL_SendKeyboardKey(1, held);
+  [self setNeedsDisplay];
+}
+
+// 4-way, like the Android pad with diagonalMovement = false.
+- (void)track:(UITouch *)touch
+{
+  CGPoint p = [touch locationInView:self];
+  CGFloat dx = p.x - CGRectGetMidX(self.bounds), dy = p.y - CGRectGetMidY(self.bounds);
+  if (hypot(dx, dy) < self.bounds.size.width * 0.08) {
+    self.held = 0;
+    return;
+  }
+  if (fabs(dx) > fabs(dy))
+    self.held = dx > 0 ? kScanRight : kScanLeft;
+  else
+    self.held = dy > 0 ? kScanDown : kScanUp;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self track:touches.anyObject]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self track:touches.anyObject]; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.held = 0; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.held = 0; }
+
+- (void)drawRect:(CGRect)rect
+{
+  CGFloat s = self.bounds.size.width, arm = s / 3;
+  CGRect h = CGRectMake(1.5, arm, s - 3, arm), v = CGRectMake(arm, 1.5, arm, s - 3);
+  UIBezierPath *cross = [UIBezierPath bezierPathWithRoundedRect:h cornerRadius:6];
+  [cross appendPath:[UIBezierPath bezierPathWithRoundedRect:v cornerRadius:6]];
+  cross.usesEvenOddFillRule = NO;
+  [[UIColor colorWithWhite:0.15 alpha:0.85] setFill];
+  [cross fill];
+
+  CGRect lit = CGRectZero;
+  switch (_held) {
+    case kScanUp: lit = CGRectMake(arm, 0, arm, arm); break;
+    case kScanDown: lit = CGRectMake(arm, 2 * arm, arm, arm); break;
+    case kScanLeft: lit = CGRectMake(0, arm, arm, arm); break;
+    case kScanRight: lit = CGRectMake(2 * arm, arm, arm, arm); break;
+  }
+  if (!CGRectIsEmpty(lit)) {
+    [[UIColor colorWithWhite:0.55 alpha:0.9] setFill];
+    UIRectFill(CGRectInset(lit, 2, 2));
+  }
+
+  // Outline of the cross.
+  UIBezierPath *outline = [UIBezierPath bezierPath];
+  CGFloat a = arm, b = 2 * arm, e = s - 1.5, o = 1.5;
+  [outline moveToPoint:CGPointMake(a, o)];
+  [outline addLineToPoint:CGPointMake(b, o)];
+  [outline addLineToPoint:CGPointMake(b, a)];
+  [outline addLineToPoint:CGPointMake(e, a)];
+  [outline addLineToPoint:CGPointMake(e, b)];
+  [outline addLineToPoint:CGPointMake(b, b)];
+  [outline addLineToPoint:CGPointMake(b, e)];
+  [outline addLineToPoint:CGPointMake(a, e)];
+  [outline addLineToPoint:CGPointMake(a, b)];
+  [outline addLineToPoint:CGPointMake(o, b)];
+  [outline addLineToPoint:CGPointMake(o, a)];
+  [outline addLineToPoint:CGPointMake(a, a)];
+  [outline closePath];
+  outline.lineWidth = 2;
+  [[UIColor colorWithWhite:1 alpha:0.9] setStroke];
+  [outline stroke];
+}
+
+@end
+
+#pragma mark - Overlay
+
+@interface RetrodexGamepadView : UIView
+@end
+
+@implementation RetrodexGamepadView {
+  RetrodexPadDPad *_dpad;
+  RetrodexPadButton *_a, *_b, *_x, *_y, *_l, *_r, *_start, *_select;
+  UIButton *_menuButton;
+  UIView *_scrim;
+  UIView *_panel;
+}
+
+- (instancetype)init
+{
+  if ((self = [super initWithFrame:CGRectZero])) {
+    self.backgroundColor = UIColor.clearColor;
+    self.multipleTouchEnabled = YES;
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _dpad = [RetrodexPadDPad new];
+    _a = [[RetrodexPadButton alloc] initWithLabel:@"A" scancode:kScanC round:YES];
+    _b = [[RetrodexPadButton alloc] initWithLabel:@"B" scancode:kScanX round:YES];
+    _x = [[RetrodexPadButton alloc] initWithLabel:@"X" scancode:kScanZ round:YES];
+    _y = [[RetrodexPadButton alloc] initWithLabel:@"Y" scancode:kScanD round:YES];
+    _l = [[RetrodexPadButton alloc] initWithLabel:@"L" scancode:kScanQ round:NO];
+    _r = [[RetrodexPadButton alloc] initWithLabel:@"R" scancode:kScanW round:NO];
+    _start = [[RetrodexPadButton alloc] initWithLabel:@"START" scancode:kScanZ round:NO];
+    _select = [[RetrodexPadButton alloc] initWithLabel:@"SELECT" scancode:kScanA round:NO];
+    for (UIView *v in @[_dpad, _a, _b, _x, _y, _l, _r, _start, _select]) {
+      v.alpha = kOpacity;
+      [self addSubview:v];
+    }
+    // Opens the in-game menu (like the Android side menu): back to the
+    // library and the saves.
+    _menuButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_menuButton setImage:[UIImage systemImageNamed:@"line.3.horizontal.circle.fill"] forState:UIControlStateNormal];
+    _menuButton.tintColor = UIColor.whiteColor;
+    _menuButton.alpha = kOpacity;
+    _menuButton.accessibilityLabel = MenuText(@"title");
+    [_menuButton addTarget:self action:@selector(openMenu) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:_menuButton];
+  }
+  return self;
+}
+
+- (UIButton *)menuItem:(NSString *)title action:(SEL)action
+{
+  UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+  [b setTitle:title forState:UIControlStateNormal];
+  [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+  b.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+  b.titleLabel.adjustsFontSizeToFitWidth = YES;
+  b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+  b.layer.cornerRadius = 10;
+  [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+  [b.heightAnchor constraintEqualToConstant:48].active = YES;
+  return b;
+}
+
+- (void)openMenu
+{
+  if (_scrim)
+    return;
+  // Lift every key the pad holds, so the hero doesn't keep walking.
+  for (UIView *v in self.subviews) {
+    if ([v isKindOfClass:RetrodexPadButton.class])
+      ((RetrodexPadButton *)v).pressed = NO;
+    else if ([v isKindOfClass:RetrodexPadDPad.class])
+      ((RetrodexPadDPad *)v).held = 0;
+  }
+
+  _scrim = [[UIView alloc] initWithFrame:self.bounds];
+  _scrim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  _scrim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
+  [_scrim addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closeMenu)]];
+  [self addSubview:_scrim];
+
+  UILabel *title = [UILabel new];
+  title.text = @"Retrodex";
+  title.textColor = UIColor.whiteColor;
+  title.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
+
+  UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
+    title,
+    [self menuItem:MenuText(@"library") action:@selector(backToLibrary)],
+    [self menuItem:MenuText(@"import") action:@selector(importSaves)],
+    [self menuItem:MenuText(@"export") action:@selector(exportSaves)],
+    [self menuItem:MenuText(@"close") action:@selector(closeMenu)],
+  ]];
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.spacing = 12;
+  stack.translatesAutoresizingMaskIntoConstraints = NO;
+
+  _panel = [UIView new];
+  _panel.backgroundColor = [UIColor colorWithRed:22 / 255.0 green:22 / 255.0 blue:22 / 255.0 alpha:1];
+  _panel.translatesAutoresizingMaskIntoConstraints = NO;
+  [_panel addSubview:stack];
+  [self addSubview:_panel];
+
+  UILayoutGuide *safe = self.safeAreaLayoutGuide;
+  [NSLayoutConstraint activateConstraints:@[
+    [_panel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+    [_panel.topAnchor constraintEqualToAnchor:self.topAnchor],
+    [_panel.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+    [_panel.trailingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:300],
+    [stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:20],
+    [stack.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor constant:-20],
+    [stack.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
+  ]];
+
+  // Slides in from the left, like on Android.
+  [self layoutIfNeeded];
+  _panel.transform = CGAffineTransformMakeTranslation(-_panel.bounds.size.width, 0);
+  _scrim.alpha = 0;
+  [UIView animateWithDuration:0.22 animations:^{
+    self->_panel.transform = CGAffineTransformIdentity;
+    self->_scrim.alpha = 1;
+  }];
+}
+
+- (void)closeMenu
+{
+  UIView *panel = _panel, *scrim = _scrim;
+  _panel = nil;
+  _scrim = nil;
+  [UIView animateWithDuration:0.2 animations:^{
+    panel.transform = CGAffineTransformMakeTranslation(-panel.bounds.size.width, 0);
+    scrim.alpha = 0;
+  } completion:^(BOOL finished) {
+    [panel removeFromSuperview];
+    [scrim removeFromSuperview];
+  }];
+}
+
+- (void)backToLibrary
+{
+  [self closeMenu];
+  SDL_SendQuit();
+}
+
+// The pickers live in Swift (RetrodexSaves.swift): ask the module for them.
+- (void)postMenuAction:(NSString *)action
+{
+  [self closeMenu];
+  UIViewController *vc = self.window.rootViewController;
+  while (vc.presentedViewController)
+    vc = vc.presentedViewController;
+  [NSNotificationCenter.defaultCenter postNotificationName:RetrodexInGameMenuNotification
+                                                    object:vc
+                                                  userInfo:@{ @"action": action }];
+}
+
+- (void)importSaves { [self postMenuAction:@"import"]; }
+- (void)exportSaves { [self postMenuAction:@"export"]; }
+
+// Touches outside the buttons go to the game (mkxp-z reads them as the mouse).
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
+{
+  UIView *hit = [super hitTest:point withEvent:event];
+  return hit == self ? nil : hit;
+}
+
+- (void)layoutSubviews
+{
+  [super layoutSubviews];
+  CGSize size = self.bounds.size;
+  CGFloat u = RetrodexPadUnit(size);
+  UIEdgeInsets safe = self.safeAreaInsets;
+  CGFloat left = safe.left, right = size.width - safe.right, top = safe.top, bottom = size.height - safe.bottom;
+
+  CGFloat pad = 120 * u;
+  _dpad.frame = CGRectMake(left + 14 * u, bottom - 14 * u - pad, pad, pad);
+
+  CGFloat face = 132 * u, btn = 44 * u;
+  CGRect f = CGRectMake(right - 10 * u - face, bottom - 8 * u - face, face, face);
+  _x.frame = CGRectMake(CGRectGetMidX(f) - btn / 2, f.origin.y, btn, btn);
+  _b.frame = CGRectMake(CGRectGetMidX(f) - btn / 2, CGRectGetMaxY(f) - btn, btn, btn);
+  _y.frame = CGRectMake(f.origin.x, CGRectGetMidY(f) - btn / 2, btn, btn);
+  _a.frame = CGRectMake(CGRectGetMaxX(f) - btn, CGRectGetMidY(f) - btn / 2, btn, btn);
+
+  CGSize shoulder = CGSizeMake(60 * u, 22 * u), small = CGSizeMake(52 * u, 22 * u);
+  _l.frame = (CGRect){ { left + 14 * u, top + 14 * u }, shoulder };
+  _r.frame = (CGRect){ { right - 14 * u - shoulder.width, top + 14 * u }, shoulder };
+  _select.frame = (CGRect){ { left + 18 * u, CGRectGetMaxY(_l.frame) + 10 * u }, small };
+  _start.frame = (CGRect){ { right - 18 * u - small.width, CGRectGetMaxY(_r.frame) + 10 * u }, small };
+
+  CGFloat c = 30 * u;
+  _menuButton.frame = CGRectMake(size.width / 2 - c / 2, top + 6 * u, c, c);
+}
+
+@end
+
+#pragma mark - Attaching to the game window
+
+@implementation RetrodexGamepad
+
+static NSTimer *sTimer;
+static __weak RetrodexGamepadView *sView;
+static __weak UIWindow *sAppWindow;
+
++ (UIView *)gameRootView
+{
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class])
+      continue;
+    for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+      if ([NSStringFromClass(w.class) isEqualToString:@"SDL_uikitwindow"])
+        return w.rootViewController.view;
+    }
+  }
+  return nil;
+}
+
+// SDL creates its window once the game starts, and may replace its view: keep
+// the gamepad on top of whatever SDL shows.
++ (void)tick
+{
+  UIView *root = [self gameRootView];
+  if (!root)
+    return;
+  // The game window must stay the key window: when another window takes it
+  // (e.g. after rotating an iPad) SDL tells the game it lost focus, and the
+  // game stops reading the keys the gamepad sends.
+  UIWindow *gameWindow = root.window;
+  if (sAppWindow && !getenv("RETRODEX_TEST_NO_KEY") && gameWindow.isHidden == NO && !gameWindow.isKeyWindow && !gameWindow.rootViewController.presentedViewController)
+    [gameWindow makeKeyWindow];
+  UIWindow *app = sAppWindow;
+  if (app && !app.hidden && gameWindow.isKeyWindow && !getenv("RETRODEX_TEST_NO_HIDE"))
+    app.hidden = YES;
+  // An iPad does not turn the screen by itself when the window on top only
+  // allows landscape (an iPhone does): ask for it.
+  if (@available(iOS 16.0, *)) {
+    UIWindowScene *scene = gameWindow.windowScene;
+    static CFTimeInterval lastAsk;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (scene && UIInterfaceOrientationIsPortrait(scene.interfaceOrientation) && gameWindow.isKeyWindow && now - lastAsk > 1.5) {
+      lastAsk = now;
+      [gameWindow.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+      UIWindowSceneGeometryPreferencesIOS *prefs =
+        [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];
+      [scene requestGeometryUpdateWithPreferences:prefs errorHandler:^(NSError *error) {
+        NSLog(@"[Retrodex] landscape request failed: %@", error);
+      }];
+    }
+  }
+
+#if TARGET_OS_SIMULATOR
+  // Compatibility check: RETRODEX_TEST_PRESS_A = seconds during which A is
+  // pressed every 2 s from the game's start (answers first-launch prompts
+  // such as the language choice, through the same keys as the pad).
+  if (const char *pressFor = getenv("RETRODEX_TEST_PRESS_A")) {
+    static CFTimeInterval gameStart;
+    static NSUInteger ticks;
+    CFTimeInterval t = CACurrentMediaTime();
+    if (!gameStart) gameStart = t;
+    if (t - gameStart < atof(pressFor)) {
+      ticks++;
+      if (ticks % 8 == 0) SDL_SendKeyboardKey(1, kScanC);
+      else if (ticks % 8 == 1) SDL_SendKeyboardKey(0, kScanC);
+    }
+  }
+#endif
+
+  // With a controller connected the on-screen pad goes away, and the game
+  // gets the whole screen back.
+  BOOL controller = GCController.controllers.count > 0;
+  CGFloat scale = (controller || getenv("RETRODEX_TEST_NO_SCALE")) ? 1 : RetrodexGameScale(gameWindow.bounds.size);
+  CGAffineTransform want = CGAffineTransformMakeScale(scale, scale);
+  if (!CGAffineTransformEqualToTransform(root.transform, want))
+    root.transform = want;
+
+  // The pad lives in the game window, above SDL's view (which may be scaled).
+  RetrodexGamepadView *view = sView;
+  if (view && view.superview == gameWindow) {
+    if (gameWindow.subviews.lastObject != view)
+      [gameWindow bringSubviewToFront:view];
+    view.hidden = controller;
+    return;
+  }
+  [view removeFromSuperview];
+  view = [RetrodexGamepadView new];
+  view.frame = gameWindow.bounds;
+  view.hidden = controller;
+  [gameWindow addSubview:view];
+  sView = view;
+}
+
++ (void)startHidingAppWindow:(UIWindow *)appWindow
+{
+  [self start];
+  sAppWindow = appWindow;
+}
+
++ (void)start
+{
+  [self stop];
+  sTimer = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) { [RetrodexGamepad tick]; }];
+  [NSRunLoop.mainRunLoop addTimer:sTimer forMode:NSRunLoopCommonModes];
+}
+
++ (void)stop
+{
+  [sTimer invalidate];
+  sTimer = nil;
+  [sView removeFromSuperview];
+  sView = nil;
+  sAppWindow.hidden = NO;
+  sAppWindow = nil;
+}
+
+@end

@@ -1,0 +1,428 @@
+import ExpoModulesCore
+import UIKit
+
+// iOS side of the engine module (see the Android RetrodexEngineModule.kt for
+// the full feature set). First step of the iPhone port: list the games, start
+// one with mkxp-z, and the preload script.
+public class RetrodexEngineModule: Module {
+  public func definition() -> ModuleDefinition {
+    Name("RetrodexEngine")
+
+    Events("onExtractProgress")
+
+    OnCreate {
+      RetrodexPaths.prepare()
+      RetrodexInGameMenu.observe()
+      // Automatic tests on the simulator: start a game without touching the
+      // screen (xcrun simctl launch with SIMCTL_CHILD_RETRODEX_AUTOPLAY).
+      // RETRODEX_AUTOPLAY_TIMES runs it again after it ends (tests going back
+      // to the Library and starting another game).
+      let env = ProcessInfo.processInfo.environment
+      // Tests the zip import the same way: RETRODEX_IMPORT_ZIP = a zip inside
+      // the app's container, imported before the autoplay.
+      // Off the main thread: big games take minutes to extract.
+      DispatchQueue.global(qos: .userInitiated).async {
+        // Several zips are separated by "|"; "game.zip+patch.zip" also applies a patch.
+        var imported: String?
+        for item in (env["RETRODEX_IMPORT_ZIP"] ?? "").split(separator: "|").map(String.init) where !item.isEmpty {
+          let parts = item.split(separator: "+").map(String.init)
+          do {
+            // The same steps as the Add screen: prepareZip, inspectZip, then import.
+            let gameUri = URL(fileURLWithPath: parts[0]).absoluteString
+            let gameName = (parts[0] as NSString).lastPathComponent
+            let gp = try RetrodexImport.prepareZip(uri: gameUri, want: "game") { _, _, _ in }
+            let gi = try RetrodexImport.inspectZip(uri: gameUri, name: gameName)
+            testLog("[retrodex] game zip: inner=\(String(describing: gp["inner"] ?? nil)) kind=\(gi["kind"] ?? "") files=\(gi["files"] ?? "")")
+            let path = try RetrodexImport.importZip(uri: gameUri, pickedName: gameName) { _, _, _ in }
+            RetrodexImport.release(gameUri)
+            testLog("[retrodex] import ok: \(path)")
+            imported = path
+            if parts.count > 1 {
+              let patchUri = URL(fileURLWithPath: parts[1]).absoluteString
+              let patchName = (parts[1] as NSString).lastPathComponent
+              let pp = try RetrodexImport.prepareZip(uri: patchUri, want: "patch") { _, _, _ in }
+              let pi = try RetrodexImport.inspectZip(uri: patchUri, name: patchName)
+              testLog("[retrodex] patch zip: inner=\(String(describing: pp["inner"] ?? nil)) kind=\(pi["kind"] ?? "") files=\(pi["files"] ?? "")")
+              let n = try RetrodexImport.applyPatch(uri: patchUri, pickedName: patchName, gamePath: path) { _, _, _ in }
+              RetrodexImport.release(patchUri)
+              testLog("[retrodex] patch ok: \(n) files")
+            }
+          } catch {
+            testLog("[retrodex] import failed: \(item): \(error)")
+          }
+        }
+        if let auto = env["RETRODEX_AUTOPLAY"], !auto.isEmpty {
+          // "@imported" = the game just imported above.
+          let game = auto == "@imported" ? (imported ?? "") : RetrodexPaths.resolveGame(auto)
+          DispatchQueue.main.async {
+            RetrodexEngineModule.autoplay(game, times: Int(env["RETRODEX_AUTOPLAY_TIMES"] ?? "") ?? 1)
+          }
+        }
+      }
+    }
+
+    Function("getGamesDirectory") { RetrodexPaths.games.path }
+
+    Function("isEngineInstalled") { true }
+
+    Function("engineTag") {
+      Bundle(for: RetrodexGameLauncher.self).object(forInfoDictionaryKey: "RetrodexEngineTag") as? String ?? "ios"
+    }
+
+    Function("listGames") { () -> [[String: String]] in
+      let fm = FileManager.default
+      let dirs = (try? fm.contentsOfDirectory(at: RetrodexPaths.games, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+      return dirs
+        .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        .sorted { $0.lastPathComponent.lowercased() < $1.lastPathComponent.lowercased() }
+        .compactMap { RetrodexImport.findGameFolder($0) }
+        .compactMap { dir -> [String: String]? in
+          let ini = dir.appendingPathComponent("Game.ini")
+          var game = [
+            "folder": dir.lastPathComponent,
+            "path": dir.path,
+            "title": RetrodexPaths.readTitle(ini) ?? dir.lastPathComponent,
+          ]
+          if let cover = RetrodexPaths.findCover(dir) { game["cover"] = cover }
+          for (k, v) in RetrodexArt.listFields(dir) { game[k] = v }
+          let meta = RetrodexImport.readMeta(dir)
+          for key in ["patchLanguage", "patchAuthor"] {
+            if let v = meta[key] as? String, !v.isEmpty { game[key] = v }
+          }
+          return game
+        }
+    }
+
+    // Preload script shipped inside the JS bundle (updatable with EAS Update),
+    // preferred over the copy inside the app.
+    Function("setPreload") { (source: String) in
+      let out = RetrodexPaths.support.appendingPathComponent(RetrodexPaths.preloadOtaName)
+      if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        try? FileManager.default.removeItem(at: out)
+        return
+      }
+      // The first line says the app's language ($RETRODEX_LANG = 'it'): the
+      // in-game menu uses it too.
+      if let m = source.range(of: #"^\$RETRODEX_LANG = '([a-z]{2,3})'"#, options: .regularExpression) {
+        let lang = source[m].split(separator: "'")[1]
+        RetrodexGameLauncher.setEngineEnv("RETRODEX_LANG", value: String(lang))
+      }
+      let data = Data(source.utf8)
+      if let old = try? Data(contentsOf: out), old == data { return }
+      try data.write(to: out, options: .atomic)
+    }
+
+    // MARK: Error reports (sent by src/lib/error-report.ts, like on Android)
+
+    Function("listErrorReports") { () -> [[String: String]] in
+      RetrodexReports.list()
+    }
+
+    Function("deleteErrorReport") { (id: String) in
+      RetrodexReports.delete(id)
+    }
+
+    Function("saveErrorReport") { (json: String) in
+      RetrodexReports.save(json)
+    }
+
+    Function("launchGame") { (path: String) in
+      try RetrodexEngineModule.startGame(path: path)
+    }
+
+    // MARK: Importing games and patches from a zip (see RetrodexImport.swift)
+
+    AsyncFunction("pickZip") { (promise: Promise) in
+      RetrodexZipPicker.present(from: self.appContext?.utilities?.currentViewController(), promise: promise)
+    }.runOnQueue(.main)
+
+    AsyncFunction("prepareZip") { (uri: String, size: Double, want: String) -> [String: Any?] in
+      try RetrodexImport.prepareZip(uri: uri, want: want) { done, total, phase in
+        self.sendEvent("onExtractProgress", ["path": uri, "phase": phase, "done": Double(done), "total": Double(total)])
+      }
+    }
+
+    Function("releaseZip") { (uri: String) in
+      RetrodexImport.release(uri)
+    }
+
+    AsyncFunction("inspectZip") { (uri: String, name: String) -> [String: Any?] in
+      try RetrodexImport.inspectZip(uri: uri, name: name)
+    }
+
+    AsyncFunction("importZip") { (uri: String, name: String, size: Double) -> String in
+      try RetrodexImport.importZip(uri: uri, pickedName: name) { done, total, files in
+        self.sendEvent("onExtractProgress", ["path": uri, "done": Double(done), "total": Double(total), "files": files])
+      }
+    }
+
+    AsyncFunction("applyPatch") { (uri: String, name: String, size: Double, gamePath: String) -> Int in
+      try RetrodexImport.applyPatch(uri: uri, pickedName: name, gamePath: gamePath) { done, total, files in
+        self.sendEvent("onExtractProgress", ["path": uri, "done": Double(done), "total": Double(total), "files": files])
+      }
+    }
+
+    AsyncFunction("deleteGame") { (path: String) in
+      try RetrodexImport.deleteGame(path: path)
+    }
+
+    // MARK: Cover art (see RetrodexArt.swift)
+
+    Function("canManageArt") { true }
+
+    AsyncFunction("downloadArt") { (gamePath: String, kind: String, url: String, credit: String?) async throws -> String? in
+      try await RetrodexArt.download(gamePath: gamePath, kind: kind, url: url, credit: credit)
+    }
+
+    AsyncFunction("pickCover") { (gamePath: String, promise: Promise) in
+      RetrodexCoverPicker.present(gamePath: gamePath, from: self.appContext?.utilities?.currentViewController(), promise: promise)
+    }.runOnQueue(.main)
+
+    AsyncFunction("clearArt") { (gamePath: String, kind: String) in
+      RetrodexArt.clear(gamePath: gamePath, kind: kind)
+    }
+
+    // MARK: Saves (see RetrodexSaves.swift)
+
+    Function("canManageSaves") { true }
+
+    AsyncFunction("exportSaves") { (gamePath: String, promise: Promise) in
+      RetrodexSavesPicker.present(export: true, gamePath: gamePath, from: self.appContext?.utilities?.currentViewController(), promise: promise)
+    }.runOnQueue(.main)
+
+    AsyncFunction("importSaves") { (gamePath: String, promise: Promise) in
+      RetrodexSavesPicker.present(export: false, gamePath: gamePath, from: self.appContext?.utilities?.currentViewController(), promise: promise)
+    }.runOnQueue(.main)
+
+    AsyncFunction("setPatchInfo") { (gamePath: String, patchName: String, language: String?, author: String?) in
+      let game = URL(fileURLWithPath: gamePath)
+      guard FileManager.default.fileExists(atPath: game.appendingPathComponent("Game.ini").path) else {
+        throw Exception(name: "ERR_NO_GAME", description: "Game.ini not found in \(gamePath)", code: "ERR_NO_GAME")
+      }
+      RetrodexImport.writeMeta(game) { meta in
+        meta["patchName"] = patchName
+        meta["patchLanguage"] = (language?.isEmpty ?? true) ? nil : language
+        meta["patchAuthor"] = (author?.isEmpty ?? true) ? nil : author
+      }
+    }
+  }
+
+  static func autoplay(_ path: String, times: Int) {
+    guard times > 0 else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+      NSLog("[Retrodex] autoplay %@ (%d left)", path, times)
+      try? startGame(path: path) { autoplay(path, times: times - 1) }
+    }
+  }
+
+  static func startGame(path: String, ended: (() -> Void)? = nil) throws {
+    let dir = URL(fileURLWithPath: path)
+    guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("Game.ini").path) else {
+      throw Exception(name: "ERR_NO_GAME", description: "Game.ini not found in \(path)", code: "ERR_NO_GAME")
+    }
+    // Games imported by older builds still have decomposed file names (see
+    // RetrodexImport.composeNames): fixed once, before the first start.
+    if RetrodexImport.readMeta(dir)["namesComposed"] == nil {
+      RetrodexImport.composeNames(dir)
+      RetrodexImport.writeMeta(dir) { $0["namesComposed"] = true }
+    }
+    RetrodexPaths.installEngineFiles()
+    let saves = RetrodexPaths.saveDir(for: dir)
+    RetrodexInGameMenu.gamePath = dir.path
+    RetrodexGameLauncher.setEngineEnv("RETRODEX_SAVE_DIR", value: saves.path)
+    RetrodexAppDelegateSubscriber.gameRunning = true
+    let started = RetrodexGameLauncher.launchGame(atPath: dir.path) { _ in
+      RetrodexAppDelegateSubscriber.gameRunning = false
+      ended?()
+    }
+    if !started {
+      RetrodexAppDelegateSubscriber.gameRunning = RetrodexGameLauncher.isRunning
+      throw Exception(name: "ERR_GAME_RUNNING", description: "A game is already running", code: "ERR_GAME_RUNNING")
+    }
+  }
+}
+
+/// Folders used by the engine, inside the app's own container.
+enum RetrodexPaths {
+  static let preloadOtaName = "win32_wrap.ota.rb"
+
+  /// Library/Application Support/retrodex (not visible in the Files app).
+  static var support: URL {
+    let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return base.appendingPathComponent("retrodex", isDirectory: true)
+  }
+
+  static var games: URL { support.appendingPathComponent("games", isDirectory: true) }
+
+  static func prepare() {
+    for dir in [support, games] {
+      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+  }
+
+  /// A game folder given as an absolute path or as a folder name in games/.
+  static func resolveGame(_ name: String) -> String {
+    let dir = name.hasPrefix("/") ? URL(fileURLWithPath: name) : games.appendingPathComponent(name)
+    return (RetrodexImport.findGameFolder(dir) ?? dir).path
+  }
+
+  static func saveDir(for game: URL) -> URL {
+    let dir = support.appendingPathComponent("saves", isDirectory: true)
+      .appendingPathComponent(game.lastPathComponent, isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  /// Copies the preload script and rbconfig.rb from the app bundle and tells
+  /// the engine where they are (RETRODEX_PRELOAD, RETRODEX_RUBYLIB).
+  static func installEngineFiles() {
+    prepare()
+    let fm = FileManager.default
+    let assets = Bundle(for: RetrodexGameLauncher.self).url(forResource: "RetrodexEngineAssets", withExtension: "bundle")
+      .flatMap { Bundle(url: $0) }
+
+    let ota = support.appendingPathComponent(preloadOtaName)
+    #if targetEnvironment(simulator)
+    // Compatibility check on the simulator (.github/workflows/ios-games.yml):
+    // a preload with the check tools, given by the test with
+    // SIMCTL_CHILD_RETRODEX_TEST_PRELOAD. The app's own preload stays as it is.
+    if let test = ProcessInfo.processInfo.environment["RETRODEX_TEST_PRELOAD"], fm.fileExists(atPath: test) {
+      RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: test)
+    } else if let size = (try? fm.attributesOfItem(atPath: ota.path))?[.size] as? NSNumber, size.intValue > 0 {
+      RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: ota.path)
+    } else if let src = assets?.url(forResource: "win32_wrap", withExtension: "rb") {
+      let out = support.appendingPathComponent("win32_wrap.rb")
+      try? fm.removeItem(at: out)
+      if (try? fm.copyItem(at: src, to: out)) != nil {
+        RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: out.path)
+      }
+    }
+    #else
+    if let size = (try? fm.attributesOfItem(atPath: ota.path))?[.size] as? NSNumber, size.intValue > 0 {
+      RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: ota.path)
+    } else if let src = assets?.url(forResource: "win32_wrap", withExtension: "rb") {
+      let out = support.appendingPathComponent("win32_wrap.rb")
+      try? fm.removeItem(at: out)
+      if (try? fm.copyItem(at: src, to: out)) != nil {
+        RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: out.path)
+      }
+    }
+    #endif
+
+    if let src = assets?.url(forResource: "rbconfig", withExtension: "rb") {
+      let dir = support.appendingPathComponent("ruby", isDirectory: true)
+      try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      let out = dir.appendingPathComponent("rbconfig.rb")
+      try? fm.removeItem(at: out)
+      if (try? fm.copyItem(at: src, to: out)) != nil {
+        RetrodexGameLauncher.setEngineEnv("RETRODEX_RUBYLIB", value: dir.path)
+      }
+    }
+  }
+
+  /// Title= from Game.ini (UTF-8, or the Windows code page of old games).
+  static func readTitle(_ ini: URL) -> String? {
+    guard let data = try? Data(contentsOf: ini) else { return nil }
+    let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252) ?? ""
+    for line in text.components(separatedBy: .newlines) {
+      let parts = line.split(separator: "=", maxSplits: 1)
+      if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "title" {
+        let title = parts[1].trimmingCharacters(in: .whitespaces)
+        return title.isEmpty ? nil : title
+      }
+    }
+    return nil
+  }
+
+  /// Title-screen image (Graphics/Titles), as on Android.
+  static func findCover(_ game: URL) -> String? {
+    let fm = FileManager.default
+    func child(_ dir: URL, _ name: String) -> URL? {
+      ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+        .first { $0.lastPathComponent.lowercased() == name }
+    }
+    guard let graphics = child(game, "graphics"), let titles = child(graphics, "titles") else { return nil }
+    let images = ((try? fm.contentsOfDirectory(at: titles, includingPropertiesForKeys: [.fileSizeKey])) ?? [])
+      .filter { ["png", "jpg", "jpeg", "bmp"].contains($0.pathExtension.lowercased()) }
+    func size(_ u: URL) -> Int { (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+    func stem(_ u: URL) -> String { u.deletingPathExtension().lastPathComponent.lowercased() }
+    for a in ["poster", "cover", "keyart", "key_art", "artwork", "title"] {
+      if let hit = images.first(where: { stem($0) == a }) { return hit.path }
+    }
+    return (images.filter { stem($0).contains("title") }.max { size($0) < size($1) }
+      ?? images.max { size($0) < size($1) })?.path
+  }
+}
+
+/// "Import saves" / "Export saves" in the in-game menu (RetrodexGamepad.mm):
+/// the same pickers as the Library, shown over the game.
+enum RetrodexInGameMenu {
+  private static var observer: NSObjectProtocol?
+  static var gamePath: String?
+
+  static func observe() {
+    guard observer == nil else { return }
+    observer = NotificationCenter.default.addObserver(
+      forName: Notification.Name("RetrodexInGameMenu"), object: nil, queue: .main
+    ) { note in
+      guard let path = gamePath, let vc = note.object as? UIViewController else { return }
+      let export = (note.userInfo?["action"] as? String) == "export"
+      RetrodexSavesPicker.present(export: export, gamePath: path, from: vc, reply: .init(
+        resolve: { result in
+          let r = result as? [String: Any]
+          let n = ((r?["exported"] ?? r?["imported"]) as? [String])?.count
+          if let n { NSLog("[Retrodex] in-game saves %@: %d", export ? "export" : "import", n) }
+        },
+        reject: { code, message in NSLog("[Retrodex] in-game saves failed: %@ %@", code, message) }
+      ))
+    }
+  }
+}
+
+/// Error reports waiting to be sent: one JSON file each, newest 20 kept.
+enum RetrodexReports {
+  static var dir: URL { RetrodexPaths.support.appendingPathComponent("reports", isDirectory: true) }
+
+  static func save(_ json: String) {
+    guard var report = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return }
+    if report["occurred_at"] == nil {
+      report["occurred_at"] = ISO8601DateFormatter().string(from: Date())
+    }
+    // The exact model (e.g. "iPad13,18"): React Native only says "pad"/"phone".
+    var info = utsname()
+    uname(&info)
+    let machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    var extra = report["extra"] as? [String: Any] ?? [:]
+    extra["ios_model"] = machine
+    report["extra"] = extra
+    guard let data = try? JSONSerialization.data(withJSONObject: report) else { return }
+    let fm = FileManager.default
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    let id = "\(Int64(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(8))"
+    try? data.write(to: dir.appendingPathComponent(id + ".json"), options: .atomic)
+    let all = list()
+    for old in all.prefix(max(0, all.count - 20)) { delete(old["id"] ?? "") }
+  }
+
+  static func list() -> [[String: String]] {
+    let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+    return files.filter { $0.pathExtension == "json" }
+      .sorted { $0.lastPathComponent < $1.lastPathComponent }
+      .compactMap { f in
+        guard let json = try? String(contentsOf: f, encoding: .utf8) else { return nil }
+        return ["id": f.deletingPathExtension().lastPathComponent, "json": json]
+      }
+  }
+
+  static func delete(_ id: String) {
+    guard !id.isEmpty, !id.contains("/"), !id.contains("..") else { return }
+    try? FileManager.default.removeItem(at: dir.appendingPathComponent(id + ".json"))
+  }
+}
+
+/// Test output (simulator checks read the app's stdout): flushed at once.
+func testLog(_ text: String) {
+  print(text)
+  fflush(stdout)
+  NSLog("%@", text)
+}

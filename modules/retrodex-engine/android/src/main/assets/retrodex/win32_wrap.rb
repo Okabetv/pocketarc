@@ -2105,9 +2105,27 @@ module RetrodexReborn
 		true
 	end
 
+	# The update check at start needs Ruby's openssl, which the iPhone engine
+	# does not have: there the missing library (a LoadError, not caught by
+	# the game) closed Reborn at once. Without openssl the check is skipped,
+	# as when the network is down.
+	UPDATER = [["Updater.initializeAvailableVersion", "Updater.initializeAvailableVersion if RetrodexReborn.network_check?"]]
+
+	def self.network_check?
+		return @network unless @network.nil?
+		@network = begin
+			require 'openssl'
+			true
+		rescue LoadError
+			RetrodexSource.log('Reborn: no openssl in this engine, update check off')
+			false
+		end
+	end
+
 	def self.run
 		return unless game?
 		Input.singleton_class.prepend(Buttons)
+		RetrodexSource.patch_file('Updater.rb', 'Reborn: update check only with openssl', UPDATER)
 		RetrodexSource.patch_file('Scene_Map.rb', 'Reborn: X/START menu, L quick save, R items', SCENE_MAP)
 		RetrodexSource.patch_file('Walk_Run.rb', 'Reborn: hold B to run', WALK_RUN)
 		RetrodexSource.patch_file('TextEntry.rb', 'Reborn: A confirms typed text', TEXT_ENTRY)
