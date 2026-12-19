@@ -81,7 +81,8 @@ jobs:
           COMMON=(-G Ninja -DCMAKE_BUILD_TYPE=Release
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=${{ matrix.sdk }}
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MIN
-            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO)
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
           mkdir -p out
           case "${{ matrix.lib }}" in
             mgba)
