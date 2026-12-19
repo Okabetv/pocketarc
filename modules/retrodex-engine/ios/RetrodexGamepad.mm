@@ -1,4 +1,5 @@
 #import "RetrodexGamepad.h"
+#import <GameController/GameController.h>
 #include <math.h>
 #include <stdlib.h>
 
@@ -47,6 +48,28 @@ static NSString *MenuText(NSString *key)
   NSString *lang = env ? @(env) : @"en";
   NSDictionary *t = table[lang] ?: table[@"en"];
   return t[key] ?: key;
+}
+
+// Android sizes are in "sdp" (screen-scaled dp): 1 sdp = shortest side / 300.
+// Capped, so the buttons on an iPad are not twice as big as on a phone.
+static CGFloat RetrodexPadUnit(CGSize size)
+{
+  return MIN(MIN(size.width, size.height) / 300.0, 1.5);
+}
+
+// On a phone (wide screen) the game leaves room at the sides for the pad. An
+// iPad is almost 4:3 like the games, so the game would fill it and sit under
+// the buttons: shrink it so the pad has its own bands at the sides, as on a
+// phone. 1 = no change.
+static CGFloat RetrodexGameScale(CGSize size)
+{
+  CGFloat w = MAX(size.width, size.height), h = MIN(size.width, size.height);
+  if (w / h > 1.7)
+    return 1;
+  CGFloat u = RetrodexPadUnit(size);
+  CGFloat side = 160 * u;              // d-pad / face buttons and their margins
+  CGFloat game = MIN(w, h * 4.0 / 3.0); // width of a 4:3 game fitted to the screen
+  return MAX(0.5, MIN(1, (w - 2 * side) / game));
 }
 
 #pragma mark - Button
@@ -372,8 +395,7 @@ static NSString *MenuText(NSString *key)
 {
   [super layoutSubviews];
   CGSize size = self.bounds.size;
-  // Android sizes are in "sdp" (screen-scaled dp): 1 sdp = shortest side / 300.
-  CGFloat u = MIN(size.width, size.height) / 300.0;
+  CGFloat u = RetrodexPadUnit(size);
   UIEdgeInsets safe = self.safeAreaInsets;
   CGFloat left = safe.left, right = size.width - safe.right, top = safe.top, bottom = size.height - safe.bottom;
 
@@ -436,16 +458,27 @@ static __weak UIWindow *sAppWindow;
   UIWindow *app = sAppWindow;
   if (app && !app.hidden && gameWindow.isKeyWindow)
     app.hidden = YES;
+  // With a controller connected the on-screen pad goes away, and the game
+  // gets the whole screen back.
+  BOOL controller = GCController.controllers.count > 0;
+  CGFloat scale = controller ? 1 : RetrodexGameScale(gameWindow.bounds.size);
+  CGAffineTransform want = CGAffineTransformMakeScale(scale, scale);
+  if (!CGAffineTransformEqualToTransform(root.transform, want))
+    root.transform = want;
+
+  // The pad lives in the game window, above SDL's view (which may be scaled).
   RetrodexGamepadView *view = sView;
-  if (view && view.superview == root) {
-    if (root.subviews.lastObject != view)
-      [root bringSubviewToFront:view];
+  if (view && view.superview == gameWindow) {
+    if (gameWindow.subviews.lastObject != view)
+      [gameWindow bringSubviewToFront:view];
+    view.hidden = controller;
     return;
   }
   [view removeFromSuperview];
   view = [RetrodexGamepadView new];
-  view.frame = root.bounds;
-  [root addSubview:view];
+  view.frame = gameWindow.bounds;
+  view.hidden = controller;
+  [gameWindow addSubview:view];
   sView = view;
 }
 
