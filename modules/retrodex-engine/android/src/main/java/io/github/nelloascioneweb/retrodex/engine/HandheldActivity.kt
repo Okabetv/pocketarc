@@ -202,10 +202,15 @@ class HandheldActivity : Activity() {
     )
   }
 
-  private fun currentMode(): Mode = when {
-    system != "nds" -> Mode.GBA
-    resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT -> Mode.DS_PORTRAIT
-    else -> Mode.DS_LANDSCAPE
+  private fun currentMode(): Mode {
+    if (system != "nds") return Mode.GBA
+    // The real size of the game view decides, once it is laid out: during a
+    // rotation the configuration and the view size can briefly disagree.
+    val w = if (::root.isInitialized) root.width else 0
+    val h = if (::root.isInitialized) root.height else 0
+    val portrait = if (w > 0 && h > 0) h >= w else
+      resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    return if (portrait) Mode.DS_PORTRAIT else Mode.DS_LANDSCAPE
   }
 
   private fun dsLayout(): String = when (currentMode()) {
