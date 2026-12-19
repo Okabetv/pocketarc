@@ -14,3 +14,7 @@
 # (zstd, brotli, asm, OSGi...): only the zip and xz parts are used.
 -dontwarn org.apache.commons.compress.**
 -dontwarn org.tukaani.xz.**
+# ExtraFieldUtils creates the zip extra fields by reflection (Class ->
+# no-argument constructor) in its static initializer: without their
+# constructors every zip fails with ExceptionInInitializerError.
+-keep class * implements org.apache.commons.compress.archivers.zip.ZipExtraField { <init>(); }
