@@ -79,6 +79,8 @@ module QA
 		r
 	end
 	def self.modern?; defined?(GameData) ? true : false; end
+	# Reborn and games on its framework (Desolation): symbols, $cache.
+	def self.reb?; CFG[:game] == 'reborn' || (!modern? && !defined?(PBSpecies) && defined?($cache) && $cache.respond_to?(:pkmn)) ? true : false; end
 	def self.trainer; ($player if defined?($player)) || $Trainer; end
 	def self.make(sp, lv)
 		return Pokemon.new(sp, lv) if modern?
@@ -90,7 +92,7 @@ module QA
 		[[:MEWTWO, :PSYCHIC], [:GYARADOS, :SURF], [:CHARIZARD, :FLAMETHROWER]].rotate(@rot).each do |s, m|
 			x = make(s, 100); trainer.party << x
 			begin
-				mv = defined?(Pokemon::Move) ? Pokemon::Move.new(m) : PBMove.new(CFG[:game] == 'reborn' ? m : PBMoves.const_get(m))
+				mv = defined?(Pokemon::Move) ? Pokemon::Move.new(m) : PBMove.new(QA.reb? ? m : PBMoves.const_get(m))
 				x.moves[0] = mv
 			rescue Exception => e
 				log('play', "mossa #{m} #{err(e)}")
@@ -98,13 +100,13 @@ module QA
 		end
 		trainer.party.each { |x| x.calc_stats rescue x.calcStats rescue nil }
 	end
-	def self.sp(s); (modern? || CFG[:game] == 'reborn') ? s : PBSpecies.const_get(s); end
+	def self.sp(s); (modern? || QA.reb?) ? s : PBSpecies.const_get(s); end
 	def self.trainers
 		out = []
 		if modern?
 			GameData::Trainer::DATA.each_value { |t| out << [t.trainer_type, (t.real_name rescue t.name), (t.version rescue 0)] }
 			out.uniq
-		elsif CFG[:game] == 'reborn'
+		elsif QA.reb?
 			$cache.trainers.each { |ty, h| h.each { |nm, arr| arr.each { |a| out << [ty, nm, a[0]] } } }
 			out
 		else
@@ -142,10 +144,10 @@ module QA
 		Graphics.define_singleton_method(:frame_rate=) { |v| base = v }
 		$qa_tour = true
 		t = trainer
-		%i[has_pokedex= has_pokegear= has_running_shoes= pokedex= pokegear=].each { |m| (t.send(m, true) if t.respond_to?(m) && !(m == :pokedex= && (modern? || CFG[:game] == 'reborn'))) rescue nil }
+		%i[has_pokedex= has_pokegear= has_running_shoes= pokedex= pokegear=].each { |m| (t.send(m, true) if t.respond_to?(m) && !(m == :pokedex= && (modern? || QA.reb?))) rescue nil }
 		(t.pokedex.unlock(-1); t.pokedex.unlock(0)) rescue nil
 		tour_map(CFG[:bmap] || ((load_data('Data/System.rxdata').start_map_id rescue nil) || 5))
-		%i[POTION POKEBALL RARECANDY TOWNMAP BICYCLE ORANBERRY TM01 MASTERBALL].each { |i| ($bag ? $bag.add(i, 5) : $PokemonBag.pbStoreItem((modern? || CFG[:game] == 'reborn') ? i : PBItems.const_get(i), 5)) rescue log('play', "item #{i}: #{$!.class}") }
+		%i[POTION POKEBALL RARECANDY TOWNMAP BICYCLE ORANBERRY TM01 MASTERBALL].each { |i| ($bag ? $bag.add(i, 5) : $PokemonBag.pbStoreItem((modern? || QA.reb?) ? i : PBItems.const_get(i), 5)) rescue log('play', "item #{i}: #{$!.class}") }
 		party; ($PokemonSystem.battlestyle = 1) rescue nil
 		only = CFG[:play]
 		run = lambda { |n| !only || only.include?(n) }
@@ -160,12 +162,12 @@ module QA
 			(0..(CFG[:mn] || 8)).each { |i| drive("menu_#{i}", '..' + d * i + '.*C....*' + 'D.*C..*D.*RR.*BB.*BBBBBB', 1500, step: 8) { $scene.call_menu; :chiuso } }
 		end
 		if run[:misc]
-			drive('mart', '..CC..CC..*D.*D.*C..*CC..*BBBBBBBBBBBB', 1500, step: 8) { pbPokemonMart((modern? || CFG[:game] == 'reborn') ? %i[POTION POKEBALL ANTIDOTE] : [PBItems::POTION, PBItems::POKEBALL]) }
+			drive('mart', '..CC..CC..*D.*D.*C..*CC..*BBBBBBBBBBBB', 1500, step: 8) { pbPokemonMart((modern? || QA.reb?) ? %i[POTION POKEBALL ANTIDOTE] : [PBItems::POTION, PBItems::POKEBALL]) }
 			drive('map', '...*RRDD.*BBBB', 900, step: 8) { pbShowMap }
 			drive('pc', '..CC..CC..*CC..*C..*R.*D.*C.*BBBBBBBBBBBBBBB', 2500, step: 8) { pbPokeCenterPC }
 			drive('name', '..*CCC.*RRC.*', 600, step: 8) { pbEnterPlayerName('Nome?', 0, 7) }
 			drive('egg', 'CC..', 2500, loop: true, every: 60, step: 8) { pbHatchAnimation(trainer.party[0]) }
-			drive('evo', 'CC..', 3000, loop: true, every: 60, step: 8) { e = defined?(PokemonEvolutionScene) ? PokemonEvolutionScene.new : PokemonEvolution_Scene.new; x = make(:MAGIKARP, 50); e.pbStartScreen(x, CFG[:game] == 'reborn' ? { species: :GYARADOS, form: 0 } : sp(:GYARADOS)); e.pbEvolution; e.pbEndScreen }
+			drive('evo', 'CC..', 3000, loop: true, every: 60, step: 8) { e = defined?(PokemonEvolutionScene) ? PokemonEvolutionScene.new : PokemonEvolution_Scene.new; x = make(:MAGIKARP, 50); e.pbStartScreen(x, QA.reb? ? { species: :GYARADOS, form: 0 } : sp(:GYARADOS)); e.pbEvolution; e.pbEndScreen }
 		end
 	end
 
@@ -200,7 +202,7 @@ module QA
 			end
 			GameData::Item.each { |i| chk('item', i.id) { f = GameData::Item.icon_filename(i.id); f && AnimatedBitmap.new(f) } }
 			GameData::TrainerType.each { |i| chk('ttype', i.id) { f = GameData::TrainerType.front_sprite_filename(i.id); f && AnimatedBitmap.new(f) } }
-		elsif CFG[:game] == 'reborn'
+		elsif QA.reb?
 			$cache.pkmn.keys.each do |s|
 				n += 1; log('cur', "specie #{n}") if n % 50 == 0; Graphics.qa_update if n % 20 == 0
 				x = make(s, 20) rescue (log('data', "pkmn\t#{s}\t#{err($!)}"); next)
