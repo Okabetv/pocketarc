@@ -93,12 +93,25 @@ enum RetrodexSaves {
 /// and import (the user picks save files).
 final class RetrodexSavesPicker: NSObject, UIDocumentPickerDelegate {
   static var current: RetrodexSavesPicker?
-  private let promise: Promise
+  /// Where the result goes: a JS promise, or the in-game menu.
+  struct Reply {
+    let resolve: (Any?) -> Void
+    let reject: (String, String) -> Void
+    init(_ promise: Promise) {
+      resolve = { promise.resolve($0) }
+      reject = { promise.reject($0, $1) }
+    }
+    init(resolve: @escaping (Any?) -> Void, reject: @escaping (String, String) -> Void) {
+      self.resolve = resolve
+      self.reject = reject
+    }
+  }
+  private let promise: Reply
   private let game: URL
   private let exporting: [String]?
   private let tempDir: URL?
 
-  private init(promise: Promise, game: URL, exporting: [String]?, tempDir: URL?) {
+  private init(promise: Reply, game: URL, exporting: [String]?, tempDir: URL?) {
     self.promise = promise
     self.game = game
     self.exporting = exporting
@@ -106,6 +119,10 @@ final class RetrodexSavesPicker: NSObject, UIDocumentPickerDelegate {
   }
 
   static func present(export: Bool, gamePath: String, from vc: UIViewController?, promise: Promise) {
+    present(export: export, gamePath: gamePath, from: vc, reply: Reply(promise))
+  }
+
+  static func present(export: Bool, gamePath: String, from vc: UIViewController?, reply promise: Reply) {
     guard let vc else {
       promise.reject("ERR_NO_SCREEN", "No screen to show the file picker")
       return

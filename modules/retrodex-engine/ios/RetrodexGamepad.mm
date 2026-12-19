@@ -1,5 +1,6 @@
 #import "RetrodexGamepad.h"
 #include <math.h>
+#include <stdlib.h>
 
 // On-screen gamepad shown over the game on iPhone: the same Nintendo-style
 // layout and keys as the Android one (android/.../gamepad_layout.xml and
@@ -21,6 +22,32 @@ enum {
 };
 
 static const CGFloat kOpacity = 0.45;
+
+NSString *const RetrodexInGameMenuNotification = @"RetrodexInGameMenu";
+
+// Texts of the in-game menu, in the app's language (RETRODEX_LANG, set from
+// the preload): the same words as the Android side menu (values-*/strings.xml).
+static NSString *MenuText(NSString *key)
+{
+  static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *table;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    table = @{
+      @"it": @{ @"title": @"Menu", @"library": @"Torna alla libreria", @"import": @"Importa salvataggi",
+                @"export": @"Esporta salvataggi", @"close": @"Chiudi" },
+      @"en": @{ @"title": @"Menu", @"library": @"Back to library", @"import": @"Import saves",
+                @"export": @"Export saves", @"close": @"Close" },
+      @"es": @{ @"title": @"Menú", @"library": @"Volver a la biblioteca", @"import": @"Importar partidas",
+                @"export": @"Exportar partidas", @"close": @"Cerrar" },
+      @"fr": @{ @"title": @"Menu", @"library": @"Retour à la bibliothèque", @"import": @"Importer les sauvegardes",
+                @"export": @"Exporter les sauvegardes", @"close": @"Fermer" },
+    };
+  });
+  const char *env = getenv("RETRODEX_LANG");
+  NSString *lang = env ? @(env) : @"en";
+  NSDictionary *t = table[lang] ?: table[@"en"];
+  return t[key] ?: key;
+}
 
 #pragma mark - Button
 
@@ -187,7 +214,9 @@ static const CGFloat kOpacity = 0.45;
 @implementation RetrodexGamepadView {
   RetrodexPadDPad *_dpad;
   RetrodexPadButton *_a, *_b, *_x, *_y, *_l, *_r, *_start, *_select;
-  UIButton *_close;
+  UIButton *_menuButton;
+  UIView *_scrim;
+  UIView *_panel;
 }
 
 - (instancetype)init
@@ -209,25 +238,128 @@ static const CGFloat kOpacity = 0.45;
       v.alpha = kOpacity;
       [self addSubview:v];
     }
-    // Leaves the game (like closing it from the Android side menu): a long
-    // press, so it can't happen by mistake.
-    _close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
-    _close.tintColor = UIColor.whiteColor;
-    _close.alpha = kOpacity;
-    UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(quit:)];
-    hold.minimumPressDuration = 0.8;
-    [_close addGestureRecognizer:hold];
-    [self addSubview:_close];
+    // Opens the in-game menu (like the Android side menu): back to the
+    // library and the saves.
+    _menuButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_menuButton setImage:[UIImage systemImageNamed:@"line.3.horizontal.circle.fill"] forState:UIControlStateNormal];
+    _menuButton.tintColor = UIColor.whiteColor;
+    _menuButton.alpha = kOpacity;
+    _menuButton.accessibilityLabel = MenuText(@"title");
+    [_menuButton addTarget:self action:@selector(openMenu) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:_menuButton];
   }
   return self;
 }
 
-- (void)quit:(UILongPressGestureRecognizer *)g
+- (UIButton *)menuItem:(NSString *)title action:(SEL)action
 {
-  if (g.state == UIGestureRecognizerStateBegan)
-    SDL_SendQuit();
+  UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+  [b setTitle:title forState:UIControlStateNormal];
+  [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+  b.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+  b.titleLabel.adjustsFontSizeToFitWidth = YES;
+  b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+  b.layer.cornerRadius = 10;
+  [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+  [b.heightAnchor constraintEqualToConstant:48].active = YES;
+  return b;
 }
+
+- (void)openMenu
+{
+  if (_scrim)
+    return;
+  // Lift every key the pad holds, so the hero doesn't keep walking.
+  for (UIView *v in self.subviews) {
+    if ([v isKindOfClass:RetrodexPadButton.class])
+      ((RetrodexPadButton *)v).pressed = NO;
+    else if ([v isKindOfClass:RetrodexPadDPad.class])
+      ((RetrodexPadDPad *)v).held = 0;
+  }
+
+  _scrim = [[UIView alloc] initWithFrame:self.bounds];
+  _scrim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  _scrim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
+  [_scrim addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closeMenu)]];
+  [self addSubview:_scrim];
+
+  UILabel *title = [UILabel new];
+  title.text = @"Retrodex";
+  title.textColor = UIColor.whiteColor;
+  title.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
+
+  UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
+    title,
+    [self menuItem:MenuText(@"library") action:@selector(backToLibrary)],
+    [self menuItem:MenuText(@"import") action:@selector(importSaves)],
+    [self menuItem:MenuText(@"export") action:@selector(exportSaves)],
+    [self menuItem:MenuText(@"close") action:@selector(closeMenu)],
+  ]];
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.spacing = 12;
+  stack.translatesAutoresizingMaskIntoConstraints = NO;
+
+  _panel = [UIView new];
+  _panel.backgroundColor = [UIColor colorWithRed:22 / 255.0 green:22 / 255.0 blue:22 / 255.0 alpha:1];
+  _panel.translatesAutoresizingMaskIntoConstraints = NO;
+  [_panel addSubview:stack];
+  [self addSubview:_panel];
+
+  UILayoutGuide *safe = self.safeAreaLayoutGuide;
+  [NSLayoutConstraint activateConstraints:@[
+    [_panel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+    [_panel.topAnchor constraintEqualToAnchor:self.topAnchor],
+    [_panel.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+    [_panel.trailingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:300],
+    [stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:20],
+    [stack.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor constant:-20],
+    [stack.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
+  ]];
+
+  // Slides in from the left, like on Android.
+  [self layoutIfNeeded];
+  _panel.transform = CGAffineTransformMakeTranslation(-_panel.bounds.size.width, 0);
+  _scrim.alpha = 0;
+  [UIView animateWithDuration:0.22 animations:^{
+    self->_panel.transform = CGAffineTransformIdentity;
+    self->_scrim.alpha = 1;
+  }];
+}
+
+- (void)closeMenu
+{
+  UIView *panel = _panel, *scrim = _scrim;
+  _panel = nil;
+  _scrim = nil;
+  [UIView animateWithDuration:0.2 animations:^{
+    panel.transform = CGAffineTransformMakeTranslation(-panel.bounds.size.width, 0);
+    scrim.alpha = 0;
+  } completion:^(BOOL finished) {
+    [panel removeFromSuperview];
+    [scrim removeFromSuperview];
+  }];
+}
+
+- (void)backToLibrary
+{
+  [self closeMenu];
+  SDL_SendQuit();
+}
+
+// The pickers live in Swift (RetrodexSaves.swift): ask the module for them.
+- (void)postMenuAction:(NSString *)action
+{
+  [self closeMenu];
+  UIViewController *vc = self.window.rootViewController;
+  while (vc.presentedViewController)
+    vc = vc.presentedViewController;
+  [NSNotificationCenter.defaultCenter postNotificationName:RetrodexInGameMenuNotification
+                                                    object:vc
+                                                  userInfo:@{ @"action": action }];
+}
+
+- (void)importSaves { [self postMenuAction:@"import"]; }
+- (void)exportSaves { [self postMenuAction:@"export"]; }
 
 // Touches outside the buttons go to the game (mkxp-z reads them as the mouse).
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
@@ -261,8 +393,8 @@ static const CGFloat kOpacity = 0.45;
   _select.frame = (CGRect){ { left + 18 * u, CGRectGetMaxY(_l.frame) + 10 * u }, small };
   _start.frame = (CGRect){ { right - 18 * u - small.width, CGRectGetMaxY(_r.frame) + 10 * u }, small };
 
-  CGFloat c = 26 * u;
-  _close.frame = CGRectMake(size.width / 2 - c / 2, top + 6 * u, c, c);
+  CGFloat c = 30 * u;
+  _menuButton.frame = CGRectMake(size.width / 2 - c / 2, top + 6 * u, c, c);
 }
 
 @end

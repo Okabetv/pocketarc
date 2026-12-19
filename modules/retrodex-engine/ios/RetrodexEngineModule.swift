@@ -12,6 +12,7 @@ public class RetrodexEngineModule: Module {
 
     OnCreate {
       RetrodexPaths.prepare()
+      RetrodexInGameMenu.observe()
       // Automatic tests on the simulator: start a game without touching the
       // screen (xcrun simctl launch with SIMCTL_CHILD_RETRODEX_AUTOPLAY).
       // RETRODEX_AUTOPLAY_TIMES runs it again after it ends (tests going back
@@ -71,6 +72,12 @@ public class RetrodexEngineModule: Module {
       if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         try? FileManager.default.removeItem(at: out)
         return
+      }
+      // The first line says the app's language ($RETRODEX_LANG = 'it'): the
+      // in-game menu uses it too.
+      if let m = source.range(of: #"^\$RETRODEX_LANG = '([a-z]{2,3})'"#, options: .regularExpression) {
+        let lang = source[m].split(separator: "'")[1]
+        RetrodexGameLauncher.setEngineEnv("RETRODEX_LANG", value: String(lang))
       }
       let data = Data(source.utf8)
       if let old = try? Data(contentsOf: out), old == data { return }
@@ -173,6 +180,7 @@ public class RetrodexEngineModule: Module {
     }
     RetrodexPaths.installEngineFiles()
     let saves = RetrodexPaths.saveDir(for: dir)
+    RetrodexInGameMenu.gamePath = dir.path
     RetrodexGameLauncher.setEngineEnv("RETRODEX_SAVE_DIR", value: saves.path)
     RetrodexAppDelegateSubscriber.gameRunning = true
     let started = RetrodexGameLauncher.launchGame(atPath: dir.path) { _ in
@@ -278,5 +286,30 @@ enum RetrodexPaths {
     }
     return (images.filter { stem($0).contains("title") }.max { size($0) < size($1) }
       ?? images.max { size($0) < size($1) })?.path
+  }
+}
+
+/// "Import saves" / "Export saves" in the in-game menu (RetrodexGamepad.mm):
+/// the same pickers as the Library, shown over the game.
+enum RetrodexInGameMenu {
+  private static var observer: NSObjectProtocol?
+  static var gamePath: String?
+
+  static func observe() {
+    guard observer == nil else { return }
+    observer = NotificationCenter.default.addObserver(
+      forName: Notification.Name("RetrodexInGameMenu"), object: nil, queue: .main
+    ) { note in
+      guard let path = gamePath, let vc = note.object as? UIViewController else { return }
+      let export = (note.userInfo?["action"] as? String) == "export"
+      RetrodexSavesPicker.present(export: export, gamePath: path, from: vc, reply: .init(
+        resolve: { result in
+          let r = result as? [String: Any]
+          let n = ((r?["exported"] ?? r?["imported"]) as? [String])?.count
+          if let n { NSLog("[Retrodex] in-game saves %@: %d", export ? "export" : "import", n) }
+        },
+        reject: { code, message in NSLog("[Retrodex] in-game saves failed: %@ %@", code, message) }
+      ))
+    }
   }
 }
