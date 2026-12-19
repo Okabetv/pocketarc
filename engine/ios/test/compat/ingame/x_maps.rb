@@ -38,7 +38,7 @@ module QA
 			$game_system = Game_System.new; $game_switches = Game_Switches.new
 			$game_variables = Game_Variables.new; $game_self_switches = Game_SelfSwitches.new
 			$game_screen = Game_Screen.new; $game_player = Game_Player.new
-			$ItemData = readItemList('Data/items.dat') unless reb
+			$ItemData = readItemList('Data/items.dat') unless reb || !Object.private_method_defined?(:readItemList)
 			$PokemonMap = PokemonMapMetadata.new; $PokemonGlobal = PokemonGlobalMetadata.new
 			$PokemonStorage = PokemonStorage.new; $PokemonEncounters = PokemonEncounters.new
 			$PokemonTemp.begunNewGame = true

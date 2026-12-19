@@ -1,6 +1,6 @@
 module QA
 	def self.media_files(dir, re)
-		Dir.glob(dir + '/**/*').select { |f| f =~ re && File.file?(f) }.sort
+		Dir.glob(dir + '/**/*').map { |f| f.dup.force_encoding('UTF-8') }.select { |f| f.valid_encoding? && f =~ re && File.file?(f) }.sort
 	end
 	def self.part_audio
 		bg = %w[BGM ME BGS].flat_map { |d| media_files("Audio/#{d}", /\.(ogg|mp3|wav|mid|midi|wma|flac|opus)\z/i) }

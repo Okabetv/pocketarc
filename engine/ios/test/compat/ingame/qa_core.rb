@@ -35,22 +35,30 @@ module QA
 		def update(*a)
 			r = qa_update(*a)
 			$qa_pre_frames = ($qa_pre_frames || 0) + 1
+			QA.pre_scene_keys
 			QA.hook
 			r
 		end
 	end
 	# Prompts shown before the first scene (language choice of Re:Union and
 	# Fire Ash): confirm the first choice, as a player pressing A would.
-	module PreScene
-		%i[trigger? repeat? press?].each do |m|
-			define_method(m) do |b, *r|
-				return super(b, *r) if $qa_started || !CFG[:scene] || $scene || ($qa_pre_frames || 0) < 120
-				c = (Input.const_get(:C) rescue nil); u = (Input.const_get(:USE) rescue nil)
-				[c, u, :C, :USE].compact.include?(b) ? ($qa_pre_frames % 20 == 0) : super(b, *r)
+	# Installed late with alias (not prepend): games alias Input methods in
+	# their own scripts, and alias + prepend loop forever.
+	def self.pre_scene_keys
+		return if @pre_keys || $qa_started || !CFG[:scene] || $scene || ($qa_pre_frames || 0) < 120
+		@pre_keys = true
+		class << Input
+			%i[trigger? repeat? press?].each do |m|
+				alias_method "qa_pre_#{m}", m
+				define_method(m) do |b, *r|
+					orig = send("qa_pre_#{m}", b, *r)
+					next orig if $qa_started || $scene
+					c = (Input.const_get(:C) rescue nil); u = (Input.const_get(:USE) rescue nil)
+					[c, u, :C, :USE].compact.include?(b) ? ($qa_pre_frames % 20 == 0) : orig
+				end
 			end
 		end
 	end
-	Input.singleton_class.prepend(PreScene)
 
 	# ---- static check of names, with everything loaded ----
 	def self.names
