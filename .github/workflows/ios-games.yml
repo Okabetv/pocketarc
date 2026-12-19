@@ -111,18 +111,24 @@ jobs:
           # Games added later may use the second key (IOS_GAMES_KEY2): try both.
           printf '%s' "$KEY" > key.txt
           printf '%s' "$KEY2" > key2.txt
+          # A secret set from Windows PowerShell can carry a BOM, a CR or a
+          # final newline: also try each key without them.
+          for k in key key2; do
+            perl -0777 -pe 's/^\xEF\xBB\xBF//; s/[\r\n \t]//g' "$k.txt" > "$k-clean.txt"
+            echo "$k: $(wc -c < "$k.txt" | tr -d ' ') bytes, clean $(wc -c < "$k-clean.txt" | tr -d ' ')"
+          done
           for base in "$GAME" "$GAME-patch"; do
             if ls enc/"$base".zip.enc.part* >/dev/null 2>&1; then cat enc/"$base".zip.enc.part* > enc/"$base".zip.enc; fi
             [ -f enc/"$base".zip.enc ] || continue
             ok=no
-            for k in key.txt key2.txt; do
+            for k in key.txt key2.txt key-clean.txt key2-clean.txt; do
               [ -s "$k" ] || continue
               if "$OPENSSL" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:$k -in enc/"$base".zip.enc -out games/"$base".zip 2>/dev/null \
                  && unzip -tqq games/"$base".zip >/dev/null 2>&1; then ok=yes; break; fi
             done
             [ "$ok" = yes ] || { echo "cannot decrypt $base"; exit 1; }
           done
-          rm -rf enc key.txt key2.txt
+          rm -rf enc key.txt key2.txt key-clean.txt key2-clean.txt
           ls -l games
           for z in games/*.zip; do shasum -a 256 "$z"; done
       - name: Start a simulator

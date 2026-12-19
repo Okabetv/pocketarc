@@ -287,11 +287,12 @@ static bool Environment(unsigned cmd, void *data)
       *(unsigned *)data = 1;
       return true;
     case RETRO_ENVIRONMENT_SET_MESSAGE:
-      if (data && ((const struct retro_message *)data)->msg)
+      // melonDS DS sends an empty message every frame to clear its notice.
+      if (data && ((const struct retro_message *)data)->msg && *((const struct retro_message *)data)->msg)
         EmuLog(@"core message: %s", ((const struct retro_message *)data)->msg);
       return true;
     case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:
-      if (data && ((const struct retro_message_ext *)data)->msg)
+      if (data && ((const struct retro_message_ext *)data)->msg && *((const struct retro_message_ext *)data)->msg)
         EmuLog(@"core message: %s", ((const struct retro_message_ext *)data)->msg);
       return true;
     case RETRO_ENVIRONMENT_GET_LANGUAGE: {
