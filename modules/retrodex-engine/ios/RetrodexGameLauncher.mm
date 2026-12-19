@@ -33,7 +33,8 @@ static BOOL sRunning = NO;
   [self setEngineEnv:@"RETRODEX_GAME_PATH" value:path];
   // SDL's view controller allows only these (SDL reads hints from the
   // environment): games are landscape, on iPad too.
-  [self setEngineEnv:@"SDL_IOS_ORIENTATIONS" value:@"LandscapeLeft LandscapeRight"];
+  if (!getenv("RETRODEX_TEST_NO_ORIENT"))
+    [self setEngineEnv:@"SDL_IOS_ORIENTATIONS" value:@"LandscapeLeft LandscapeRight"];
 
   // The React Native window, shown again when the game ends.
   UIWindow *appWindow = nil;

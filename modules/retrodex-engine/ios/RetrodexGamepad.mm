@@ -453,15 +453,15 @@ static __weak UIWindow *sAppWindow;
   // (e.g. after rotating an iPad) SDL tells the game it lost focus, and the
   // game stops reading the keys the gamepad sends.
   UIWindow *gameWindow = root.window;
-  if (sAppWindow && !gameWindow.isKeyWindow && !gameWindow.rootViewController.presentedViewController)
+  if (sAppWindow && !getenv("RETRODEX_TEST_NO_KEY") && gameWindow.isHidden == NO && !gameWindow.isKeyWindow && !gameWindow.rootViewController.presentedViewController)
     [gameWindow makeKeyWindow];
   UIWindow *app = sAppWindow;
-  if (app && !app.hidden && gameWindow.isKeyWindow)
+  if (app && !app.hidden && gameWindow.isKeyWindow && !getenv("RETRODEX_TEST_NO_HIDE"))
     app.hidden = YES;
   // With a controller connected the on-screen pad goes away, and the game
   // gets the whole screen back.
   BOOL controller = GCController.controllers.count > 0;
-  CGFloat scale = controller ? 1 : RetrodexGameScale(gameWindow.bounds.size);
+  CGFloat scale = (controller || getenv("RETRODEX_TEST_NO_SCALE")) ? 1 : RetrodexGameScale(gameWindow.bounds.size);
   CGAffineTransform want = CGAffineTransformMakeScale(scale, scale);
   if (!CGAffineTransformEqualToTransform(root.transform, want))
     root.transform = want;
