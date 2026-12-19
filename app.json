@@ -11,11 +11,11 @@
     "ios": {
       "bundleIdentifier": "io.github.nelloascioneweb.retrodex",
       "supportsTablet": true,
+      "requireFullScreen": true,
       "config": {
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "UIRequiresFullScreen": true,
         "NSBluetoothAlwaysUsageDescription": "Retrodex uses Bluetooth only to connect wireless game controllers."
       }
     },
