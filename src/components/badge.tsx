@@ -2,12 +2,17 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { Colors, Fonts } from '@/constants/theme';
 
-/** Small pixel label, e.g. the game's language ("ITA"). Italian in mint, others in white. */
-export function Badge({ label }: { label: string }) {
-  const main = label === 'ITA';
+type Tone = 'main' | 'other' | 'muted';
+
+/**
+ * Small pixel label, e.g. the game's language ("ITA") or console ("GBA").
+ * Without a tone, Italian is mint and other languages white.
+ */
+export function Badge({ label, tone }: { label: string; tone?: Tone }) {
+  const kind = tone ?? (label === 'ITA' ? 'main' : 'other');
   return (
-    <View style={[styles.badge, !main && styles.other]}>
-      <Text style={styles.text}>{label}</Text>
+    <View style={[styles.badge, kind === 'other' && styles.other, kind === 'muted' && styles.muted]}>
+      <Text style={[styles.text, kind === 'muted' && styles.mutedText]}>{label}</Text>
     </View>
   );
 }
@@ -21,5 +26,7 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   other: { backgroundColor: Colors.text },
+  muted: { backgroundColor: Colors.border },
   text: { color: Colors.silhouette, fontFamily: Fonts.labelBold, fontSize: 11, letterSpacing: 0.5 },
+  mutedText: { color: Colors.textSecondary },
 });

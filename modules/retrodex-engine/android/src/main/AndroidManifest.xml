@@ -28,6 +28,20 @@
             android:exported="false">
             <meta-data android:name="mkxp_debug" android:value="false" />
         </activity>
+        <!--
+          GBA / GB / DS games: libretro cores (mGBA, melonDS DS) through
+          LibretroDroid, in their own process (the session is a singleton).
+        -->
+        <activity
+            android:name="io.github.nelloascioneweb.retrodex.engine.HandheldActivity"
+            android:process=":emu"
+            android:label="@string/mkxpz_engine_name"
+            android:theme="@style/MkxpzEngineTheme"
+            android:launchMode="singleTop"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation"
+            android:resizeableActivity="true"
+            android:preferMinimalPostProcessing="true"
+            android:exported="false" />
         <!-- Hands a downloaded Retrodex update to the system installer (AppUpdater.kt). -->
         <provider
             android:name="io.github.nelloascioneweb.retrodex.engine.UpdateFileProvider"

@@ -11,4 +11,15 @@
     <string name="show_fps">Show FPS counter</string>
     <string name="report_problem">Report a problem</string>
     <string name="report_saved">Report saved: it will be sent when you go back to the Library.</string>
+
+    <!-- GBA / DS games (HandheldActivity) -->
+    <string name="emu_continue">Continue</string>
+    <string name="emu_save_state">Quick save</string>
+    <string name="emu_load_state">Quick load</string>
+    <string name="emu_swap_screens">Swap screens</string>
+    <string name="emu_state_saved">Game state saved</string>
+    <string name="emu_state_loaded">Game state loaded</string>
+    <string name="emu_no_state">No quick save yet</string>
+    <string name="emu_state_error">Could not save or load the game state</string>
+    <string name="emu_error_start">This game could not be started</string>
 </resources>

@@ -7,3 +7,6 @@
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
+# LibretroDroid (GBA/DS emulators): its native library builds these classes
+# and reads their fields through JNI.
+-keep class com.swordfish.libretrodroid.** { *; }

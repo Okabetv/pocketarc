@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Button } from '@/components/button';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
@@ -21,40 +21,53 @@ export function TextPrompt({ title, hint, initial, confirmLabel, cancelLabel, bu
   const [text, setText] = useState(initial ?? '');
   return (
     <Modal visible={title !== null} transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior="padding" style={styles.center}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={busy ? undefined : onClose} accessibilityLabel={cancelLabel} />
-        <View style={styles.box}>
-          <Text style={styles.title}>{title}</Text>
-          {hint && <Text style={styles.hint}>{hint}</Text>}
-          <TextInput
-            value={text}
-            onChangeText={setText}
-            autoFocus
-            autoCorrect={false}
-            autoCapitalize="none"
-            editable={!busy}
-            returnKeyType="search"
-            onSubmitEditing={() => !busy && onConfirm(text)}
-            style={styles.input}
-            placeholderTextColor={Colors.textMuted}
-            selectionColor={Colors.accent}
+      <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+        {/* "handled": a tap on a button works at once, even with the keyboard open. */}
+        <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled" scrollEnabled={false}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={busy ? undefined : onClose}
+            accessibilityLabel={cancelLabel}
           />
-          <View style={styles.row}>
-            <View style={styles.flex}>
-              <Button label={cancelLabel} variant="secondary" disabled={busy} onPress={onClose} />
-            </View>
-            <View style={styles.flex}>
-              <Button label={confirmLabel} disabled={busy || !text.trim()} onPress={() => onConfirm(text)} />
+          <View style={styles.box}>
+            <Text style={styles.title}>{title}</Text>
+            {hint && <Text style={styles.hint}>{hint}</Text>}
+            <TextInput
+              value={text}
+              onChangeText={setText}
+              autoFocus
+              autoCorrect={false}
+              autoCapitalize="none"
+              editable={!busy}
+              returnKeyType="search"
+              onSubmitEditing={() => !busy && onConfirm(text)}
+              style={styles.input}
+              placeholderTextColor={Colors.textMuted}
+              selectionColor={Colors.accent}
+            />
+            <View style={styles.row}>
+              <View style={styles.flex}>
+                <Button label={cancelLabel} variant="secondary" disabled={busy} onPress={onClose} />
+              </View>
+              <View style={styles.flex}>
+                <Button label={confirmLabel} disabled={busy || !text.trim()} onPress={() => onConfirm(text)} />
+              </View>
             </View>
           </View>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, justifyContent: 'center', padding: Spacing.lg, backgroundColor: 'rgba(7,5,26,0.6)' },
+  fill: { flex: 1 },
+  center: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    padding: Spacing.lg,
+    backgroundColor: 'rgba(7,5,26,0.6)',
+  },
   box: {
     backgroundColor: Colors.surface,
     borderRadius: Radius.lg,

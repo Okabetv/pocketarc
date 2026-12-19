@@ -7,7 +7,7 @@
   "library": {
     "title": "Bibliothèque",
     "emptyTitle": "Aucun jeu pour l'instant",
-    "emptyBody": "Ajoute un fan game RPG Maker XP : choisis le fichier du jeu et, si tu veux, le patch de traduction. Retrodex s'occupe du reste.",
+    "emptyBody": "Ajoute un jeu : choisis le fichier du jeu et, si tu veux, le patch. Retrodex s'occupe du reste.",
     "addFirst": "Ajoute ton premier jeu",
     "play": "Jouer",
     "launchError": "Impossible de lancer le jeu : {{message}}",
@@ -47,6 +47,8 @@
     "exportNone": "Aucune sauvegarde à exporter : tu n'as pas encore sauvegardé dans ce jeu.",
     "importNone": "Aucune sauvegarde importée : choisis des fichiers .rxdata exportés depuis Retrodex ou un PC.",
     "importHint": "Si le jeu ne trouve pas ta partie, vérifie que tu as choisi ta propre sauvegarde (en général Game.rxdata ou A.rxdata) et non des fichiers fournis avec le jeu.",
+    "importNoneRom": "Aucune sauvegarde importée : choisis un fichier .sav (ou .srm, .dsv) de ce jeu créé par un autre émulateur.",
+    "importHintRom": "L'ancienne sauvegarde est mise de côté. Lance le jeu et choisis Continuer.",
     "coverPick": "Choisir une jaquette sur le téléphone",
     "coverNext": "Autre jaquette en ligne",
     "coverReset": "Retirer la jaquette choisie",
@@ -61,7 +63,11 @@
     "coverSearchHint": "Écris le nom du jeu tel qu'il apparaît sur SteamGridDB (ex. OneShot) ou colle le lien de sa page.",
     "coverSearchGo": "Chercher",
     "coverFound": "Jaquette prise de : {{name}}",
-    "coverNotFound": "Aucune jaquette trouvée pour « {{query}} »."
+    "coverNotFound": "Aucune jaquette trouvée pour « {{query}} ».",
+    "rename": "Renommer",
+    "renameHint": "Le nom sous lequel tu vois ce jeu dans la Bibliothèque.",
+    "renameGo": "Enregistrer",
+    "renameError": "Impossible de renommer le jeu : {{message}}"
   },
   "add": {
     "title": "Ajouter un jeu",
@@ -104,7 +110,20 @@
     "errorPatchWrongGame": "Ce patch ne reconnaît pas le jeu choisi : vérifie que tu l'as associé au bon jeu. Le jeu n'a pas été modifié.",
     "errorPatchVersion": "Cette version du jeu est trop différente de celle pour laquelle le patch a été créé. Le jeu n'a pas été modifié.",
     "errorPatchData": "Les données du patch sont endommagées ou dans un format inconnu. Le jeu n'a pas été modifié.",
-    "errorPatchWrite": "Impossible d'écrire les fichiers de la traduction (mémoire pleine ?). Le jeu a été remis comme avant."
+    "errorPatchWrite": "Impossible d'écrire les fichiers de la traduction (mémoire pleine ?). Le jeu a été remis comme avant.",
+    "gameZipHintRom": "Archive .zip du jeu (même avec le patch déjà dedans), ou une ROM .gba, .gb ou .nds",
+    "patchZipHintRom": "Facultatif · .zip de la traduction, ou patch .ups, .bps ou .ips pour la ROM",
+    "errorNotGameRom": "Ce fichier ne contient pas un jeu complet (RPG Maker, GBA ou DS). Si c'est un patch, mettez-le dans le cadre 2.",
+    "errorRomPatchInGame": "Ce fichier est un patch pour une ROM : mettez-le dans le cadre 2 et choisissez la ROM dans le cadre 1.",
+    "errorRomInPatch": "Ce fichier est une ROM, pas un patch : mettez-le dans le cadre 1.",
+    "errorNotRomPatch": "Un jeu GBA ou DS a besoin d'un patch .ups, .bps ou .ips (aussi dans un zip).",
+    "errorRomPatchForRpg": "Ce patch est pour les jeux GBA ou DS : il ne s'applique pas à un jeu RPG Maker.",
+    "errorRomNeedsUpdate": "Les jeux GBA et DS demandent une version plus récente de Retrodex.",
+    "errorNotRom": "Ce fichier n'est pas une ROM valide (GBA, GB ou DS), ou il est endommagé.",
+    "errorRomWrong": "Ce patch a été fait pour une autre version de la ROM (autre région ou révision). Le fichier lisez-moi du patch indique laquelle il faut. La ROM n'a pas été modifiée.",
+    "errorRomAlreadyPatched": "Cette ROM a déjà le patch : tu peux y jouer telle quelle.",
+    "errorPatchDamaged": "Le patch est endommagé ou incomplet : téléchargez-le à nouveau. La ROM n'a pas été modifiée.",
+    "errorPatchXdelta": "Les patchs xdelta arriveront avec une prochaine mise à jour de Retrodex. La ROM n'a pas été modifiée."
   },
   "settings": {
     "title": "Réglages",

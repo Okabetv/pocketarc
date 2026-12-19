@@ -300,6 +300,10 @@ class RetrodexEngineModule : Module() {
     val lower = names.map { it.lowercase() }
     val base = lower.map { it.substringAfterLast('/') }
     if (lower.any { it.endsWith("js/rmmz_core.js") || it.endsWith("js/rpg_core.js") || it.startsWith("www/") || it.contains("/www/js/") }) return "mvmz"
+    // GBA / GB / DS: a ROM, or a ROM hack patch.
+    val real = names.filter { !Handheld.isJunk(it) }
+    if (real.any { Handheld.systemOf(it) != null }) return "rom"
+    if (real.any { Handheld.isPatchName(it) }) return "rompatch"
     val hasIni = base.any { it == "game.ini" }
     val hasScripts = lower.any { it.endsWith("data/scripts.rxdata") || it.endsWith("data/scripts.rvdata") || it.endsWith("data/scripts.rvdata2") }
     val hasArchive = base.any { it in gameMarkers }
@@ -766,6 +770,213 @@ class RetrodexEngineModule : Module() {
       }
   }
 
+  // ---------------------------------------------------------------------------
+  // GBA / GB / DS games (ROMs run by HandheldActivity)
+  // ---------------------------------------------------------------------------
+
+  private fun isHandheldGame(dir: File): Boolean =
+    dir.isDirectory && Handheld.isRomSystem(readMeta(dir).optString("system", null))
+
+  /** An RPG Maker game (Game.ini) or a GBA/DS game (retrodex.json with a system). */
+  private fun isGameDir(dir: File) = File(dir, "Game.ini").isFile || isHandheldGame(dir)
+
+  /**
+   * Exports the cartridge save of a GBA/DS game as "<title>.sav", the name
+   * mGBA, melonDS and most emulators on PC look for next to the ROM.
+   */
+  private fun exportCartridgeSave(game: File, tree: Uri): List<String> {
+    val sram = File(MainActivity.saveDirFor(context, game.absolutePath), HandheldActivity.SRAM_FILE)
+    if (!sram.isFile || sram.length() == 0L) return emptyList()
+    val title = readMeta(game).optString("title", game.name)
+    val name = title.replace(Regex("[\\\\/:*?\"<>|]"), "").trim().ifEmpty { "game" } + ".sav"
+    return if (SaveTransfer.exportAs(context, tree, sram, name)) listOf(name) else emptyList()
+  }
+
+  /**
+   * Imports one cartridge save (.sav, .srm, .dsv, .sa1) made by another
+   * emulator into a GBA/DS game. The previous save is kept as game.sav.bak.
+   * Returns (imported names, skipped names).
+   */
+  private fun importCartridgeSave(game: File, uris: List<Uri>): Pair<List<String>, List<String>> {
+    val imported = mutableListOf<String>()
+    val skipped = mutableListOf<String>()
+    val dir = MainActivity.saveDirFor(context, game.absolutePath).apply { mkdirs() }
+    for (uri in uris) {
+      val name = SaveTransfer.displayName(context, uri) ?: uri.lastPathSegment ?: "?"
+      val ext = name.substringAfterLast('.', "").lowercase()
+      // One game has one cartridge save: take the first valid file only.
+      if (imported.isNotEmpty() || ext !in Handheld.saveExtensions) {
+        skipped.add(name)
+        continue
+      }
+      val data = try {
+        context.contentResolver.openInputStream(uri)?.use { Handheld.readAtMost(it, Handheld.MAX_SAVE_BYTES + 1) }
+          ?.takeIf { it.size in 1..Handheld.MAX_SAVE_BYTES }
+      } catch (e: Exception) {
+        null
+      }
+      if (data == null) {
+        skipped.add(name)
+        continue
+      }
+      val sram = File(dir, HandheldActivity.SRAM_FILE)
+      if (sram.isFile) sram.copyTo(File(dir, HandheldActivity.SRAM_FILE + ".bak"), overwrite = true)
+      val tmp = File(dir, HandheldActivity.SRAM_FILE + ".part")
+      tmp.writeBytes(Handheld.stripDesmumeFooter(data))
+      if (!tmp.renameTo(sram)) {
+        tmp.copyTo(sram, overwrite = true)
+        tmp.delete()
+      }
+      imported.add(name)
+    }
+    return imported to skipped
+  }
+
+
+  private fun isZip(uri: Uri) = Handheld.looksLikeZip(Handheld.readHead(context.contentResolver, uri, 4))
+
+  /**
+   * What a picked file holds when it is a ROM or a ROM hack patch (raw, or in
+   * a zip); null for anything else, which the RPG Maker checks then read.
+   */
+  private fun handheldInspect(uriString: String, name: String): Map<String, Any?>? {
+    val uri = sourceFor(uriString)
+    val inner = prepared[uriString]?.inner
+    if (isZip(uri)) {
+      val entries = zipErrors { zipEntries(uri) }
+      val pairs = entries.map { it.name to it.size }
+      Handheld.romEntry(pairs)?.let { (n, size) ->
+        return mapOf("kind" to "rom", "system" to Handheld.systemOf(n), "files" to entries.size,
+          "bytes" to size.toDouble(), "inner" to inner, "title" to Handheld.titleFromName(n))
+      }
+      Handheld.patchEntry(pairs)?.let { (n, size) ->
+        return mapOf("kind" to "rompatch", "files" to entries.size, "bytes" to size.toDouble(),
+          "inner" to inner, "title" to Handheld.titleFromName(n))
+      }
+      return null
+    }
+    val display = inner ?: name
+    Handheld.systemOf(display)?.let { system ->
+      return mapOf("kind" to "rom", "system" to system, "files" to 1, "bytes" to 0.0, "inner" to inner,
+        "title" to Handheld.titleFromName(display))
+    }
+    val head = Handheld.readHead(context.contentResolver, uri, 8)
+    if (Handheld.isPatchName(display) || RomPatch.detect(head) != null) {
+      return mapOf("kind" to "rompatch", "files" to 1, "bytes" to 0.0, "inner" to inner,
+        "title" to Handheld.titleFromName(display))
+    }
+    // Not a zip and not something Retrodex knows.
+    return mapOf("kind" to "files", "files" to 1, "bytes" to 0.0, "inner" to inner)
+  }
+
+  /** (zip entry or null for a raw file, ROM file name) when [uri] holds a ROM. */
+  private fun handheldRomSource(uri: Uri, name: String): Pair<String?, String>? {
+    if (isZip(uri)) {
+      val entry = Handheld.romEntry(zipErrors { zipEntries(uri) }.map { it.name to it.size }) ?: return null
+      return entry.first to entry.first.substringAfterLast('/')
+    }
+    return if (Handheld.systemOf(name) != null) null to name else null
+  }
+
+  /** Copies a ROM into a new game folder; resolves with its path. */
+  private fun importRom(uri: Uri, key: String, entry: String?, romName: String, size: Long): String {
+    val system = Handheld.systemOf(romName) ?: throw CodedException("ERR_NOT_A_GAME", "Not a ROM: $romName", null)
+    val title = Handheld.titleFromName(romName)
+    val base = title.replace(Regex("[^A-Za-z0-9 ._-]"), "_").trim().ifEmpty { "game" }
+    var dest = File(importedGamesDir(), base)
+    var n = 2
+    while (dest.exists()) dest = File(importedGamesDir(), "$base $n").also { n++ }
+    val ext = if (system == "gb") "gb" else system
+    val rom = File(dest, "game.$ext")
+    try {
+      val crc = zipErrors {
+        Handheld.openSource(context.contentResolver, uri, entry) { input ->
+          Handheld.copy(input, rom) { done ->
+            sendEvent("onExtractProgress", mapOf("path" to key, "done" to done.toDouble(), "total" to size.toDouble()))
+          }
+        }
+      }
+      val header = Handheld.checkHeader(rom, system)
+        ?: throw CodedException("ERR_NOT_A_ROM", "$romName is not a valid $system ROM", null)
+      if (system == "nds") Handheld.writeNdsIcon(rom, File(dest, "cover.png"))
+      writeMeta(dest) {
+        it.put("system", system).put("rom", rom.name).put("title", title)
+          .put("romTitle", header.title).put("romCode", header.code)
+          .put("romCrc", String.format("%08X", crc)).put("source", romName)
+          .put("importedAt", System.currentTimeMillis())
+      }
+    } catch (e: Exception) {
+      dest.deleteRecursively()
+      throw e
+    }
+    return dest.absolutePath
+  }
+
+  /**
+   * Applies a ROM hack patch (IPS/UPS/BPS) to an imported ROM. UPS and BPS
+   * patches name the ROM they need: another one is refused with
+   * ERR_ROM_WRONG (or ERR_ROM_ALREADY_PATCHED), and the game is left as it was.
+   */
+  private fun applyRomPatch(uri: Uri, key: String, name: String, pickedName: String, game: File): Int {
+    val meta = readMeta(game)
+    val system = meta.optString("system")
+    val rom = File(game, meta.optString("rom"))
+    if (!rom.isFile) throw IOException("ROM missing in $game")
+    val entry = if (isZip(uri)) {
+      Handheld.patchEntry(zipErrors { zipEntries(uri) }.map { it.name to it.size })?.first
+        ?: throw CodedException("ERR_NOT_A_PATCH", "No ROM patch in $name", null)
+    } else {
+      null
+    }
+    val head = zipErrors { Handheld.openSource(context.contentResolver, uri, entry) { Handheld.readAtMost(it, 8) } }
+    val format = RomPatch.detect(head) ?: throw CodedException("ERR_NOT_A_PATCH", "Unknown patch format: $name", null)
+    val out = File(game, rom.name + ".patched")
+    if (format == RomPatch.Format.VCDIFF) {
+      if (!XDelta.available) throw CodedException("ERR_PATCH_XDELTA", "xdelta library missing", null)
+      // xdelta patches of DS games can be large: copied to a file, never held in memory.
+      val patchFile = File(importCacheDir(), "patch-${System.nanoTime()}.xdelta")
+      try {
+        zipErrors {
+          Handheld.openSource(context.contentResolver, uri, entry) { input ->
+            patchFile.outputStream().use { input.copyTo(it, 256 * 1024) }
+          }
+        }
+        XDelta.apply(rom, patchFile, out)
+      } catch (e: XDelta.WrongRomException) {
+        throw CodedException("ERR_ROM_WRONG", e.message, e)
+      } catch (e: XDelta.BadPatchException) {
+        throw CodedException("ERR_PATCH_DAMAGED", e.message, e)
+      } finally {
+        patchFile.delete()
+      }
+    } else {
+      val patch = zipErrors { Handheld.openSource(context.contentResolver, uri, entry) { it.readBytes() } }
+      try {
+        RomPatch.apply(rom, patch, out)
+      } catch (e: RomPatch.WrongRomException) {
+        throw CodedException(if (e.alreadyPatched) "ERR_ROM_ALREADY_PATCHED" else "ERR_ROM_WRONG", e.message, e)
+      } catch (e: RomPatch.BadPatchException) {
+        throw CodedException("ERR_PATCH_DAMAGED", e.message, e)
+      }
+    }
+    if (Handheld.checkHeader(out, system) == null) {
+      out.delete()
+      throw CodedException("ERR_PATCH_DAMAGED", "The patched file is not a $system ROM", null)
+    }
+    if (!rom.delete() || !out.renameTo(rom)) throw IOException("Could not replace $rom")
+    sendEvent("onExtractProgress", mapOf("path" to key, "done" to 1.0, "total" to 1.0))
+    if (system == "nds") Handheld.writeNdsIcon(rom, File(game, "cover.png"))
+    val patchFile = (entry ?: name).substringAfterLast('/')
+    writeMeta(game) {
+      // The hack's name, unless the player already renamed the game.
+      if (!it.optBoolean("renamed")) it.put("title", Handheld.titleFromName(patchFile))
+      it.put("patchName", patchFile).put("patchSource", pickedName).put("patchFormat", format.name)
+        .put("romCrc", String.format("%08X", RomPatch.crc32(rom)))
+        .put("patchedAt", System.currentTimeMillis())
+    }
+    return 1
+  }
+
   override fun definition() = ModuleDefinition {
     Name("RetrodexEngine")
 
@@ -849,6 +1060,8 @@ class RetrodexEngineModule : Module() {
             val tree = data?.data
             if (payload.resultCode != Activity.RESULT_OK || tree == null) {
               promise.resolve(null)
+            } else if (isHandheldGame(game)) {
+              promise.resolve(mapOf("exported" to exportCartridgeSave(game, tree)))
             } else {
               val saves = SaveTransfer.findUserSaves(MainActivity.saveDirFor(context, game.absolutePath), game)
               promise.resolve(mapOf("exported" to SaveTransfer.exportFiles(context, tree, saves)))
@@ -859,6 +1072,9 @@ class RetrodexEngineModule : Module() {
             if (uris.isEmpty()) data?.data?.let { uris.add(it) }
             if (payload.resultCode != Activity.RESULT_OK || uris.isEmpty()) {
               promise.resolve(null)
+            } else if (isHandheldGame(game)) {
+              val result = importCartridgeSave(game, uris)
+              promise.resolve(mapOf("imported" to result.first, "skipped" to result.second))
             } else {
               val dir = MainActivity.saveDirFor(context, game.absolutePath)
               val result = SaveTransfer.importUserSaves(context, uris, dir, game)
@@ -898,6 +1114,9 @@ class RetrodexEngineModule : Module() {
       val size = ready?.size?.toDouble() ?: pickedSize
       // A zip found inside the picked one names the game better than its wrapper.
       val name = ready?.inner ?: pickedName
+      handheldRomSource(uri, name)?.let { (entry, romName) ->
+        return@AsyncFunction importRom(uri, uriString, entry, romName, size.toLong())
+      }
       val folderName = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 ._-]"), "_").trim().ifEmpty { "game" }
       val dest = File(importedGamesDir(), folderName)
       val existed = dest.exists()
@@ -944,6 +1163,8 @@ class RetrodexEngineModule : Module() {
         }
         var inner: String? = null
         for (level in 0 until 3) {
+          // A ROM or a patch picked as a plain file: nothing to open.
+          if (!Handheld.looksLikeZip(Handheld.readHead(context.contentResolver, uri, 4))) break
           val entries = zipErrors { zipEntries(uri) }
           if (classify(entries.map { it.name }) != "files") break
           val candidates = innerZips(entries) ?: break
@@ -969,6 +1190,7 @@ class RetrodexEngineModule : Module() {
 
     // Reads only the archive index: what it contains, without extracting.
     AsyncFunction("inspectZip") { uriString: String, name: String ->
+      handheldInspect(uriString, name)?.let { return@AsyncFunction it }
       val names = zipErrors { zipEntries(sourceFor(uriString)) }
       val list = names.map { it.name }
       val inner = prepared[uriString]?.inner
@@ -991,6 +1213,9 @@ class RetrodexEngineModule : Module() {
       val size = ready?.size?.toDouble() ?: pickedSize
       val name = ready?.inner ?: pickedName
       val game = File(gamePath).canonicalFile
+      if (Handheld.isRomSystem(readMeta(game).optString("system", null))) {
+        return@AsyncFunction applyRomPatch(uri, uriString, name, pickedName, game)
+      }
       if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
       val names = zipErrors { zipEntries(uri) }.map { it.name }
       AdaptivePatch.dataPrefix(names)?.let { prefix ->
@@ -1053,6 +1278,26 @@ class RetrodexEngineModule : Module() {
       written
     }
 
+    // Changes the name shown in the Library (kept in retrodex.json).
+    AsyncFunction("renameGame") { gamePath: String, title: String ->
+      val game = File(gamePath)
+      if (!game.isDirectory) throw IllegalArgumentException("Not a game: $gamePath")
+      val clean = title.trim().take(80)
+      writeMeta(game) {
+        if (clean.isEmpty()) {
+          it.remove("title")
+          it.remove("renamed")
+        } else {
+          it.put("title", clean).put("renamed", true)
+        }
+      }
+    }
+
+    Function("emulatorsInstalled") {
+      val dir = File(context.applicationInfo.nativeLibraryDir)
+      listOf("liblibretrodroid.so", "libmgba_libretro.so", "libmelondsds_libretro.so").all { File(dir, it).exists() }
+    }
+
     Function("listArchives") {
       val archives: List<Map<String, Any>> = gamesDir().listFiles()
         ?.filter { it.isFile && it.name.endsWith(".zip", ignoreCase = true) }
@@ -1090,15 +1335,21 @@ class RetrodexEngineModule : Module() {
         .flatMap { it.listFiles()?.toList() ?: emptyList() }
         .filter { it.isDirectory }
         .sortedBy { it.name.lowercase() }
-        .mapNotNull { findGameFolder(it) }
+        .mapNotNull { if (isHandheldGame(it)) it else findGameFolder(it) }
         .map { dir ->
-          publishLogs(dir)
           val meta = readMeta(dir)
+          val system = meta.optString("system", null)?.takeIf { Handheld.isRomSystem(it) }
+          if (system == null) publishLogs(dir)
+          val title = meta.optString("title", "").ifEmpty { null }
+            ?: (if (system == null) readTitle(File(dir, "Game.ini")) else null)
+            ?: dir.name
+          val cover = if (system == null) findCover(dir) else File(dir, "cover.png").takeIf { it.isFile }?.absolutePath
           mapOf(
             "folder" to dir.name,
             "path" to dir.absolutePath,
-            "title" to (readTitle(File(dir, "Game.ini")) ?: dir.name)
-          ) + (findCover(dir)?.let { mapOf("cover" to it) } ?: emptyMap()) +
+            "title" to title,
+            "system" to (system ?: "rgss")
+          ) + (cover?.let { mapOf("cover" to it) } ?: emptyMap()) +
             artKinds.mapNotNull { k -> artFile(dir, k)?.let { "${k}Art" to it.absolutePath } }.toMap() +
             readArtInfo(dir).let { info ->
               listOf("heroCredit", "gridCredit").filter { info.optString(it).isNotEmpty() }
@@ -1145,7 +1396,7 @@ class RetrodexEngineModule : Module() {
       if (kind != "hero" && kind != "grid") throw IllegalArgumentException("Unknown art kind: $kind")
       if (!url.startsWith("https://")) throw IllegalArgumentException("Only https images")
       val game = File(gamePath)
-      if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
+      if (!isGameDir(game)) throw IllegalArgumentException("Game.ini not found in $gamePath")
       val ext = url.substringBefore('?').substringAfterLast('.', "png")
       storeArt(game, kind, ext, credit) { out ->
         val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
@@ -1164,7 +1415,7 @@ class RetrodexEngineModule : Module() {
 
     // Lets the user pick a picture from the phone as the game's cover.
     AsyncFunction("pickCover") { gamePath: String, promise: Promise ->
-      if (!File(gamePath, "Game.ini").isFile) {
+      if (!isGameDir(File(gamePath))) {
         promise.reject("ERR_NO_GAME", "Game.ini not found in $gamePath", null)
         return@AsyncFunction
       }
@@ -1287,6 +1538,17 @@ class RetrodexEngineModule : Module() {
 
     Function("launchGame") { path: String ->
       val dir = File(path)
+      if (isHandheldGame(dir)) {
+        val meta = readMeta(dir)
+        val intent = Intent(context, HandheldActivity::class.java)
+          .putExtra(HandheldActivity.EXTRA_GAME_PATH, dir.absolutePath)
+          .putExtra(HandheldActivity.EXTRA_SYSTEM, meta.optString("system"))
+          .putExtra(HandheldActivity.EXTRA_ROM, File(dir, meta.optString("rom")).absolutePath)
+          .putExtra(HandheldActivity.EXTRA_TITLE, meta.optString("title", dir.name))
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        return@Function
+      }
       if (!File(dir, "Game.ini").isFile) {
         throw IllegalArgumentException("Game.ini not found in $path")
       }
@@ -1302,7 +1564,7 @@ class RetrodexEngineModule : Module() {
       promise.reject("ERR_PICK_PENDING", "A file picker is already open", null)
       return
     }
-    if (!File(gamePath, "Game.ini").isFile) {
+    if (!isGameDir(File(gamePath))) {
       promise.reject("ERR_NO_GAME", "Game.ini not found in $gamePath", null)
       return
     }

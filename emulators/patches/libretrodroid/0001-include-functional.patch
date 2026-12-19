@@ -1,0 +1,24 @@
+diff --git a/libretrodroid/src/main/cpp/rumble.h b/libretrodroid/src/main/cpp/rumble.h
+index 354ec2f..0192dbd 100644
+--- a/libretrodroid/src/main/cpp/rumble.h
++++ b/libretrodroid/src/main/cpp/rumble.h
+@@ -19,6 +19,7 @@
+ #define LIBRETRODROID_RUMBLE_H
+ 
+ #include <array>
++#include <functional>
+ 
+ #include "rumblestate.h"
+ 
+diff --git a/libretrodroid/src/main/cpp/utils/javautils.h b/libretrodroid/src/main/cpp/utils/javautils.h
+index 3ff492a..cf387c6 100644
+--- a/libretrodroid/src/main/cpp/utils/javautils.h
++++ b/libretrodroid/src/main/cpp/utils/javautils.h
+@@ -20,6 +20,7 @@
+ 
+ #include "unordered_map"
+ #include "string"
++#include <functional>
+ 
+ #include <jni.h>
+ #include "../environment.h"
