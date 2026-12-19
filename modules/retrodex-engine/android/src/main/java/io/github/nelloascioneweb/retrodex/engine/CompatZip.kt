@@ -7,6 +7,7 @@ import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.nio.channels.SeekableByteChannel
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
@@ -33,8 +34,12 @@ internal class ZipInputStream(input: InputStream, charset: Charset) :
 }
 
 /** Random-access reader, like java.util.zip.ZipFile. */
-internal class ZipFile(file: File, charset: Charset) : Closeable {
-  private val zf = CommonsZipFile(file, charset.name())
+internal class ZipFile private constructor(private val zf: CommonsZipFile) : Closeable {
+  constructor(file: File, charset: Charset) : this(CommonsZipFile(file, charset.name()))
+
+  /** Reads through [channel], which it closes when closed. */
+  constructor(channel: SeekableByteChannel, charset: Charset) :
+    this(CommonsZipFile(channel, "picked file", charset.name(), true))
 
   fun entries(): Enumeration<ZipArchiveEntry> = zf.entries
 
