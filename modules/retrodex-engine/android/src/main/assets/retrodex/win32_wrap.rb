@@ -535,6 +535,8 @@ end
 # (logcat, tag "mkxp"), so errors that the game only saves to a file in the
 # app's private storage (e.g. traceback.log) can still be read over USB.
 # Capped so games that use exceptions for flow control don't flood the log.
+# Slices, not first(n): some games (GS Vitro) redefine Array#first(n) to
+# return true or false.
 begin
 	$retrodex_raise_seen = {}
 	$retrodex_raise_count = 0
@@ -544,12 +546,12 @@ begin
 			next if $retrodex_raise_count >= 200
 			# Syntax checks of the Ruby 1.8 fixer (RetrodexRuby18.error_at) are expected.
 			next if e.is_a?(SyntaxError) && (e.backtrace || []).any? { |l| l.include?('error_at') }
-			where = (e.backtrace || []).first(1).join
+			where = (e.backtrace || [])[0, 1].join
 			key = "#{e.class}|#{e.message.to_s[0, 200]}|#{where}"
 			next if $retrodex_raise_seen[key]
 			$retrodex_raise_seen[key] = true
 			$retrodex_raise_count += 1
-			lines = (e.backtrace || []).first(15).join("\n  ")
+			lines = (e.backtrace || [])[0, 15].join("\n  ")
 			System.puts("[Retrodex] #{e.class}: #{e.message.to_s[0, 500]}\n  #{lines}")
 		rescue Exception
 		end
@@ -1174,7 +1176,7 @@ module RetrodexStringInput18
 		unless RetrodexStringInput18.instance_variable_get(:@logged)
 			RetrodexStringInput18.instance_variable_set(:@logged, true)
 			System.puts("[Retrodex] StringInput#getc first value: #{c.inspect} (#{c.class}), " \
-				"ancestors #{self.class.ancestors.first(3).inspect}") rescue nil
+				"ancestors #{self.class.ancestors[0, 3].inspect}") rescue nil
 		end
 		c.is_a?(String) ? c.getbyte(0) : c
 	end
