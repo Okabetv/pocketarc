@@ -84,6 +84,20 @@ public class RetrodexEngineModule: Module {
       try data.write(to: out, options: .atomic)
     }
 
+    // MARK: Error reports (sent by src/lib/error-report.ts, like on Android)
+
+    Function("listErrorReports") { () -> [[String: String]] in
+      RetrodexReports.list()
+    }
+
+    Function("deleteErrorReport") { (id: String) in
+      RetrodexReports.delete(id)
+    }
+
+    Function("saveErrorReport") { (json: String) in
+      RetrodexReports.save(json)
+    }
+
     Function("launchGame") { (path: String) in
       try RetrodexEngineModule.startGame(path: path)
     }
@@ -311,5 +325,46 @@ enum RetrodexInGameMenu {
         reject: { code, message in NSLog("[Retrodex] in-game saves failed: %@ %@", code, message) }
       ))
     }
+  }
+}
+
+/// Error reports waiting to be sent: one JSON file each, newest 20 kept.
+enum RetrodexReports {
+  static var dir: URL { RetrodexPaths.support.appendingPathComponent("reports", isDirectory: true) }
+
+  static func save(_ json: String) {
+    guard var report = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return }
+    if report["occurred_at"] == nil {
+      report["occurred_at"] = ISO8601DateFormatter().string(from: Date())
+    }
+    // The exact model (e.g. "iPad13,18"): React Native only says "pad"/"phone".
+    var info = utsname()
+    uname(&info)
+    let machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    var extra = report["extra"] as? [String: Any] ?? [:]
+    extra["ios_model"] = machine
+    report["extra"] = extra
+    guard let data = try? JSONSerialization.data(withJSONObject: report) else { return }
+    let fm = FileManager.default
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    let id = "\(Int64(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(8))"
+    try? data.write(to: dir.appendingPathComponent(id + ".json"), options: .atomic)
+    let all = list()
+    for old in all.prefix(max(0, all.count - 20)) { delete(old["id"] ?? "") }
+  }
+
+  static func list() -> [[String: String]] {
+    let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+    return files.filter { $0.pathExtension == "json" }
+      .sorted { $0.lastPathComponent < $1.lastPathComponent }
+      .compactMap { f in
+        guard let json = try? String(contentsOf: f, encoding: .utf8) else { return nil }
+        return ["id": f.deletingPathExtension().lastPathComponent, "json": json]
+      }
+  }
+
+  static func delete(_ id: String) {
+    guard !id.isEmpty, !id.contains("/"), !id.contains("..") else { return }
+    try? FileManager.default.removeItem(at: dir.appendingPathComponent(id + ".json"))
   }
 }

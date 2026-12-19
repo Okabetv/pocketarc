@@ -64,7 +64,7 @@ enum RetrodexImport {
     do {
       return try Archive(url: url, accessMode: .read)
     } catch {
-      throw Exception(name: "ERR_ZIP_INCOMPLETE", description: "Cannot read the archive: \(error.localizedDescription)", code: "ERR_ZIP_INCOMPLETE")
+      throw Exception(name: "ERR_ZIP_INCOMPLETE", description: "Cannot read the archive: \(error)", code: "ERR_ZIP_INCOMPLETE")
     }
   }
 
@@ -156,7 +156,7 @@ enum RetrodexImport {
     do {
       _ = try archive.extract(entry, skipCRC32: false) { data in handle.write(data) }
     } catch {
-      throw Exception(name: "ERR_ZIP_INCOMPLETE", description: "Damaged zip: \(error.localizedDescription)", code: "ERR_ZIP_INCOMPLETE")
+      throw Exception(name: "ERR_ZIP_INCOMPLETE", description: "Damaged zip at \(entry.path): \(error)", code: "ERR_ZIP_INCOMPLETE")
     }
   }
 
