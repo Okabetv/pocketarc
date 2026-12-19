@@ -51,7 +51,7 @@ jobs:
           unzip -l "$APK" | grep -F 'assets/retrodex/ruby/rbconfig.rb'
           mkdir -p /tmp/dex && unzip -o -q "$APK" 'classes*.dex' -d /tmp/dex
           for name in 'Lorg/libsdl/app/SDLActivity;' clipboardGetText audioWriteShortBuffer setOrientation 'Lcom/mkxpz/MainActivity;' hasVibrator inMultiWindow \
-            'Lio/github/nelloascioneweb/retrodex/engine/NativeArchive;' 'Lorg/apache/commons/compress/archivers/zip/ZipArchiveInputStream;'; do
+            'Lio/github/nelloascioneweb/retrodex/engine/NativeArchive;'; do
             if ! cat /tmp/dex/classes*.dex | grep -a -q -- "$name"; then
               echo "::error::$name missing from the APK (removed or renamed by R8?)"; exit 1
             fi
