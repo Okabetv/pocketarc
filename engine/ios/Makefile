@@ -223,7 +223,8 @@ $(LIBDIR)/libfluidsynth.a: | init_dirs
 	$(MAKE) -j$(NPROC) libfluidsynth
 	cp fluidsynth/cmakebuild/src/libfluidsynth.a $(LIBDIR)/
 	mkdir -p $(INCDIR)/fluidsynth
-	cp fluidsynth/include/fluidsynth.h $(INCDIR)/
+	# fluidsynth.h and fluidsynth/version.h are generated in the build folder.
+	cp fluidsynth/cmakebuild/include/fluidsynth.h $(INCDIR)/
 	cp fluidsynth/include/fluidsynth/*.h $(INCDIR)/fluidsynth/
 	cp fluidsynth/cmakebuild/include/fluidsynth/*.h $(INCDIR)/fluidsynth/
 	printf 'prefix=%s\nincludedir=$${prefix}/include\nlibdir=$${prefix}/lib\nName: fluidsynth\nDescription: FluidSynth (iOS, static)\nVersion: 2.5.1\nLibs: -L$${libdir} -lfluidsynth\nLibs.private: -lc++ -lm\nCflags: -I$${includedir}\n' "$(BUILD_PREFIX)" > $(PKG_CONFIG_LIBDIR)/fluidsynth.pc
