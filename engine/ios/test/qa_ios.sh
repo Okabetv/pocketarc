@@ -11,7 +11,7 @@
 #   3. data audio images   sprites of every species/item, every sound and image
 # Results (text logs + screenshots, never game files) go to <out dir>/<part>/.
 set -u
-SLUG=$1; GAME=$2; OUT=$3
+SLUG=$1; GAME=$2; mkdir -p "$3"; OUT=$(cd "$3" && pwd)  # absolute: simctl --stdout needs it
 APP=io.github.nelloascioneweb.retrodex
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -53,9 +53,15 @@ launch() { # $1 = cfg options
   sleep 2
   echo "{game: '$NAME', $1}" > "$QDIR/cfg.rb"
   rm -f "$QDIR/$NAME/done.txt"
-  SIMCTL_CHILD_RETRODEX_TEST_PRELOAD="$PRE" SIMCTL_CHILD_RETRODEX_AUTOPLAY="$GAME" \
-    xcrun simctl launch --stdout="$OUT/stdout-$TAG.txt" --stderr="$OUT/stderr-$TAG.txt" \
-    "$DEVICE" $APP >/dev/null
+  # The simulator sometimes refuses a launch right after a terminate: retry.
+  local i
+  for i in 1 2 3 4 5 6; do
+    SIMCTL_CHILD_RETRODEX_TEST_PRELOAD="$PRE" SIMCTL_CHILD_RETRODEX_AUTOPLAY="$GAME" \
+      xcrun simctl launch --stdout="$OUT/stdout-$TAG.txt" --stderr="$OUT/stderr-$TAG.txt" \
+      "$DEVICE" $APP >/dev/null && return 0
+    echo "launch refused, retry $i"; sleep 5
+  done
+  return 1
 }
 
 # Runs one group of parts until done.txt, restarting after a crash or a hang.
