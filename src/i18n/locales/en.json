@@ -104,6 +104,7 @@
     "errorIncomplete": "The file is incomplete or damaged. If it's still downloading, wait for the download to finish and choose it again.",
     "errorPassword": "The archive is password-protected and Retrodex can't open it. Extract it on a PC and compress it again as a .zip without a password.",
     "errorUnsupported": "This archive uses a compression type Retrodex doesn't know. Extract it on a PC and compress it again as a regular .zip.",
+    "errorFileAccess": "Retrodex can no longer read this file. Choose it again and retry.",
     "errorInstaller": "This patch is a Windows installer (.bat, .ps1 or .exe files), not a set of files to copy: it can't be applied from the phone yet.",
     "errorPatchAlready": "This game is already translated with this patch: there's no need to apply it again.",
     "errorPatchWrongGame": "This patch doesn't recognise the chosen game: check that you matched it with the right game. The game was not changed.",

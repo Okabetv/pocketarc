@@ -292,6 +292,34 @@ class RetrodexEngineModule : Module() {
     throw IOException("Cannot read the archive")
   }
 
+  /**
+   * Charset of the file names of a picked zip, read from its central
+   * directory; null when the file can't be opened as seekable. Lets the
+   * extraction run once instead of starting again (with the progress bar
+   * back at 0) when the names turn out not to be UTF-8.
+   */
+  private fun zipCharsetOf(uri: Uri): Charset? {
+    for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+      try {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+          ZipFile(File("/proc/self/fd/${pfd.fd}"), charset).use { zf ->
+            zf.entries().toList().forEach { zipName(it, charset) }
+            return charset
+          }
+        } ?: return null
+      } catch (e: IllegalArgumentException) {
+        continue
+      } catch (e: Exception) {
+        return null
+      }
+    }
+    return null
+  }
+
+  /** Charsets to try, in order, for the names of [uri]. */
+  private fun charsetsFor(uri: Uri): List<Charset> =
+    zipCharsetOf(uri)?.let { listOf(it) } ?: listOf(Charsets.UTF_8, legacyZipCharset)
+
   private val gameMarkers = setOf("game.rgssad", "game.rgss2a", "game.rgss3a")
 
   /** "game", "mvmz" (RPG Maker MV/MZ, not supported) or "files" (anything else, e.g. a patch). */
@@ -347,6 +375,10 @@ class RetrodexEngineModule : Module() {
       throw CodedException("ERR_ZIP_INCOMPLETE", e.message ?: "Truncated zip", e)
     }
     throw e
+  } catch (e: SecurityException) {
+    // The permission to read the picked file is gone (the app was restarted,
+    // or the file was replaced): it must be chosen again.
+    throw CodedException("ERR_FILE_ACCESS", e.message ?: "No access to the file", e)
   }
 
   // ---------------------------------------------------------------------------
@@ -535,6 +567,61 @@ class RetrodexEngineModule : Module() {
           sendEvent("onExtractProgress", mapOf("path" to key, "phase" to "unpack", "done" to done.toDouble(), "total" to total.toDouble()))
         }
       }
+    }
+  }
+
+  /**
+   * Rewrites a zip that has LZMA (14) or XZ (95) entries as a plain zip at
+   * [dest], with UTF-8 names ("unpack" progress for [key]). Those methods
+   * can't be read as a stream, which the rest of the import does. False
+   * when the zip has none, or can't be opened with random access.
+   */
+  private fun repackZip(uri: Uri, dest: File, key: String): Boolean {
+    val seekable = try {
+      context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+        java.io.FileInputStream(File("/proc/self/fd/${pfd.fd}")).close()
+        true
+      } ?: false
+    } catch (e: Exception) {
+      false
+    }
+    if (!seekable) return false
+    return withZipFile(uri) { zf, charset ->
+      val entries = zf.entries().toList()
+      if (entries.none { it.method == 14 || it.method == 95 }) return@withZipFile false
+      val files = entries.filter { !it.isDirectory }
+      val total = files.sumOf { maxOf(it.size, 0L) }.toDouble()
+      try {
+        java.util.zip.ZipOutputStream(dest.outputStream().buffered(1024 * 1024)).use { out ->
+          out.setLevel(0)
+          val buffer = ByteArray(1024 * 1024)
+          var done = 0L
+          var last = 0L
+          val seen = HashSet<String>()
+          for (entry in files) {
+            val name = zipName(entry, charset).trimStart('/')
+            if (name.isEmpty() || !seen.add(name)) continue
+            out.putNextEntry(ZipEntry(name))
+            zf.getInputStream(entry).use { input ->
+              while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                done += n
+                if (done - last > 4L * 1024 * 1024) {
+                  last = done
+                  sendEvent("onExtractProgress", mapOf("path" to key, "phase" to "unpack", "done" to done.toDouble(), "total" to total))
+                }
+              }
+            }
+            out.closeEntry()
+          }
+        }
+      } catch (e: Exception) {
+        dest.delete()
+        throw e
+      }
+      true
     }
   }
 
@@ -1183,10 +1270,12 @@ class RetrodexEngineModule : Module() {
       val existed = dest.exists()
       try {
         zipErrors {
+          val charsets = charsetsFor(uri)
           try {
-            extractZipStream(uri, dest, Charsets.UTF_8, size.toLong(), uriString)
+            extractZipStream(uri, dest, charsets[0], size.toLong(), uriString)
           } catch (e: IllegalArgumentException) {
-            extractZipStream(uri, dest, legacyZipCharset, size.toLong(), uriString)
+            if (charsets.size == 1) throw IOException("Cannot read the file names", e)
+            extractZipStream(uri, dest, charsets[1], size.toLong(), uriString)
           }
         }
       } catch (e: Exception) {
@@ -1234,6 +1323,16 @@ class RetrodexEngineModule : Module() {
         }
         for (level in 0 until 3) {
           unpackOther()
+          // Zips with LZMA or XZ entries can only be read with random
+          // access: rewrite them once as a plain zip.
+          if (Handheld.looksLikeZip(Handheld.readHead(context.contentResolver, uri, 4))) {
+            val out = newCacheFile()
+            if (zipErrors { repackZip(uri, out, uriString) }) {
+              files.add(out)
+              uri = Uri.fromFile(out)
+              length = out.length()
+            }
+          }
           // A ROM or a patch picked as a plain file: nothing to open.
           if (!Handheld.looksLikeZip(Handheld.readHead(context.contentResolver, uri, 4))) break
           val entries = zipErrors { zipEntries(uri) }
@@ -1253,6 +1352,7 @@ class RetrodexEngineModule : Module() {
         mapOf("inner" to inner, "size" to length.toDouble(), "copied" to copied)
       } catch (e: Exception) {
         files.forEach { it.delete() }
+        if (e is SecurityException) throw CodedException("ERR_FILE_ACCESS", e.message ?: "No access to the file", e)
         throw e
       }
     }
@@ -1299,7 +1399,7 @@ class RetrodexEngineModule : Module() {
       val prefix = patchRoot(names, game)
       val cache = mutableMapOf<File, Map<String, String>>()
       var written = 0
-      for (charset in listOf(Charsets.UTF_8, legacyZipCharset)) {
+      for (charset in charsetsFor(uri)) {
         try {
           val raw = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
           val counting = CountingStream(raw.buffered(1024 * 1024))

@@ -141,6 +141,7 @@ export default function AddGameScreen() {
       ERR_ZIP_INCOMPLETE: t('add.errorIncomplete'),
       ERR_ZIP_PASSWORD: t('add.errorPassword'),
       ERR_ZIP_UNSUPPORTED: t('add.errorUnsupported'),
+      ERR_FILE_ACCESS: t('add.errorFileAccess'),
       ERR_CLOUD_READ: t('add.errorCloud'),
       ERR_NOT_A_GAME: t('add.errorNotGame'),
       ERR_PATCH_INSTALLER: t('add.errorInstaller'),
