@@ -274,15 +274,16 @@ class HandheldActivity : Activity() {
     when (mode) {
       Mode.GBA -> {
         val s = h / 380f
+        // Thumb buttons in the lower half: easier to hold the phone.
         val left = { x: Float -> x * s }
         val right = { x: Float, size: Float -> w - (x + size) * s }
         button("L", KeyEvent.KEYCODE_BUTTON_L1, left(14f), 14 * s, 96 * s, 32 * s, square = true)
         button("R", KeyEvent.KEYCODE_BUTTON_R1, right(14f, 96f), 14 * s, 96 * s, 32 * s, square = true)
-        dpad(left(14f), 154 * s, 102 * s)
-        button("A", KeyEvent.KEYCODE_BUTTON_A, right(12f, 54f), 150 * s, 54 * s, 54 * s)
-        button("B", KeyEvent.KEYCODE_BUTTON_B, right(64f, 54f), 206 * s, 54 * s, 54 * s)
-        button("SELECT", KeyEvent.KEYCODE_BUTTON_SELECT, left(18f), 320 * s, 90 * s, 28 * s, square = true)
-        button("START", KeyEvent.KEYCODE_BUTTON_START, right(18f, 90f), 320 * s, 90 * s, 28 * s, square = true)
+        dpad(left(14f), 198 * s, 102 * s)
+        button("A", KeyEvent.KEYCODE_BUTTON_A, right(12f, 54f), 194 * s, 54 * s, 54 * s)
+        button("B", KeyEvent.KEYCODE_BUTTON_B, right(64f, 54f), 250 * s, 54 * s, 54 * s)
+        button("SELECT", KeyEvent.KEYCODE_BUTTON_SELECT, left(18f), 332 * s, 90 * s, 28 * s, square = true)
+        button("START", KeyEvent.KEYCODE_BUTTON_START, right(18f, 90f), 332 * s, 90 * s, 28 * s, square = true)
       }
       Mode.DS_PORTRAIT -> {
         val s = w / 380f
@@ -303,16 +304,16 @@ class HandheldActivity : Activity() {
         val s = h / 380f
         val right = { x: Float, size: Float -> w - (x + size) * s }
         swapButton(5 * s, 124 * s, 147 * s, 30 * s)
-        button("L", KeyEvent.KEYCODE_BUTTON_L1, 14 * s, 164 * s, 96 * s, 30 * s, square = true)
-        button("R", KeyEvent.KEYCODE_BUTTON_R1, right(14f, 96f), 164 * s, 96 * s, 30 * s, square = true)
-        dpad(22 * s, 207 * s, 102 * s)
+        button("L", KeyEvent.KEYCODE_BUTTON_L1, 14 * s, 176 * s, 96 * s, 30 * s, square = true)
+        button("R", KeyEvent.KEYCODE_BUTTON_R1, right(14f, 96f), 176 * s, 96 * s, 30 * s, square = true)
+        dpad(22 * s, 224 * s, 102 * s)
         // Compact diamond (40) so it fits in the band at the right of the game.
-        button("X", KeyEvent.KEYCODE_BUTTON_X, right(52f, 40f), 198 * s, 40 * s, 40 * s)
-        button("Y", KeyEvent.KEYCODE_BUTTON_Y, right(96f, 40f), 240 * s, 40 * s, 40 * s)
-        button("A", KeyEvent.KEYCODE_BUTTON_A, right(8f, 40f), 240 * s, 40 * s, 40 * s)
-        button("B", KeyEvent.KEYCODE_BUTTON_B, right(52f, 40f), 282 * s, 40 * s, 40 * s)
-        button("SELECT", KeyEvent.KEYCODE_BUTTON_SELECT, 18 * s, 326 * s, 90 * s, 28 * s, square = true)
-        button("START", KeyEvent.KEYCODE_BUTTON_START, right(18f, 90f), 326 * s, 90 * s, 28 * s, square = true)
+        button("X", KeyEvent.KEYCODE_BUTTON_X, right(52f, 40f), 214 * s, 40 * s, 40 * s)
+        button("Y", KeyEvent.KEYCODE_BUTTON_Y, right(96f, 40f), 256 * s, 40 * s, 40 * s)
+        button("A", KeyEvent.KEYCODE_BUTTON_A, right(8f, 40f), 256 * s, 40 * s, 40 * s)
+        button("B", KeyEvent.KEYCODE_BUTTON_B, right(52f, 40f), 298 * s, 40 * s, 40 * s)
+        button("SELECT", KeyEvent.KEYCODE_BUTTON_SELECT, 18 * s, 344 * s, 90 * s, 28 * s, square = true)
+        button("START", KeyEvent.KEYCODE_BUTTON_START, right(18f, 90f), 344 * s, 90 * s, 28 * s, square = true)
       }
     }
   }
