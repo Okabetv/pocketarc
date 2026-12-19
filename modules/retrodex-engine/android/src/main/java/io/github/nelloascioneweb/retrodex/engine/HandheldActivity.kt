@@ -184,6 +184,10 @@ class HandheldActivity : Activity() {
       Variable("melonds_show_current_layout", "disabled"),
       Variable("melonds_show_bios_warnings", "disabled"),
       Variable("melonds_show_unsupported_features", "disabled"),
+      // SD card images for homebrew and DSi software: retail games never use
+      // them, and creating them wrote ~570 MB and took over a minute at first start.
+      Variable("melonds_homebrew_sdcard", "disabled"),
+      Variable("melonds_dsi_sdcard", "disabled"),
     )
   } else {
     arrayOf(
@@ -218,10 +222,22 @@ class HandheldActivity : Activity() {
     if (system == "nds" && LibretroDroidSession.state.value is SessionState.Ready) {
       setVariable("melonds_screen_layout1", dsLayout())
     }
+    val s = h / 380f
     LibretroDroidSession.viewport = when (mode) {
       // Big screen + small one at its left (16:9), against the left edge:
-      // the buttons go in the band on the right and under the small screen.
-      Mode.DS_LANDSCAPE -> RectF(0f, 0f, minOf(1f, h * 16f / 9f / w), 1f)
+      // the buttons go under the small screen and in the band on the right.
+      // That band must hold the X/Y/A/B diamond: on narrow phones the game
+      // gets a little smaller rather than going under the buttons.
+      Mode.DS_LANDSCAPE -> {
+        val frame = minOf(h * 16f / 9f, w - DS_RIGHT_BAND * s, w)
+        RectF(0f, 0f, frame / w, frame / (h * 16f / 9f))
+      }
+      // GBA (3:2) centred, keeping room on both sides for the buttons.
+      Mode.GBA -> {
+        val frame = minOf(h * 3f / 2f, w - 2 * GBA_SIDE_BAND * s, w)
+        val fh = frame / (h * 3f / 2f)
+        RectF((1f - frame / w) / 2f, (1f - fh) / 2f, (1f + frame / w) / 2f, (1f + fh) / 2f)
+      }
       else -> RectF(0f, 0f, 1f, 1f)
     }
     buildControls(w, h)
@@ -266,10 +282,11 @@ class HandheldActivity : Activity() {
         button("L", KeyEvent.KEYCODE_BUTTON_L1, 14 * s, 164 * s, 96 * s, 30 * s, square = true)
         button("R", KeyEvent.KEYCODE_BUTTON_R1, right(14f, 96f), 164 * s, 96 * s, 30 * s, square = true)
         dpad(22 * s, 207 * s, 102 * s)
-        button("X", KeyEvent.KEYCODE_BUTTON_X, right(56f, 44f), 196 * s, 44 * s, 44 * s)
-        button("Y", KeyEvent.KEYCODE_BUTTON_Y, right(104f, 44f), 236 * s, 44 * s, 44 * s)
-        button("A", KeyEvent.KEYCODE_BUTTON_A, right(8f, 44f), 236 * s, 44 * s, 44 * s)
-        button("B", KeyEvent.KEYCODE_BUTTON_B, right(56f, 44f), 276 * s, 44 * s, 44 * s)
+        // Compact diamond (40) so it fits in the band at the right of the game.
+        button("X", KeyEvent.KEYCODE_BUTTON_X, right(52f, 40f), 198 * s, 40 * s, 40 * s)
+        button("Y", KeyEvent.KEYCODE_BUTTON_Y, right(96f, 40f), 240 * s, 40 * s, 40 * s)
+        button("A", KeyEvent.KEYCODE_BUTTON_A, right(8f, 40f), 240 * s, 40 * s, 40 * s)
+        button("B", KeyEvent.KEYCODE_BUTTON_B, right(52f, 40f), 282 * s, 40 * s, 40 * s)
         button("SELECT", KeyEvent.KEYCODE_BUTTON_SELECT, 18 * s, 326 * s, 90 * s, 28 * s, square = true)
         button("START", KeyEvent.KEYCODE_BUTTON_START, right(18f, 90f), 326 * s, 90 * s, 28 * s, square = true)
       }
@@ -277,11 +294,15 @@ class HandheldActivity : Activity() {
   }
 
   private fun place(v: View, x: Float, y: Float, width: Float, height: Float) {
+    // The see-through look goes on a holder: the buttons set their own alpha
+    // when pressed and back to 1 when released, which would leave them lit.
+    val holder = FrameLayout(this)
+    holder.alpha = BUTTON_ALPHA
+    holder.addView(v, FrameLayout.LayoutParams(width.toInt(), height.toInt()))
     val lp = FrameLayout.LayoutParams(width.toInt(), height.toInt())
     lp.leftMargin = x.toInt()
     lp.topMargin = y.toInt()
-    overlay.addView(v, lp)
-    v.alpha = BUTTON_ALPHA
+    overlay.addView(holder, lp)
   }
 
   private fun button(label: String, key: Int, x: Float, y: Float, width: Float, height: Float, square: Boolean = false) {
@@ -531,5 +552,9 @@ class HandheldActivity : Activity() {
     const val SRAM_FILE = "game.sav"
     private const val AUTOSAVE_MS = 60_000L
     private const val BUTTON_ALPHA = 0.55f
+    /** Width kept free at the right of the DS landscape picture (layout units of 380 = height). */
+    private const val DS_RIGHT_BAND = 150f
+    /** Width kept free on each side of the GBA picture. */
+    private const val GBA_SIDE_BAND = 124f
   }
 }
