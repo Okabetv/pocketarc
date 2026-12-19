@@ -1145,14 +1145,10 @@ class RetrodexEngineModule : Module() {
       val activity = appContext.currentActivity ?: throw Exceptions.MissingActivity()
       val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE)
+        // No MIME filter: phones label .rar/.7z (and ROMs, patches) in many
+        // different ways and greyed them out. What a file is comes from its
+        // first bytes (NativeArchive.kindOf, Handheld) after it is picked.
         .setType("*/*")
-        .putExtra(
-          Intent.EXTRA_MIME_TYPES,
-          arrayOf(
-            "application/zip", "application/x-zip-compressed", "application/octet-stream",
-            "application/vnd.rar", "application/x-rar-compressed", "application/x-rar", "application/x-7z-compressed"
-          )
-        )
       pendingPick = promise
       activity.startActivityForResult(intent, PICK_ZIP_REQUEST)
     }
