@@ -150,6 +150,7 @@ type NativeEngine = {
   completePlayUpdate?(): void;
   addListener(event: 'onExtractProgress', listener: (e: ExtractProgress) => void): EventSubscription;
   addListener(event: 'onPlayUpdate', listener: (e: PlayUpdateState) => void): EventSubscription;
+  addListener(event: 'onGameEnded', listener: (e: { path: string }) => void): EventSubscription;
 };
 
 // Optional: the module is missing on web and in builds made before phase 2.
@@ -377,6 +378,20 @@ export function launchGame(path: string, language?: string): void {
   const lang = /^[a-z]{2,3}$/.test(language ?? '') ? language : 'en';
   native.setPreload?.(`$RETRODEX_LANG = '${lang}'\n${PRELOAD_SOURCE}`);
   native.launchGame(path);
+}
+
+/**
+ * Calls [listener] when a game ends and the Library is back. Only iOS sends
+ * it: there the app stays in the foreground during a game (on Android the
+ * app is paused and resumes instead).
+ */
+export function addGameEndedListener(listener: (path: string) => void): { remove(): void } {
+  try {
+    if (native?.addListener) return native.addListener('onGameEnded', (e) => listener(e?.path ?? ''));
+  } catch {
+    // older builds without the event
+  }
+  return { remove() {} };
 }
 
 /**

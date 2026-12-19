@@ -128,14 +128,18 @@ final class RetrodexSavesPicker: NSObject, UIDocumentPickerDelegate {
       return
     }
     let game = URL(fileURLWithPath: gamePath)
-    guard FileManager.default.fileExists(atPath: game.appendingPathComponent("Game.ini").path) else {
+    guard RetrodexHandheld.isGameDir(game) else {
       promise.reject("ERR_NO_GAME", "Game.ini not found in \(gamePath)")
       return
     }
+    let handheld = RetrodexHandheld.isHandheldGame(game)
     let picker: UIDocumentPickerViewController
     let delegate: RetrodexSavesPicker
     if export {
-      let saves = RetrodexSaves.findUserSaves(game)
+      // A GBA/DS game has one cartridge save, exported as "<title>.sav".
+      let saves: [(URL, String)] = handheld
+        ? RetrodexHandheld.cartridgeSave(game).map { [($0, RetrodexHandheld.exportName(game))] } ?? []
+        : RetrodexSaves.findUserSaves(game).map { ($0, $0.lastPathComponent) }
       if saves.isEmpty {
         promise.resolve(["exported": [String]()])
         return
@@ -144,12 +148,12 @@ final class RetrodexSavesPicker: NSObject, UIDocumentPickerDelegate {
       let temp = FileManager.default.temporaryDirectory.appendingPathComponent("saves-" + UUID().uuidString, isDirectory: true)
       do {
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-        for s in saves { try FileManager.default.copyItem(at: s, to: temp.appendingPathComponent(s.lastPathComponent)) }
+        for (s, name) in saves { try FileManager.default.copyItem(at: s, to: temp.appendingPathComponent(name)) }
       } catch {
         promise.reject("ERR_SAVES", "Cannot prepare the saves: \(error.localizedDescription)")
         return
       }
-      let urls = saves.map { temp.appendingPathComponent($0.lastPathComponent) }
+      let urls = saves.map { temp.appendingPathComponent($0.1) }
       picker = UIDocumentPickerViewController(forExporting: urls, asCopy: true)
       delegate = RetrodexSavesPicker(promise: promise, game: game, exporting: urls.map(\.lastPathComponent), tempDir: temp)
     } else {
@@ -173,7 +177,9 @@ final class RetrodexSavesPicker: NSObject, UIDocumentPickerDelegate {
       let names = Set(urls.map(\.lastPathComponent))
       promise.resolve(["exported": exporting.filter { names.isEmpty || names.contains($0) }])
     } else {
-      let result = RetrodexSaves.importFiles(urls, game: game)
+      let result = RetrodexHandheld.isHandheldGame(game)
+        ? RetrodexHandheld.importCartridgeSave(urls, game: game)
+        : RetrodexSaves.importFiles(urls, game: game)
       for u in urls { try? FileManager.default.removeItem(at: u) }
       promise.resolve(result)
     }

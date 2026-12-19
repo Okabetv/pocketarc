@@ -140,12 +140,17 @@ jobs:
           [ -f "$DATA/tmp/$GAME-patch.zip" ] && ITEM="$ITEM+$DATA/tmp/$GAME-patch.zip"
           xcrun simctl spawn "$DEVICE" log stream --level debug --predicate 'process == "Retrodex"' > app.log 2>&1 &
           LOGPID=$!
+          # GBA/DS games (the RPG engine ignores these): START/A pressed for
+          # 40 s, save state 3 at 70 s and load it back, back to the Library
+          # at 100 s, then the game starts a second time.
           SIMCTL_CHILD_RETRODEX_IMPORT_ZIP="$ITEM" SIMCTL_CHILD_RETRODEX_AUTOPLAY=@imported \
+          SIMCTL_CHILD_RETRODEX_TEST_EMU_PRESS=40 SIMCTL_CHILD_RETRODEX_TEST_EMU_STATES=70 \
+          SIMCTL_CHILD_RETRODEX_TEST_EMU_EXIT=100 SIMCTL_CHILD_RETRODEX_AUTOPLAY_TIMES=2 \
             xcrun simctl launch --stdout="$PWD/shots/stdout.txt" --stderr="$PWD/shots/stderr.txt" \
             "$DEVICE" io.github.nelloascioneweb.retrodex
           # Wait for the import (big games take minutes), then watch the game.
           for i in $(seq 1 180); do grep -q "import ok\|import failed" shots/stdout.txt 2>/dev/null && break; sleep 5; done
-          grep "import\|patch" shots/stdout.txt || true
+          grep "import\|patch\|retrodex-emu" shots/stdout.txt || true
           if grep -q "import ok" shots/stdout.txt; then
             for i in $(seq -w 1 30); do sleep 4; xcrun simctl io "$DEVICE" screenshot "shots/play-$i.png" >/dev/null 2>&1 || true; done
           fi
@@ -165,6 +170,10 @@ jobs:
         run: |
           xcrun simctl spawn "$DEVICE" log stream --level debug --predicate 'process == "Retrodex"' > qa-app.log 2>&1 &
           LOGPID=$!
+          # The map/battle tools are for RPG Maker games only.
+          if grep -q '"system"' "$(cat game-path.txt)/retrodex.json" 2>/dev/null; then
+            echo "GBA/DS game: checked in the step above"; mkdir -p qa; kill $LOGPID || true; exit 0
+          fi
           bash engine/ios/test/qa_ios.sh "$GAME" "$(cat game-path.txt)" qa
           kill $LOGPID || true
           grep -i "ruby\|error\|crash\|\[QA\]" qa-app.log | tail -300 > qa/app-log.txt || true

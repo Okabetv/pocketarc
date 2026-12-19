@@ -15,6 +15,10 @@ public class RetrodexAppDelegateSubscriber: ExpoAppDelegateSubscriber {
   }
 
   public func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-    RetrodexAppDelegateSubscriber.isGameWindow(window) ? .landscape : .portrait
+    // GBA/DS games (RetrodexEmulator.mm): the game screen says (DS turns freely).
+    if let window, NSStringFromClass(type(of: window)) == "RetrodexEmuWindow" {
+      return window.rootViewController?.supportedInterfaceOrientations ?? .landscape
+    }
+    return RetrodexAppDelegateSubscriber.isGameWindow(window) ? .landscape : .portrait
   }
 }

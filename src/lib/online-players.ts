@@ -14,7 +14,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
-import { setOnlineSession } from '../../modules/retrodex-engine';
+import { addGameEndedListener, setOnlineSession } from '../../modules/retrodex-engine';
 import { SUPABASE_KEY, SUPABASE_URL } from './error-report';
 import { isUuid, randomUuid } from './random-id';
 
@@ -163,8 +163,14 @@ export function startOnlinePresence(): () => void {
     if (state === 'active') resume();
     else if (state === 'background') pause();
   });
+  // iOS: the app stays active during a game, so the end of the game is the
+  // moment to say "in the app" again.
+  const ended = addGameEndedListener(() => {
+    if (AppState.currentState === 'active') resume();
+  });
   return () => {
     sub.remove();
+    ended.remove();
     if (timer) clearInterval(timer);
     timer = null;
   };

@@ -32,6 +32,8 @@ foreach(o ENABLE_TAR ENABLE_CPIO ENABLE_CAT ENABLE_UNZIP ENABLE_TEST ENABLE_INST
 endforeach()
 set(ENABLE_LZMA ON CACHE BOOL "" FORCE)
 set(ENABLE_ZLIB ON CACHE BOOL "" FORCE)
+# iOS has libbz2: zips with BZip2 entries can be read too.
+set(ENABLE_BZip2 ON CACHE BOOL "" FORCE)
 add_subdirectory(${LIBARCHIVE_DIR} libarchive EXCLUDE_FROM_ALL)
 
 add_library(rdxtools STATIC

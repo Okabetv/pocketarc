@@ -181,6 +181,7 @@ enum RetrodexImport {
   static func findGameFolder(_ dir: URL, depth: Int = 0) -> URL? {
     let fm = FileManager.default
     if fm.fileExists(atPath: dir.appendingPathComponent("Game.ini").path) { return dir }
+    if depth == 0 && RetrodexHandheld.isHandheldGame(dir) { return dir }
     if depth >= 3 { return nil }
     let subs = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
       .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
@@ -311,7 +312,18 @@ enum RetrodexImport {
       var current = url(for: uri)
       var length = (try? current.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
       var inner: String? = nil
+      // A .rar or .7z, or a zip whose entries use LZMA/XZ/BZip2, becomes a
+      // plain zip in the cache first (and so does one found inside a wrapper zip).
+      func convertOther() throws {
+        guard let out = try RetrodexArchives.convertIfNeeded(current, progress: { done, total in progress(done, total, "unpack") }) else { return }
+        temp.append(out)
+        current = out
+        length = (try? out.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+      }
       for _ in 0..<3 {
+        try convertOther()
+        // A ROM or a patch picked as a plain file: nothing to open.
+        if !RetrodexHandheld.looksLikeZip(current) { break }
         let archive = try open(current)
         let list = entries(archive)
         guard classify(list.map(\.name)) == "files", let candidates = innerZips(list) else { break }
@@ -334,6 +346,7 @@ enum RetrodexImport {
         current = file
         length = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
       }
+      try convertOther()
       if !temp.isEmpty {
         for f in temp where f != current { try? FileManager.default.removeItem(at: f) }
         prepared[uri] = Prepared(url: current, size: length, inner: inner, temp: [current])
@@ -530,7 +543,9 @@ final class RetrodexZipPicker: NSObject, UIDocumentPickerDelegate {
       promise.reject("ERR_NO_SCREEN", "No screen to show the file picker")
       return
     }
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.zip, UTType(filenameExtension: "zip") ?? .zip], asCopy: true)
+    // Any file: .rar/.7z, ROMs and ROM patches have no common type. What a
+    // file is comes from its first bytes once it is picked.
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
     picker.allowsMultipleSelection = false
     let delegate = RetrodexZipPicker(promise: promise)
     current = delegate
