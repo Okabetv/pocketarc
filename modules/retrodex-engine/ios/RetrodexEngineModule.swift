@@ -263,6 +263,22 @@ enum RetrodexPaths {
       .flatMap { Bundle(url: $0) }
 
     let ota = support.appendingPathComponent(preloadOtaName)
+    #if targetEnvironment(simulator)
+    // Compatibility check on the simulator (.github/workflows/ios-games.yml):
+    // a preload with the check tools, given by the test with
+    // SIMCTL_CHILD_RETRODEX_TEST_PRELOAD. The app's own preload stays as it is.
+    if let test = ProcessInfo.processInfo.environment["RETRODEX_TEST_PRELOAD"], fm.fileExists(atPath: test) {
+      RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: test)
+    } else if let size = (try? fm.attributesOfItem(atPath: ota.path))?[.size] as? NSNumber, size.intValue > 0 {
+      RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: ota.path)
+    } else if let src = assets?.url(forResource: "win32_wrap", withExtension: "rb") {
+      let out = support.appendingPathComponent("win32_wrap.rb")
+      try? fm.removeItem(at: out)
+      if (try? fm.copyItem(at: src, to: out)) != nil {
+        RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: out.path)
+      }
+    }
+    #else
     if let size = (try? fm.attributesOfItem(atPath: ota.path))?[.size] as? NSNumber, size.intValue > 0 {
       RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: ota.path)
     } else if let src = assets?.url(forResource: "win32_wrap", withExtension: "rb") {
@@ -272,6 +288,7 @@ enum RetrodexPaths {
         RetrodexGameLauncher.setEngineEnv("RETRODEX_PRELOAD", value: out.path)
       }
     }
+    #endif
 
     if let src = assets?.url(forResource: "rbconfig", withExtension: "rb") {
       let dir = support.appendingPathComponent("ruby", isDirectory: true)

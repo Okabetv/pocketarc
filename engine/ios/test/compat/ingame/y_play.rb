@@ -144,7 +144,7 @@ module QA
 		t = trainer
 		%i[has_pokedex= has_pokegear= has_running_shoes= pokedex= pokegear=].each { |m| (t.send(m, true) if t.respond_to?(m) && !(m == :pokedex= && (modern? || CFG[:game] == 'reborn'))) rescue nil }
 		(t.pokedex.unlock(-1); t.pokedex.unlock(0)) rescue nil
-		tour_map(CFG[:bmap] || 5)
+		tour_map(CFG[:bmap] || ((load_data('Data/System.rxdata').start_map_id rescue nil) || 5))
 		%i[POTION POKEBALL RARECANDY TOWNMAP BICYCLE ORANBERRY TM01 MASTERBALL].each { |i| ($bag ? $bag.add(i, 5) : $PokemonBag.pbStoreItem((modern? || CFG[:game] == 'reborn') ? i : PBItems.const_get(i), 5)) rescue log('play', "item #{i}: #{$!.class}") }
 		party; ($PokemonSystem.battlestyle = 1) rescue nil
 		only = CFG[:play]
