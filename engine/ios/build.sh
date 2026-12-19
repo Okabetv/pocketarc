@@ -23,6 +23,12 @@ cd "$DEPS"
 # and HTTPS is off on iOS for now, so skip those two downloads.
 mkdir -p libiconv openssl
 bash "$SRC/android/deps/get_deps.sh"
+# FluidSynth is not one of mkxp-z's Android dependencies (Retrodex builds it
+# separately there too): same version as .github/workflows/engine.yml.
+if [[ ! -d fluidsynth ]]; then
+    git clone -q --depth 1 --branch "${FLUIDSYNTH_REF:-v2.5.1}" --recurse-submodules --shallow-submodules \
+        https://github.com/FluidSynth/fluidsynth.git fluidsynth
+fi
 
 echo "== Dependencies ($PLATFORM)"
 make -f "$HERE/Makefile" PLATFORM="$PLATFORM" -j1
@@ -37,7 +43,7 @@ if [[ ! -f "$BUILD/build.ninja" ]]; then
     rm -rf "$BUILD"
     PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" PKG_CONFIG_PATH= \
     meson setup "$BUILD" --cross-file "$CROSS" \
-        -Denable-https=false -Dshared_fluid=false -Dmri_version=3.1
+        -Denable-https=false -Dshared_fluid=true -Dmri_version=3.1
 fi
 meson compile -C "$BUILD"
 
@@ -60,6 +66,7 @@ LIBS=(
     "$PREFIX"/lib/libvorbisfile.a
     "$PREFIX"/lib/libvorbis.a
     "$PREFIX"/lib/libogg.a
+    "$PREFIX"/lib/libfluidsynth.a
 )
 # libruby.3.1-static.a carries dummy Init_ext/Init_enc (dmyext.o, dmyenc.o)
 # for programs without static extensions. Left in, they win over the real

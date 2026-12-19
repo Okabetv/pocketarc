@@ -208,6 +208,26 @@ $(LIBDIR)/libopenal.a: | init_dirs
 		-DALSOFT_INSTALL_EXAMPLES=OFF -DALSOFT_INSTALL_UTILS=OFF -DALSOFT_REQUIRE_COREAUDIO=ON && \
 	$(MAKE) -j$(NPROC) && $(MAKE) install
 
+# --- FluidSynth (MIDI music) ---------------------------------------------
+# Linked in (mkxp-z SHARED_FLUID): an iOS app cannot load its own dylib the
+# way Android loads libfluidsynth.so. No glib (osal=cpp11), no audio drivers:
+# mkxp-z only asks it for samples. LGPL 2.1, same version as Android.
+FLUID_OFF := -Denable-coreaudio=off -Denable-coremidi=off -Denable-aufile=off -Denable-dbus=off \
+	-Denable-jack=off -Denable-ladspa=off -Denable-libinstpatch=off -Denable-libsndfile=off \
+	-Denable-midishare=off -Denable-network=off -Denable-oss=off -Denable-sdl2=off -Denable-sdl3=off \
+	-Denable-pulseaudio=off -Denable-pipewire=off -Denable-readline=off -Denable-openmp=off \
+	-Denable-systemd=off -Denable-native-dls=off -Denable-portaudio=off
+$(LIBDIR)/libfluidsynth.a: | init_dirs
+	cd fluidsynth && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
+	$(CMAKE) -Dosal=cpp11 -Denable-threads=on -Denable-framework=off $(FLUID_OFF) && \
+	$(MAKE) -j$(NPROC) libfluidsynth
+	cp fluidsynth/cmakebuild/src/libfluidsynth.a $(LIBDIR)/
+	mkdir -p $(INCDIR)/fluidsynth
+	cp fluidsynth/include/fluidsynth.h $(INCDIR)/
+	cp fluidsynth/include/fluidsynth/*.h $(INCDIR)/fluidsynth/
+	cp fluidsynth/cmakebuild/include/fluidsynth/*.h $(INCDIR)/fluidsynth/
+	printf 'prefix=%s\nincludedir=$${prefix}/include\nlibdir=$${prefix}/lib\nName: fluidsynth\nDescription: FluidSynth (iOS, static)\nVersion: 2.5.1\nLibs: -L$${libdir} -lfluidsynth\nLibs.private: -lc++ -lm\nCflags: -I$${includedir}\n' "$(BUILD_PREFIX)" > $(PKG_CONFIG_LIBDIR)/fluidsynth.pc
+
 # SDL_image and SDL_ttf skip their pkg-config files on Apple platforms; Meson
 # looks for them (mkxp-z only needs the headers: it is a static library).
 $(PKG_CONFIG_LIBDIR)/SDL2_image.pc $(PKG_CONFIG_LIBDIR)/SDL2_ttf.pc: $(LIBDIR)/libSDL2_image.a $(LIBDIR)/libSDL2_ttf.a
@@ -217,7 +237,7 @@ $(PKG_CONFIG_LIBDIR)/SDL2_image.pc $(PKG_CONFIG_LIBDIR)/SDL2_ttf.pc: $(LIBDIR)/l
 deps-core: $(PKG_CONFIG_LIBDIR)/SDL2_image.pc $(PKG_CONFIG_LIBDIR)/SDL2_ttf.pc $(LIBDIR)/libogg.a $(LIBDIR)/libvorbis.a $(LIBDIR)/libtheora.a $(LIBDIR)/libpng.a \
 	$(LIBDIR)/libpixman-1.a $(LIBDIR)/libphysfs.a $(LIBDIR)/libfreetype.a \
 	$(LIBDIR)/libSDL2.a $(LIBDIR)/libSDL2_image.a $(LIBDIR)/libSDL2_ttf.a \
-	$(LIBDIR)/libSDL2_sound.a $(LIBDIR)/libuchardet.a $(LIBDIR)/libopenal.a
+	$(LIBDIR)/libSDL2_sound.a $(LIBDIR)/libuchardet.a $(LIBDIR)/libopenal.a $(LIBDIR)/libfluidsynth.a
 
 # --- Ruby (static, extensions linked in) ----------------------------------
 # iOS has no system(): Ruby only calls it when it thinks there is no working
