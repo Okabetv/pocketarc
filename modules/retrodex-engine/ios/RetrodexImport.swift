@@ -160,8 +160,21 @@ enum RetrodexImport {
     }
   }
 
+  /// True if [url] is inside [root], looking only at the path text ("." and
+  /// ".." resolved). Not standardizedFileURL: on a real device it turns
+  /// /private/var/... into /var/... only for files that already exist, so the
+  /// temporary folder of a patch (tmp is under /private/var) never matched the
+  /// files still to be extracted into it (ERR_ZIP_INCOMPLETE on the iPad,
+  /// while the simulator, whose folders are not under /private, worked).
   static func isInside(_ url: URL, _ root: URL) -> Bool {
-    url.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/")
+    func clean(_ u: URL) -> String {
+      var parts: [Substring] = []
+      for c in u.path.split(separator: "/") where c != "." {
+        if c == ".." { _ = parts.popLast() } else { parts.append(c) }
+      }
+      return "/" + parts.joined(separator: "/")
+    }
+    return clean(url).hasPrefix(clean(root) + "/")
   }
 
   /// Folder with Game.ini: [dir] or a subfolder, up to 3 levels down.
