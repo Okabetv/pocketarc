@@ -507,7 +507,7 @@ class RetrodexGamesTest < Minitest::Test
     opalo = eval(SRC[/^module RetrodexOpalo\n.*?^\tROWS = (\{.*?^\t\})/m, 1] || raise("Opalo ROWS not found"))
     tables = [opalo, RetrodexReborn::ROWS, RetrodexFireAsh::ROWS, RetrodexUT::ROWS,
               RetrodexPokeZ::ROWS, RetrodexDesolation::ROWS, RetrodexGSVitro::ROWS,
-              RetrodexTGOM::ROWS]
+              RetrodexTGOM::ROWS, RetrodexTGOMRankUp::ROWS]
     tables.each do |rows|
       assert_equal langs, rows.keys
       rows.each_value { |list| assert_equal rows["en"].map(&:first), list.map(&:first) }
@@ -515,7 +515,7 @@ class RetrodexGamesTest < Minitest::Test
     [RetrodexReborn::CHOICE, RetrodexReborn::AFTER, RetrodexUT::TYPE_HELP,
      RetrodexUT::TURBO_TEXT, RetrodexUT::SHOOT_TEXT, RetrodexXeno::TYPE_HELP,
      RetrodexPokeZ::PRESS, RetrodexPokeZ::AFTER_PAGE, RetrodexGSVitro::PRESS,
-     RetrodexTGOM::PRESS, RetrodexTGOM::EMPTY_READY].each { |t| assert_equal langs, t.keys }
+     RetrodexTGOM::PRESS, RetrodexTGOM::EMPTY_READY, RetrodexTGOMRankUp::EMPTY_READY].each { |t| assert_equal langs, t.keys }
   end
 
   # Opalo "Map - Klein": a screen capture made of Windows calls gave an empty
@@ -790,6 +790,30 @@ class RetrodexGamesTest < Minitest::Test
     assert_equal "  if false   # Keyboard\n", RetrodexSource.apply(entry, RetrodexTGOM::TEXT_ENTRY, "test")
     ready = "    pbMessage(_INTL(\"An item in the Bag can be registered to this key for instant use.\"))\n"
     assert_includes RetrodexSource.apply(ready, RetrodexTGOM::READY, "test"), "RetrodexTGOM::EMPTY_READY"
+  end
+
+
+  # This Gym of Mine RankUp (Essentials 20.1): page up and down in lists
+  # (JUMPUP on the A key, JUMPDOWN on S) answer to L/SELECT and R.
+  def test_tgom_rankup_buttons_and_options
+    mod = Module.new do
+      def self.trigger?(b) b == Input::L || b == Input::R end
+      def self.press?(b) false end
+      def self.repeat?(b) b == Input::R end
+      def self.release?(b) false end
+    end
+    mod.singleton_class.prepend(RetrodexTGOMRankUp::Buttons)
+    assert mod.trigger?(Input::X), "JUMPUP on L"
+    assert mod.trigger?(Input::Y), "JUMPDOWN on R"
+    assert mod.repeat?(Input::Y)
+    refute mod.repeat?(Input::X)
+    refute mod.press?(Input::Y)
+    opts = "  \"name\"        => _INTL(\"Text Entry\"),\n  \"order\"       => 110,\n" \
+           "  \"name\"        => _INTL(\"Screen Size\"),\n  \"order\"       => 120,\n"
+    out = RetrodexSource.apply(opts, RetrodexTGOMRankUp::OPTIONS, "test")
+    assert_equal 2, out.scan("\"condition\"   => proc { next false },").length
+    entry = "  if ($PokemonSystem.textinput == 1 rescue false)   # Keyboard\n"
+    assert_equal "  if false   # Keyboard\n", RetrodexSource.apply(entry, RetrodexTGOMRankUp::TEXT_ENTRY, "test")
   end
 
 end
