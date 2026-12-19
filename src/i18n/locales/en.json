@@ -44,6 +44,8 @@
     "exportNone": "No saves to export: you haven't saved in this game yet.",
     "importNone": "No saves imported: pick .rxdata files exported from Retrodex or a PC.",
     "importHint": "If the game doesn't find your progress, check you picked your own save (usually Game.rxdata or A.rxdata), not files that come with the game.",
+    "importNoneRom": "No save imported: pick a .sav (or .srm, .dsv) file of this game made by another emulator.",
+    "importHintRom": "The previous save is kept aside. Start the game and choose Continue.",
     "coverPick": "Choose cover from phone",
     "coverNext": "Another cover online",
     "coverReset": "Remove chosen cover",

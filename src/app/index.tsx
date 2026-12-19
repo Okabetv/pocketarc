@@ -174,8 +174,7 @@ export default function LibraryScreen() {
 
   const optionActions = (game: InstalledGame): SheetAction[] => [
     ...(canRenameGames() ? [{ label: t('library.rename'), onPress: () => setRenameFor(game) }] : []),
-    // Cartridge saves of GBA/DS games are not exported yet.
-    ...(canManageSaves() && !isHandheld(game)
+    ...(canManageSaves()
       ? [
           { label: t('library.exportSaves'), onPress: () => saveExport(game) },
           { label: t('library.importSaves'), onPress: () => saveImport(game) },
@@ -273,8 +272,11 @@ export default function LibraryScreen() {
       Alert.alert(
         result.imported.length
           ? t('library.importDone', { count: result.imported.length })
-          : t('library.importNone'),
-        [lines.join('\n'), result.imported.length ? t('library.importHint') : '']
+          : t(isHandheld(game) ? 'library.importNoneRom' : 'library.importNone'),
+        [
+          lines.join('\n'),
+          result.imported.length ? t(isHandheld(game) ? 'library.importHintRom' : 'library.importHint') : '',
+        ]
           .filter(Boolean)
           .join('\n\n')
       );

@@ -47,6 +47,8 @@
     "exportNone": "No hay partidas que exportar: aún no has guardado en este juego.",
     "importNone": "No se ha importado ninguna partida: elige archivos .rxdata exportados desde Retrodex o desde el PC.",
     "importHint": "Si el juego no encuentra tu partida, comprueba que has elegido tu archivo de guardado (normalmente Game.rxdata o A.rxdata) y no archivos que vienen con el juego.",
+    "importNoneRom": "No se importó ninguna partida: elige un archivo .sav (o .srm, .dsv) de este juego hecho con otro emulador.",
+    "importHintRom": "La partida anterior se guarda aparte. Inicia el juego y elige Continuar.",
     "coverPick": "Elegir portada del teléfono",
     "coverNext": "Otra portada en línea",
     "coverReset": "Quitar la portada elegida",
