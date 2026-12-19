@@ -15,7 +15,8 @@
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "UIRequiresFullScreen": true
+        "UIRequiresFullScreen": true,
+        "NSBluetoothAlwaysUsageDescription": "Retrodex uses Bluetooth only to connect wireless game controllers."
       }
     },
     "android": {
