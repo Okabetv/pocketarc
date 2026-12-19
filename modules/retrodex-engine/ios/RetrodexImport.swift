@@ -401,10 +401,12 @@ enum RetrodexImport {
       if done - last > 2 * 1024 * 1024 { last = done; progress(done / 2, total, 0) }
     }
     let steps = ["scripts", "messages", "maps", "pictures", "writing"]
-    let patch = RetrodexAdaptivePatch(game: game, data: work, resolve: { resolveCaseInsensitive(game, $0) }) { step in
-      if let i = steps.firstIndex(of: step) {
-        progress(Int64(Double(total) * (0.5 + 0.5 * Double(i + 1) / Double(steps.count + 1))), total, 0)
-      }
+    let resolve: (String) -> URL = { relative in resolveCaseInsensitive(game, relative) }
+    let patch = RetrodexAdaptivePatch(game: game, data: work, resolve: resolve) { (step: String) in
+      guard let i = steps.firstIndex(of: step) else { return }
+      let share: Double = 0.5 + 0.5 * Double(i + 1) / Double(steps.count + 1)
+      let at: Int64 = Int64(Double(total) * share)
+      progress(at, total, 0)
     }
     let result: RetrodexAdaptivePatch.Result
     do {

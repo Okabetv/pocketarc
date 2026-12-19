@@ -217,7 +217,9 @@ FLUID_OFF := -Denable-coreaudio=off -Denable-coremidi=off -Denable-aufile=off -D
 	-Denable-midishare=off -Denable-network=off -Denable-oss=off -Denable-sdl2=off -Denable-sdl3=off \
 	-Denable-pulseaudio=off -Denable-pipewire=off -Denable-readline=off -Denable-openmp=off \
 	-Denable-systemd=off -Denable-native-dls=off -Denable-portaudio=off
-$(LIBDIR)/libfluidsynth.a: | init_dirs
+# The target is the .pc file, written last: a cached libfluidsynth.a from a
+# half-finished build must not skip the headers.
+$(PKG_CONFIG_LIBDIR)/fluidsynth.pc: | init_dirs
 	cd fluidsynth && rm -rf cmakebuild && mkdir cmakebuild && cd cmakebuild && \
 	$(CMAKE) -Dosal=cpp11 -Denable-threads=on -Denable-framework=off $(FLUID_OFF) && \
 	$(MAKE) -j$(NPROC) libfluidsynth
@@ -238,7 +240,7 @@ $(PKG_CONFIG_LIBDIR)/SDL2_image.pc $(PKG_CONFIG_LIBDIR)/SDL2_ttf.pc: $(LIBDIR)/l
 deps-core: $(PKG_CONFIG_LIBDIR)/SDL2_image.pc $(PKG_CONFIG_LIBDIR)/SDL2_ttf.pc $(LIBDIR)/libogg.a $(LIBDIR)/libvorbis.a $(LIBDIR)/libtheora.a $(LIBDIR)/libpng.a \
 	$(LIBDIR)/libpixman-1.a $(LIBDIR)/libphysfs.a $(LIBDIR)/libfreetype.a \
 	$(LIBDIR)/libSDL2.a $(LIBDIR)/libSDL2_image.a $(LIBDIR)/libSDL2_ttf.a \
-	$(LIBDIR)/libSDL2_sound.a $(LIBDIR)/libuchardet.a $(LIBDIR)/libopenal.a $(LIBDIR)/libfluidsynth.a
+	$(LIBDIR)/libSDL2_sound.a $(LIBDIR)/libuchardet.a $(LIBDIR)/libopenal.a $(PKG_CONFIG_LIBDIR)/fluidsynth.pc
 
 # --- Ruby (static, extensions linked in) ----------------------------------
 # iOS has no system(): Ruby only calls it when it thinks there is no working
