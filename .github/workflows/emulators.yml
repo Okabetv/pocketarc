@@ -1,6 +1,6 @@
 # Builds the handheld emulators used by Retrodex for GBA and DS games and
 # publishes the native libraries as assets of the "emu-build" pre-release:
-#   - libretrodroid.so        LibretroDroid (GPL-3.0), libretro frontend
+#   - liblibretrodroid.so     LibretroDroid (GPL-3.0), libretro frontend
 #   - libmgba_libretro.so     mGBA (MPL-2.0), GBA / GB / GBC
 #   - libmelondsds_libretro.so melonDS DS (GPL-3.0), Nintendo DS
 # Pinned versions: emulators/versions.env. No game, BIOS or firmware is
@@ -84,7 +84,8 @@ jobs:
             libretrodroid)
               cmake -S src/libretrodroid/src/main/cpp -B build "${COMMON[@]}" -DANDROID_STL=c++_static
               cmake --build build --target libretrodroid -j"$(nproc)"
-              OUT=$(find build -name 'libretrodroid.so' | head -1); NAME=libretrodroid.so ;;
+              # System.loadLibrary("libretrodroid") opens liblibretrodroid.so.
+              OUT=$(find build -name 'liblibretrodroid.so' | head -1); NAME=liblibretrodroid.so ;;
             mgba)
               cmake -S src -B build "${COMMON[@]}" -DANDROID_STL=c++_static \
                 -DBUILD_LIBRETRO=ON -DBUILD_SHARED=OFF -DBUILD_STATIC=OFF \
