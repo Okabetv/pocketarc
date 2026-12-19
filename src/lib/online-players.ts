@@ -16,6 +16,7 @@ import { AppState, Platform } from 'react-native';
 
 import { setOnlineSession } from '../../modules/retrodex-engine';
 import { SUPABASE_KEY, SUPABASE_URL } from './error-report';
+import { isUuid, randomUuid } from './random-id';
 
 const ENABLED_KEY = 'retrodex.online.enabled';
 /** Id of the session that started a game, until the app is back. */
@@ -42,14 +43,6 @@ let timer: ReturnType<typeof setInterval> | null = null;
 export type OnlineState = OnlineCount | 'offline' | null;
 let last: OnlineState = null;
 const listeners = new Set<(c: OnlineState) => void>();
-
-function randomUuid(): string {
-  const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16));
-  hex[12] = '4';
-  hex[16] = ((parseInt(hex[16], 16) & 3) | 8).toString(16);
-  const h = hex.join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
 
 export async function isOnlineEnabled(): Promise<boolean> {
   return (await AsyncStorage.getItem(ENABLED_KEY)) !== 'false';
@@ -121,14 +114,15 @@ async function closeGameSession(): Promise<void> {
   try {
     const id = await AsyncStorage.getItem(GAME_SESSION_KEY);
     if (!id) return;
-    if (id !== sessionId && !(await sayBye(id))) return; // offline: retry next time
+    // Broken ids (saved on emulators by older versions) are just dropped.
+    if (isUuid(id) && id !== sessionId && !(await sayBye(id))) return; // offline: retry next time
     await AsyncStorage.removeItem(GAME_SESSION_KEY);
   } catch {
     // ignore
   }
 }
 
-/** Removes a session from the counter; true if the server answered. */
+/** Removes a session from the counter; false only when it should be retried. */
 async function sayBye(id: string): Promise<boolean> {
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/retrodex_bye`, {
@@ -140,7 +134,7 @@ async function sayBye(id: string): Promise<boolean> {
       },
       body: JSON.stringify({ session_id: id }),
     });
-    return res.ok;
+    return res.status < 500; // 4xx: retrying would not help
   } catch {
     return false;
   }
