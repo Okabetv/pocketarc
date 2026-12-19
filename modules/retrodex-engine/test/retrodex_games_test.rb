@@ -535,7 +535,9 @@ class RetrodexGamesTest < Minitest::Test
     RetrodexSnapshot.stub(:capture, ->(w, h) { [:engine, w, h] }) do
       assert_equal [:engine, 512, 384], SnapTest.snap_to_bitmap
     end
-    assert_nil RetrodexSnapshot.fix("def self.snap_to_bitmap; return nil; end")
+    # GS Vitro, Xenoverse, Opalo: an empty capture when no resize script is found.
+    assert_equal "    def self.snap_to_bitmap; RetrodexSnapshot.capture(width, height); end\n",
+                 RetrodexSnapshot.fix("    def self.snap_to_bitmap; return nil; end\n")
     assert_nil RetrodexSnapshot.fix("bmp = Graphics.snap_to_bitmap")
   end
 

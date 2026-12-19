@@ -1681,8 +1681,17 @@ module RetrodexSnapshot
 		part
 	end
 
-	# The game's script with its Windows capture renamed, or nil if it has none.
+	# GS Vitro (PSystem_System) stubs the capture when it finds no resize
+	# script: "def self.snap_to_bitmap; return nil; end". Trainer battle
+	# intros then stopped on the nil picture.
+	NIL_DEF = /def self\.snap_to_bitmap;[ \t]*return nil;[ \t]*end/
+
+	# The game's script with its Windows capture renamed (or its empty
+	# capture replaced), or nil if it has none.
 	def self.fix(src)
+		if src =~ NIL_DEF
+			return src.gsub(NIL_DEF, 'def self.snap_to_bitmap; RetrodexSnapshot.capture(width, height); end')
+		end
 		return nil unless src.b =~ WINDOWS_CAPTURE && src =~ OLD_DEF
 		src.gsub(OLD_DEF) do
 			"#{$1}def self.snap_to_bitmap; RetrodexSnapshot.capture(width, height); end\n" \
