@@ -10,6 +10,9 @@ extern NSString *const RetrodexInGameMenuNotification;
 /// On-screen gamepad over the game window (Nintendo-style, like Android).
 @interface RetrodexGamepad : NSObject
 + (void)start;
+/// Like start; once the game window is up, also hides the app's own window
+/// (portrait only), so rotating an iPad can't turn the screen under the game.
++ (void)startHidingAppWindow:(nullable UIWindow *)appWindow;
 + (void)stop;
 @end
 

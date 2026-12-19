@@ -405,6 +405,7 @@ static NSString *MenuText(NSString *key)
 
 static NSTimer *sTimer;
 static __weak RetrodexGamepadView *sView;
+static __weak UIWindow *sAppWindow;
 
 + (UIView *)gameRootView
 {
@@ -426,6 +427,9 @@ static __weak RetrodexGamepadView *sView;
   UIView *root = [self gameRootView];
   if (!root)
     return;
+  UIWindow *app = sAppWindow;
+  if (app && !app.hidden && root.window.isKeyWindow)
+    app.hidden = YES;
   RetrodexGamepadView *view = sView;
   if (view && view.superview == root) {
     if (root.subviews.lastObject != view)
@@ -437,6 +441,12 @@ static __weak RetrodexGamepadView *sView;
   view.frame = root.bounds;
   [root addSubview:view];
   sView = view;
+}
+
++ (void)startHidingAppWindow:(UIWindow *)appWindow
+{
+  [self start];
+  sAppWindow = appWindow;
 }
 
 + (void)start
@@ -452,6 +462,8 @@ static __weak RetrodexGamepadView *sView;
   sTimer = nil;
   [sView removeFromSuperview];
   sView = nil;
+  sAppWindow.hidden = NO;
+  sAppWindow = nil;
 }
 
 @end

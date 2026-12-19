@@ -31,6 +31,9 @@ static BOOL sRunning = NO;
     return NO;
   sRunning = YES;
   [self setEngineEnv:@"RETRODEX_GAME_PATH" value:path];
+  // SDL's view controller allows only these (SDL reads hints from the
+  // environment): games are landscape, on iPad too.
+  [self setEngineEnv:@"SDL_IOS_ORIENTATIONS" value:@"LandscapeLeft LandscapeRight"];
 
   // The React Native window, shown again when the game ends.
   UIWindow *appWindow = nil;
@@ -50,11 +53,12 @@ static BOOL sRunning = NO;
     static char arg0[] = "retrodex";
     char *argv[] = { arg0, NULL };
     NSLog(@"[Retrodex] starting game in %@", path);
-    [RetrodexGamepad start];
+    [RetrodexGamepad startHidingAppWindow:appWindow];
     int code = SDL_main(1, argv);
     NSLog(@"[Retrodex] game ended (%d)", code);
     [RetrodexGamepad stop];
     sRunning = NO;
+    appWindow.hidden = NO;
     [appWindow makeKeyAndVisible];
     if (@available(iOS 16.0, *)) {
       [appWindow.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
