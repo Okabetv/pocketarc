@@ -24,6 +24,23 @@ object Handheld {
   val romSystems = mapOf("gba" to "gba", "gb" to "gb", "gbc" to "gbc", "sgb" to "gb", "nds" to "nds")
   val patchExtensions = setOf("ips", "ups", "bps", "xdelta", "xdelta3", "vcdiff")
 
+  /** Cartridge saves from other emulators (raw SRAM; .dsv has a DeSmuME footer). */
+  val saveExtensions = setOf("sav", "srm", "dsv", "sa1")
+  const val MAX_SAVE_BYTES = 16 * 1024 * 1024
+
+  private val DESMUME_MARKER = "|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:".toByteArray()
+
+  /** Drops the footer DeSmuME (and DraStic) append to .dsv saves. */
+  fun stripDesmumeFooter(data: ByteArray): ByteArray {
+    val m = DESMUME_MARKER
+    for (i in data.size - m.size downTo maxOf(0, data.size - 256)) {
+      var match = true
+      for (j in m.indices) if (data[i + j] != m[j]) { match = false; break }
+      if (match) return data.copyOf(i)
+    }
+    return data
+  }
+
   fun systemOf(name: String): String? = romSystems[name.substringAfterLast('.', "").lowercase()]
   fun isPatchName(name: String) = name.substringAfterLast('.', "").lowercase() in patchExtensions
   fun isRomSystem(system: String?) = system != null && system in romSystems.values

@@ -777,6 +777,72 @@ class RetrodexEngineModule : Module() {
   private fun isHandheldGame(dir: File): Boolean =
     dir.isDirectory && Handheld.isRomSystem(readMeta(dir).optString("system", null))
 
+  /** An RPG Maker game (Game.ini) or a GBA/DS game (retrodex.json with a system). */
+  private fun isGameDir(dir: File) = File(dir, "Game.ini").isFile || isHandheldGame(dir)
+
+  /**
+   * Exports the cartridge save of a GBA/DS game as "<title>.sav", the name
+   * mGBA, melonDS and most emulators on PC look for next to the ROM.
+   */
+  private fun exportCartridgeSave(game: File, tree: Uri): List<String> {
+    val sram = File(MainActivity.saveDirFor(context, game.absolutePath), HandheldActivity.SRAM_FILE)
+    if (!sram.isFile || sram.length() == 0L) return emptyList()
+    val title = readMeta(game).optString("title", game.name)
+    val name = title.replace(Regex("[\\\\/:*?\"<>|]"), "").trim().ifEmpty { "game" } + ".sav"
+    return if (SaveTransfer.exportAs(context, tree, sram, name)) listOf(name) else emptyList()
+  }
+
+  /**
+   * Imports one cartridge save (.sav, .srm, .dsv, .sa1) made by another
+   * emulator into a GBA/DS game. The previous save is kept as game.sav.bak.
+   * Returns (imported names, skipped names).
+   */
+  private fun importCartridgeSave(game: File, uris: List<Uri>): Pair<List<String>, List<String>> {
+    val imported = mutableListOf<String>()
+    val skipped = mutableListOf<String>()
+    val dir = MainActivity.saveDirFor(context, game.absolutePath).apply { mkdirs() }
+    for (uri in uris) {
+      val name = SaveTransfer.displayName(context, uri) ?: uri.lastPathSegment ?: "?"
+      val ext = name.substringAfterLast('.', "").lowercase()
+      // One game has one cartridge save: take the first valid file only.
+      if (imported.isNotEmpty() || ext !in Handheld.saveExtensions) {
+        skipped.add(name)
+        continue
+      }
+      val data = try {
+        context.contentResolver.openInputStream(uri)?.use { readAtMost(it, Handheld.MAX_SAVE_BYTES + 1) }
+          ?.takeIf { it.size in 1..Handheld.MAX_SAVE_BYTES }
+      } catch (e: Exception) {
+        null
+      }
+      if (data == null) {
+        skipped.add(name)
+        continue
+      }
+      val sram = File(dir, HandheldActivity.SRAM_FILE)
+      if (sram.isFile) sram.copyTo(File(dir, HandheldActivity.SRAM_FILE + ".bak"), overwrite = true)
+      val tmp = File(dir, HandheldActivity.SRAM_FILE + ".part")
+      tmp.writeBytes(Handheld.stripDesmumeFooter(data))
+      if (!tmp.renameTo(sram)) {
+        tmp.copyTo(sram, overwrite = true)
+        tmp.delete()
+      }
+      imported.add(name)
+    }
+    return imported to skipped
+  }
+
+  private fun readAtMost(input: java.io.InputStream, limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    while (out.size() < limit) {
+      val n = input.read(buf, 0, minOf(buf.size, limit - out.size()))
+      if (n < 0) break
+      out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+  }
+
   private fun isZip(uri: Uri) = Handheld.looksLikeZip(Handheld.readHead(context.contentResolver, uri, 4))
 
   /**
@@ -986,6 +1052,8 @@ class RetrodexEngineModule : Module() {
             val tree = data?.data
             if (payload.resultCode != Activity.RESULT_OK || tree == null) {
               promise.resolve(null)
+            } else if (isHandheldGame(game)) {
+              promise.resolve(mapOf("exported" to exportCartridgeSave(game, tree)))
             } else {
               val saves = SaveTransfer.findUserSaves(MainActivity.saveDirFor(context, game.absolutePath), game)
               promise.resolve(mapOf("exported" to SaveTransfer.exportFiles(context, tree, saves)))
@@ -996,6 +1064,9 @@ class RetrodexEngineModule : Module() {
             if (uris.isEmpty()) data?.data?.let { uris.add(it) }
             if (payload.resultCode != Activity.RESULT_OK || uris.isEmpty()) {
               promise.resolve(null)
+            } else if (isHandheldGame(game)) {
+              val result = importCartridgeSave(game, uris)
+              promise.resolve(mapOf("imported" to result.first, "skipped" to result.second))
             } else {
               val dir = MainActivity.saveDirFor(context, game.absolutePath)
               val result = SaveTransfer.importUserSaves(context, uris, dir, game)
@@ -1317,7 +1388,7 @@ class RetrodexEngineModule : Module() {
       if (kind != "hero" && kind != "grid") throw IllegalArgumentException("Unknown art kind: $kind")
       if (!url.startsWith("https://")) throw IllegalArgumentException("Only https images")
       val game = File(gamePath)
-      if (!File(game, "Game.ini").isFile) throw IllegalArgumentException("Game.ini not found in $gamePath")
+      if (!isGameDir(game)) throw IllegalArgumentException("Game.ini not found in $gamePath")
       val ext = url.substringBefore('?').substringAfterLast('.', "png")
       storeArt(game, kind, ext, credit) { out ->
         val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
@@ -1336,7 +1407,7 @@ class RetrodexEngineModule : Module() {
 
     // Lets the user pick a picture from the phone as the game's cover.
     AsyncFunction("pickCover") { gamePath: String, promise: Promise ->
-      if (!File(gamePath, "Game.ini").isFile) {
+      if (!isGameDir(File(gamePath))) {
         promise.reject("ERR_NO_GAME", "Game.ini not found in $gamePath", null)
         return@AsyncFunction
       }
@@ -1485,7 +1556,7 @@ class RetrodexEngineModule : Module() {
       promise.reject("ERR_PICK_PENDING", "A file picker is already open", null)
       return
     }
-    if (!File(gamePath, "Game.ini").isFile) {
+    if (!isGameDir(File(gamePath))) {
       promise.reject("ERR_NO_GAME", "Game.ini not found in $gamePath", null)
       return
     }

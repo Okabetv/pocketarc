@@ -72,7 +72,7 @@ class HandheldActivity : Activity() {
   private var menuOpen = false
   private var backCallback: Any? = null
 
-  private val sramFile get() = File(saveDir, "game.sav")
+  private val sramFile get() = File(saveDir, SRAM_FILE)
   private val stateFile get() = File(saveDir, "quick.state")
 
   private val autosave = object : Runnable {
@@ -527,6 +527,8 @@ class HandheldActivity : Activity() {
     const val EXTRA_SYSTEM = "system"
     const val EXTRA_ROM = "rom"
     const val EXTRA_TITLE = "title"
+    /** Cartridge save in files/saves/<game>/ (raw SRAM, the same as a .sav on PC). */
+    const val SRAM_FILE = "game.sav"
     private const val AUTOSAVE_MS = 60_000L
     private const val BUTTON_ALPHA = 0.55f
   }
