@@ -21,6 +21,7 @@ import {
   type PlayDownload,
   type PlayUpdate,
 } from '@/lib/app-updates';
+import { markProblemsSeen, noteFor, useFixedProblems, type FixedProblem } from '@/lib/resolved-reports';
 
 /**
  * Popup shown when the app opens (or comes back) and a newer Retrodex is
@@ -28,7 +29,8 @@ import {
  */
 export function UpdatePrompt() {
   const { apk, apkDownload, play, playDownload, loaded } = useAppUpdates();
-  const { isUpdatePending, downloadedUpdate } = Updates.useUpdates();
+  const { isUpdatePending, downloadedUpdate, isChecking, isDownloading } = Updates.useUpdates();
+  const fixed = useFixedProblems();
   if (!loaded) return null;
 
   // A new APK wins: OTA updates for the old version stop there.
@@ -58,6 +60,30 @@ export function UpdatePrompt() {
     );
   }
 
+  // A report sent by this phone was fixed. If the fix is an update still
+  // being downloaded, wait for it: then the notice offers "Restart now" in
+  // place of the usual "Update ready" popup.
+  if (fixed.length > 0 && !isChecking && !isDownloading) {
+    const otaKey = updateKey('ota', downloadedUpdate?.updateId ?? 'pending');
+    const close = () => {
+      // "Later" also covers the update popup, which would say the same thing.
+      if (isUpdatePending) dismiss(otaKey);
+      void markProblemsSeen();
+    };
+    return (
+      <PromptFrame onClose={close}>
+        <FixedBody
+          problems={fixed}
+          pending={isUpdatePending}
+          onRestart={() => {
+            void markProblemsSeen().finally(restartOnUpdate);
+          }}
+          onClose={close}
+        />
+      </PromptFrame>
+    );
+  }
+
   if (isUpdatePending) {
     const key = updateKey('ota', downloadedUpdate?.updateId ?? 'pending');
     if (isDismissed(key)) return null;
@@ -68,6 +94,64 @@ export function UpdatePrompt() {
     );
   }
   return null;
+}
+
+function FixedBody(props: {
+  problems: FixedProblem[];
+  pending: boolean;
+  onRestart: () => void;
+  onClose: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const { height } = useWindowDimensions();
+  const { problems, pending, onRestart, onClose } = props;
+  const one = problems.length === 1;
+  const unknownGame = t('resolved.unknownGame');
+  return (
+    <>
+      <Text style={styles.title}>{t(one ? 'resolved.titleOne' : 'resolved.titleMany')}</Text>
+      <Text style={styles.body}>
+        {one ? (
+          <>
+            {t('resolved.bodyOneBefore')}
+            <Text style={styles.strong}>{problems[0].game ?? unknownGame}</Text>
+            {t('resolved.bodyOneAfter')}
+          </>
+        ) : (
+          <>
+            {t('resolved.bodyManyBefore')}
+            <Text style={styles.strong}>{t('resolved.errors', { count: problems.length })}</Text>
+            {t('resolved.bodyManyAfter')}
+          </>
+        )}
+      </Text>
+      <View style={styles.notes}>
+        <Text style={styles.notesTitle}>{t('resolved.whatWeFixed')}</Text>
+        <ScrollView style={{ maxHeight: Math.round(height * 0.3) }} contentContainerStyle={styles.noteList}>
+          {problems.map((p) => (
+            <View key={p.ids.join(',')} style={styles.noteRow}>
+              <View style={styles.bullet} />
+              <View style={styles.fixText}>
+                <Text style={styles.fixGame}>{p.game ?? unknownGame}</Text>
+                <Text style={styles.fixNote}>{noteFor(p.note, i18n.language) ?? t('resolved.genericNote')}</Text>
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+      <Text style={styles.hint}>{t(pending ? 'resolved.hintRestart' : 'resolved.hintActive')}</Text>
+      <View style={styles.buttons}>
+        {pending ? (
+          <>
+            <Button label={t('updates.restartNow')} onPress={onRestart} />
+            <Button label={t('updates.later')} variant="secondary" onPress={onClose} />
+          </>
+        ) : (
+          <Button label={t('resolved.backToPlaying')} onPress={onClose} />
+        )}
+      </View>
+    </>
+  );
 }
 
 function OtaBody({ onLater }: { onLater: () => void }) {
@@ -269,6 +353,10 @@ const styles = StyleSheet.create({
   noteRow: { flexDirection: 'row', gap: Spacing.sm, alignItems: 'flex-start' },
   bullet: { width: 6, height: 6, backgroundColor: Colors.primary, marginTop: 7 },
   note: { flex: 1, color: Colors.text, fontSize: 14, lineHeight: 20 },
+  strong: { color: Colors.text, fontWeight: '700' },
+  fixText: { flex: 1, gap: 2 },
+  fixGame: { color: Colors.text, fontFamily: Fonts.labelBold, fontSize: 13 },
+  fixNote: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20 },
   progress: { gap: Spacing.sm },
   buttons: { gap: Spacing.sm },
 });

@@ -218,5 +218,21 @@
     "playTip": "Tieni premuto un gioco nella Libreria per salvataggi, copertina e patch.",
     "helpTitle": "Qualcosa non va?",
     "helpBody": "Se un gioco si blocca, Retrodex invia un rapporto anonimo così possiamo correggerlo (puoi spegnerlo in Impostazioni). Questa guida la ritrovi in Impostazioni → Guida."
+  },
+  "resolved": {
+    "titleOne": "Problema risolto!",
+    "titleMany": "Problemi risolti!",
+    "bodyOneBefore": "Ti ricordi l'errore che hai avuto in ",
+    "bodyOneAfter": "? L'abbiamo corretto, grazie al rapporto inviato dal tuo telefono.",
+    "bodyManyBefore": "Abbiamo corretto ",
+    "errors_one": "{{count}} errore",
+    "errors_other": "{{count}} errori",
+    "bodyManyAfter": " che hai avuto, grazie ai rapporti inviati dal tuo telefono.",
+    "whatWeFixed": "Cosa abbiamo sistemato",
+    "unknownGame": "Retrodex",
+    "genericNote": "Un errore che ti era capitato",
+    "hintRestart": "La correzione è già scaricata: riavvia Retrodex per averla, ci vuole un secondo.",
+    "hintActive": "La correzione è già attiva: riprendi pure da dove eri rimasto.",
+    "backToPlaying": "Torna a giocare"
   }
 }

@@ -221,5 +221,21 @@
     "playTip": "Appuie longuement sur un jeu dans la Bibliothèque pour les sauvegardes, la jaquette et le patch.",
     "helpTitle": "Un problème ?",
     "helpBody": "Si un jeu plante, Retrodex envoie un rapport anonyme pour que nous puissions le corriger (tu peux le désactiver dans Réglages). Tu retrouves ce guide dans Réglages → Guide."
+  },
+  "resolved": {
+    "titleOne": "Problème résolu !",
+    "titleMany": "Problèmes résolus !",
+    "bodyOneBefore": "Tu te souviens de l'erreur dans ",
+    "bodyOneAfter": " ? Nous l'avons corrigée, grâce au rapport envoyé par ton téléphone.",
+    "bodyManyBefore": "Nous avons corrigé ",
+    "errors_one": "{{count}} erreur",
+    "errors_other": "{{count}} erreurs",
+    "bodyManyAfter": " que tu as eues, grâce aux rapports envoyés par ton téléphone.",
+    "whatWeFixed": "Ce que nous avons corrigé",
+    "unknownGame": "Retrodex",
+    "genericNote": "Une erreur qui t'était arrivée",
+    "hintRestart": "La correction est déjà téléchargée : redémarre Retrodex pour l'avoir, ça prend une seconde.",
+    "hintActive": "La correction est déjà active : reprends là où tu t'étais arrêté.",
+    "backToPlaying": "Retour au jeu"
   }
 }
