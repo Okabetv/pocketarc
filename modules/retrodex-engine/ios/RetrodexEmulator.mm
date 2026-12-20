@@ -32,6 +32,18 @@
 
 #include "libretro.h"
 
+// A controller hides the touch pad. The simulator always reports a virtual
+// one, which would hide the pad in every test screenshot: ignore it there.
+static BOOL RetrodexEmuControllerConnected(void)
+{
+#if TARGET_OS_SIMULATOR
+  return NO;
+#else
+  return GCController.controllers.count > 0;
+#endif
+}
+
+
 static NSString *const kSramFile = @"game.sav";
 static const int kSlots = 3;
 static const CGFloat kButtonAlpha = 0.55;
@@ -201,6 +213,9 @@ static void CoreLog(enum retro_log_level level, const char *fmt, ...)
   size_t n = strlen(buf);
   while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
     buf[--n] = 0;
+  // Noise: mGBA logs every DMA, melonDS DS every option it does not get.
+  if (!strncmp(buf, "GBA DMA", 7) || !strncmp(buf, "Failed to get value", 19))
+    return;
   EmuLog(@"core: %s", buf);
 }
 
@@ -1118,7 +1133,7 @@ typedef NS_ENUM(NSInteger, RetrodexEmuMode) { RetrodexEmuModeGBA, RetrodexEmuMod
   _mode = mode;
   for (UIView *v in _controls.subviews.copy)
     [v removeFromSuperview];
-  BOOL controller = GCController.controllers.count > 0;
+  BOOL controller = RetrodexEmuControllerConnected();
   _controls.hidden = controller;
 
   // Sizes from the approved Android layout, drawn for a 380 pt tall landscape
@@ -1354,7 +1369,7 @@ typedef NS_ENUM(NSInteger, RetrodexEmuMode) { RetrodexEmuModeGBA, RetrodexEmuMod
       gPadButtons.store(m);
     };
   }
-  if (GCController.controllers.count == 0)
+  if (!RetrodexEmuControllerConnected())
     gPadButtons.store(0);
   if (self.isViewLoaded)
     [self relayout];
