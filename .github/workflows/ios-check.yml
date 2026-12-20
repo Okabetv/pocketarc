@@ -115,6 +115,19 @@ jobs:
           echo "--- engine stderr"; tail -100 shots/engine-stderr.txt || true
           echo "--- app log (filtered)"
           grep -vE "\((CoreFoundation|AudioToolbox|AudioToolboxCore|libEmbeddedSystemAUs.dylib|CoreAudio|caulk|UIKitCore|FrontBoardServices|RunningBoardServices|BaseBoard|CFNetwork|libsystem_info.dylib|Network|CoreMotion|GameController)\)" app.log | tail -150 || true
+      - name: Error dialog becomes a report
+        run: |
+          # A Ruby error that stops the game shows the engine's error dialog;
+          # the app must save it as an error report (engine/ios/patches/0108).
+          DATA=$(xcrun simctl get_app_container "$DEVICE" io.github.nelloascioneweb.retrodex data)
+          printf 'raise "Retrodex error report test"\n' > "$DATA/tmp/raise.rb"
+          xcrun simctl terminate "$DEVICE" io.github.nelloascioneweb.retrodex || true
+          SIMCTL_CHILD_RETRODEX_TEST_PRELOAD="$DATA/tmp/raise.rb" SIMCTL_CHILD_RETRODEX_AUTOPLAY=TestGame \
+            xcrun simctl launch --stdout="$PWD/shots/report-stdout.txt" --stderr="$PWD/shots/report-stderr.txt" \
+            "$DEVICE" io.github.nelloascioneweb.retrodex
+          sleep 20; xcrun simctl io "$DEVICE" screenshot shots/report.png >/dev/null 2>&1 || true
+          xcrun simctl terminate "$DEVICE" io.github.nelloascioneweb.retrodex || true
+          grep -h "error report saved" shots/report-stdout.txt || { echo "::error::no error report for the engine dialog"; tail -60 shots/report-stdout.txt; exit 1; }
       - name: Handheld test ROMs
         continue-on-error: true
         uses: actions/download-artifact@v4

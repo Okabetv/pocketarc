@@ -501,6 +501,24 @@ enum RetrodexReports {
   }
 }
 
+/// Called by the engine (engine/ios/patches/0108) when it shows an error
+/// dialog, e.g. a Ruby exception that stops the game: saved as a report like
+/// the Android engine's dialogs (ErrorReports.saveEngineMessage).
+@_cdecl("RetrodexOnMessageBox")
+func retrodexOnMessageBox(_ flags: Int32, _ message: UnsafePointer<CChar>?) {
+  let text = message.map { String(cString: $0) } ?? ""
+  var report: [String: Any] = [
+    // SDL_MESSAGEBOX_ERROR = 0x10; other dialogs come from the game's own print.
+    "kind": (flags & 0x10) != 0 ? "ruby" : "engine_message",
+    "message": text,
+  ]
+  if let path = RetrodexInGameMenu.gamePath { report["game_path"] = path }
+  guard let data = try? JSONSerialization.data(withJSONObject: report),
+        let json = String(data: data, encoding: .utf8) else { return }
+  RetrodexReports.save(json)
+  testLog("[Retrodex] error report saved: \(report["kind"] ?? "") \(text.suffix(120))")
+}
+
 /// Test output (simulator checks read the app's stdout): flushed at once.
 func testLog(_ text: String) {
   print(text)

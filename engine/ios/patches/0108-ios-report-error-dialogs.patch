@@ -1,0 +1,23 @@
+diff --git a/src/eventthread.cpp b/src/eventthread.cpp
+--- a/src/eventthread.cpp
++++ b/src/eventthread.cpp
+@@ -113,2 +113,10 @@
+ static uint32_t usrIdStart;
++
++#ifdef MKXPZ_BUILD_IOS
++// Retrodex: the app saves the engine's error dialogs (Ruby exceptions that
++// stop the game) as error reports, as the Java side does on Android. Defined
++// in the Expo module (RetrodexEngineModule.swift); weak so the engine links
++// without it.
++extern "C" void RetrodexOnMessageBox(int flags, const char *message) __attribute__((weak));
++#endif
+ 
+@@ -535,4 +543,8 @@
+                     case REQUEST_MESSAGEBOX :
+                     {
++#ifdef MKXPZ_BUILD_IOS
++                        if (RetrodexOnMessageBox)
++                            RetrodexOnMessageBox(event.user.code, (const char*) event.user.data1);
++#endif
+ #ifndef __APPLE__
+                         // Try to format the message with additional newlines
