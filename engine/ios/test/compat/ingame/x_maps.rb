@@ -28,6 +28,7 @@ module QA
 			def update; $qa_tour ? nil : qa_iupdate; end
 		end
 		Object.class_eval { def pbGetTimeNow; Time.local(2026, 6, 15, 12, 0, 0); end }
+		log('cur', 'setup new game')
 		Graphics.transition(0)
 		if defined?(Game) && Game.respond_to?(:start_new)
 			Game.start_new
@@ -57,13 +58,20 @@ module QA
 			$game_map.autoplay; $game_map.update
 			$scene = Scene_Map.new
 		end
+		log('cur', 'setup player')
 		begin
 			pl = $player || $Trainer
 			pbChangePlayer(CFG[:pl] || 0) if !pl || CFG[:pl]
-			pbTrainerName('QA') if !($player || $Trainer)
+			if !($player || $Trainer)
+				# The name screen (the letter grid on the phone) would wait for
+				# a player: the name is given straight away.
+				Object.class_eval { alias_method :qa_enter_name, :pbEnterPlayerName; def pbEnterPlayerName(*a); 'QA'; end } if Object.private_method_defined?(:pbEnterPlayerName) || Object.method_defined?(:pbEnterPlayerName)
+				pbTrainerName('QA')
+			end
 		rescue Exception => e
 			log('errors', "pbChangePlayer #{err(e)}")
 		end
+		log('cur', 'setup scene')
 		$scene = Scene_Map.new unless $scene.is_a?(Scene_Map)
 		$scene.createSpritesets
 		Graphics.transition(0)
