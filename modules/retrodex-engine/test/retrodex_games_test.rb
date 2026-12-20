@@ -2,9 +2,10 @@
 # (modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb,
 # sections retrodex-controls, retrodex-source, retrodex-snapshot, retrodex-reborn,
 # retrodex-fireash, retrodex-ut, retrodex-xeno, retrodex-silent-midi, retrodex-pokez,
-# retrodex-desolation, retrodex-gsvitro). The script lines below are the few lines of each game
-# that the preload expects, as they are in Reborn 19.5.0, Fire Ash 3.7.1,
-# Pokemon Z 2.13, Pokemon Desolation 6.0.0 and Pokemon GS Vitro 2.0.3.
+# retrodex-desolation, retrodex-gsvitro, retrodex-tgom, retrodex-delta). The script lines below are the few lines
+# of each game that the preload expects, as they are in Reborn 19.5.0, Fire Ash 3.7.1,
+# Pokemon Z 2.13, Pokemon Desolation 6.0.0, Pokemon GS Vitro 2.0.3 and
+# Pokemon This Gym of Mine 4.2.3.
 # Run: ruby modules/retrodex-engine/test/retrodex_games_test.rb
 require "minitest/autorun"
 require "minitest/mock"
@@ -68,7 +69,7 @@ end
 PRELOAD = File.expand_path("../android/src/main/assets/retrodex/win32_wrap.rb", __dir__)
 SRC = File.read(PRELOAD)
 eval(SRC[/^module RetrodexRuby18\n.*?^end\n/m] || raise("RetrodexRuby18 not found"), TOPLEVEL_BINDING, PRELOAD)
-%w[retrodex-controls retrodex-source retrodex-snapshot retrodex-reborn retrodex-fireash retrodex-ut retrodex-xeno retrodex-silent-midi retrodex-pokez retrodex-desolation retrodex-gsvitro].each do |name|
+%w[retrodex-controls retrodex-source retrodex-snapshot retrodex-reborn retrodex-fireash retrodex-ut retrodex-xeno retrodex-silent-midi retrodex-pokez retrodex-desolation retrodex-gsvitro retrodex-tgom retrodex-delta].each do |name|
   section = SRC[/^# >>> #{name}.*?^# <<< #{name}$/m] or raise "#{name} section not found"
   eval(section, TOPLEVEL_BINDING, PRELOAD)
 end
@@ -553,14 +554,16 @@ class RetrodexGamesTest < Minitest::Test
     # Opalo's module needs the whole game; only its texts are read here.
     opalo = eval(SRC[/^module RetrodexOpalo\n.*?^\tROWS = (\{.*?^\t\})/m, 1] || raise("Opalo ROWS not found"))
     tables = [opalo, RetrodexReborn::ROWS, RetrodexFireAsh::ROWS, RetrodexUT::ROWS,
-              RetrodexPokeZ::ROWS, RetrodexDesolation::ROWS, RetrodexGSVitro::ROWS]
+              RetrodexPokeZ::ROWS, RetrodexDesolation::ROWS, RetrodexGSVitro::ROWS,
+              RetrodexTGOM::ROWS, RetrodexTGOMRankUp::ROWS]
     tables.each do |rows|
       assert_equal langs, rows.keys
       rows.each_value { |list| assert_equal rows["en"].map(&:first), list.map(&:first) }
     end
     [RetrodexReborn::CHOICE, RetrodexReborn::AFTER, RetrodexUT::TYPE_HELP,
      RetrodexUT::TURBO_TEXT, RetrodexUT::SHOOT_TEXT, RetrodexXeno::TYPE_HELP,
-     RetrodexPokeZ::PRESS, RetrodexPokeZ::AFTER_PAGE, RetrodexGSVitro::PRESS].each { |t| assert_equal langs, t.keys }
+     RetrodexPokeZ::PRESS, RetrodexPokeZ::AFTER_PAGE, RetrodexGSVitro::PRESS,
+     RetrodexTGOM::PRESS, RetrodexTGOM::EMPTY_READY, RetrodexTGOMRankUp::EMPTY_READY].each { |t| assert_equal langs, t.keys }
   end
 
   # Opalo "Map - Klein": a screen capture made of Windows calls gave an empty
@@ -796,6 +799,86 @@ class RetrodexGamesTest < Minitest::Test
   ensure
     RetrodexGSVitro.send(:remove_const, :RAW)
     RetrodexGSVitro.const_set(:RAW, raw)
+  end
+
+
+  # This Gym of Mine 4.2.3 (Essentials 18): the keyboard table reads the keys
+  # the phone sends, X/START open the menu, B is held to run.
+  def test_tgom_keys_menu_and_run
+    keys = "    when Input::A;         return [0x5A,0x57,0x59,0x10] # Z, W, Y, Shift\n" \
+           "    when Input::L;         return [0x41,0x51,0x21]      # A, Q, Page Up\n" \
+           "    when Input::R;         return [0x53,0x22]           # S, Page Down\n" \
+           "    when Input::F5;        return [0x46,0x74,0x09]      # F, F5, Tab\n"
+    out = RetrodexSource.apply(keys, RetrodexTGOM::KEYS, "test")
+    assert_includes out, "when Input::A;         return [0x5A]\n"
+    assert_includes out, "when Input::L;         return [0x51]\n"
+    assert_includes out, "when Input::R;         return [0x57]\n"
+    assert_includes out, "when Input::F5;        return [0x41]\n"
+    map = "      elsif Input.trigger?(Input::B)\n        unless $game_system.menu_disabled or $game_player.moving?\n          $game_temp.menu_calling = true\n" \
+          "      elsif Input.trigger?(Input::A)\n        if $PokemonSystem.runstyle==1\n"
+    out = RetrodexSource.apply(map, RetrodexTGOM::SCENE_MAP, "test")
+    assert_includes out, "elsif Input.trigger?(Input::A)\n        unless $game_system.menu_disabled"
+    assert_includes out, "elsif false\n        if $PokemonSystem.runstyle==1"
+    run = "    input = ($PokemonSystem.runstyle==1) ? $PokemonGlobal.runtoggle : Input.press?(Input::A)\n"
+    assert_equal "    input = Input.press?(Input::B)\n", RetrodexSource.apply(run, RetrodexTGOM::RUN, "test")
+    menu = "      pbUpdateSceneMap\n      if Input.trigger?(Input::B)\n        pbPlayCloseMenuSE\n"
+    assert_includes RetrodexSource.apply(menu, RetrodexTGOM::PAUSE_MENU, "test"), "Input.trigger?(Input::B) || Input.trigger?(Input::A)"
+  end
+
+  def test_tgom_options_and_text_entry
+    opts = "    @PokemonOptions = [\n       EnumOption.new(_INTL(\"Running Key\"),[_INTL(\"Hold\"),_INTL(\"Toggle\")],\n" \
+           "       EnumOption.new(_INTL(\"Text Entry\"),[_INTL(\"Cursor\"),_INTL(\"Keyboard\")],\n" \
+           "       EnumOption.new(_INTL(\"Screen Size\"),[_INTL(\"S\")],\n       EnumOption.new(_INTL(\"Screen Border\"),[_INTL(\"Off\")],\n" \
+           "    ]\n    @PokemonOptions = pbAddOnOptions(@PokemonOptions)\n"
+    out = RetrodexSource.apply(opts, RetrodexTGOM::OPTIONS, "test")
+    assert_equal 4, out.scan("RetrodexTGOM::Hidden.new").length
+    assert_includes out, "@PokemonOptions = @PokemonOptions.reject { |o| o.nil? }"
+    assert_nil RetrodexTGOM::Hidden.new("Running Key", [], proc {})
+    entry = "  if ($PokemonSystem.textinput==1 rescue false)   # Keyboard\n"
+    assert_equal "  if false   # Keyboard\n", RetrodexSource.apply(entry, RetrodexTGOM::TEXT_ENTRY, "test")
+    ready = "    pbMessage(_INTL(\"An item in the Bag can be registered to this key for instant use.\"))\n"
+    assert_includes RetrodexSource.apply(ready, RetrodexTGOM::READY, "test"), "RetrodexTGOM::EMPTY_READY"
+  end
+
+
+  # This Gym of Mine RankUp (Essentials 20.1): page up and down in lists
+  # (JUMPUP on the A key, JUMPDOWN on S) answer to L/SELECT and R.
+  def test_tgom_rankup_buttons_and_options
+    mod = Module.new do
+      def self.trigger?(b) b == Input::L || b == Input::R end
+      def self.press?(b) false end
+      def self.repeat?(b) b == Input::R end
+      def self.release?(b) false end
+    end
+    mod.singleton_class.prepend(RetrodexTGOMRankUp::Buttons)
+    assert mod.trigger?(Input::X), "JUMPUP on L"
+    assert mod.trigger?(Input::Y), "JUMPDOWN on R"
+    assert mod.repeat?(Input::Y)
+    refute mod.repeat?(Input::X)
+    refute mod.press?(Input::Y)
+    opts = "  \"name\"        => _INTL(\"Text Entry\"),\n  \"order\"       => 110,\n" \
+           "  \"name\"        => _INTL(\"Screen Size\"),\n  \"order\"       => 120,\n"
+    out = RetrodexSource.apply(opts, RetrodexTGOMRankUp::OPTIONS, "test")
+    assert_equal 2, out.scan("\"condition\"   => proc { next false },").length
+    entry = "  if ($PokemonSystem.textinput == 1 rescue false)   # Keyboard\n"
+    assert_equal "  if false   # Keyboard\n", RetrodexSource.apply(entry, RetrodexTGOMRankUp::TEXT_ENTRY, "test")
+  end
+
+
+  # Essentials 20.x reads Graphics.delta and System.delta in microseconds;
+  # this engine gives seconds. Both units give the same time.
+  def test_frame_time_in_both_units
+    src = "  def self.delta_s\n    return self.delta.to_f / 1_000_000\n  end\n" \
+          "  t = System.delta\n  until (System.delta - t) >= 500_000\n"
+    out = RetrodexDelta.fix(src)
+    assert_includes out, "return RetrodexDelta.seconds(self.delta)"
+    assert_equal 2, out.scan("RetrodexDelta.micro(System.delta)").length
+    assert_nil RetrodexDelta.fix(out), "fixed only once"
+    assert_nil RetrodexDelta.fix("x = 1\n")
+    assert_in_delta 0.016, RetrodexDelta.seconds(0.016), 1e-9
+    assert_in_delta 0.016, RetrodexDelta.seconds(16_000), 1e-9
+    assert_equal 500_000, RetrodexDelta.micro(0.5)
+    assert_equal 500_000, RetrodexDelta.micro(500_000)
   end
 
 end

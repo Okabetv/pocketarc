@@ -1131,6 +1131,29 @@ module RetrodexRuby18
 		System.puts("[Retrodex] letter grid not set: #{e.class}: #{e.message}") rescue nil
 	end
 
+	# Essentials' FontInstaller copies the game's fonts into the Windows font
+	# folder and says the text "will not be optimal" when it cannot. The engine
+	# already loads the game's Fonts folder: skip it when Font.exist? finds
+	# every font (This Gym of Mine).
+	FONT_INSTALL = /^([ \t]*)def self\.install[ \t]*\r?\n/
+
+	def self.fix_fonts(src)
+		return nil unless src.include?('module FontInstaller') && src =~ FONT_INSTALL
+		src.sub(FONT_INSTALL) { "#{$&}#{$1}  return if (Names.all? { |n| Font.exist?(n) } rescue false)\n" }
+	end
+
+	def self.run_fonts
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[3].is_a?(String)
+			fixed = fix_fonts(s[3])
+			next unless fixed
+			s[3] = fixed
+			System.puts('[Retrodex] game fonts come from its Fonts folder') rescue nil
+		end
+	rescue Exception => e
+		System.puts("[Retrodex] font check not changed: #{e.class}: #{e.message}") rescue nil
+	end
+
 	def self.run_bytes
 		$RGSS_SCRIPTS.each_with_index do |s, idx|
 			next unless s.is_a?(Array) && s[3].is_a?(String)
@@ -1220,6 +1243,7 @@ if $RETRODEX_RUBY18 || $RETRODEX_RUBY18_FILES
 	RetrodexRuby18.run_bytes
 	RetrodexRuby18.run_procs
 	RetrodexRuby18.run_text_entry
+	RetrodexRuby18.run_fonts
 	RetrodexStringInput18.watch
 	class Hash
 		alias_method :index, :key unless method_defined?(:index)
@@ -1711,6 +1735,51 @@ module RetrodexSnapshot
 end
 # <<< retrodex-snapshot
 
+# >>> retrodex-delta (tested by modules/retrodex-engine/test/retrodex_games_test.rb)
+# Essentials 20.x was written for mkxp-z builds where Graphics.delta and
+# System.delta count microseconds (Integer); this engine counts seconds
+# (Float). "delta.to_f / 1_000_000" made every timed animation stand still
+# (This Gym of Mine RankUp: the fade at the end of the controls page never
+# ended; weather in Fire Ash and Unbreakable Ties) and the error window
+# waited 500000 seconds. The scripts read both units, in memory.
+module RetrodexDelta
+	CHANGES = [
+		[/self\.delta\.to_f \/ 1_000_000/, 'RetrodexDelta.seconds(self.delta)'],
+		[/\bSystem\.delta\b/, 'RetrodexDelta.micro(System.delta)'],
+	]
+
+	def self.seconds(d)
+		d.is_a?(Integer) ? d / 1_000_000.0 : d.to_f
+	end
+
+	def self.micro(d)
+		d.is_a?(Integer) ? d : (d.to_f * 1_000_000).to_i
+	end
+
+	def self.fix(src)
+		return nil unless src.is_a?(String) && src.include?('delta') && !src.include?('RetrodexDelta')
+		out = src
+		CHANGES.each { |re, to| out = out.gsub(re, to) }
+		out == src ? nil : out
+	rescue Exception
+		nil
+	end
+
+	def self.run
+		n = 0
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[3].is_a?(String)
+			out = fix(s[3])
+			next unless out
+			s[3] = out
+			n += 1
+		end
+		System.puts("[Retrodex] #{n} scripts read the frame time in seconds") rescue nil if n > 0
+		RetrodexSource.install_file_hooks
+	end
+end
+# <<< retrodex-delta
+
 # Opalo (old Essentials, its own keyboard Input): phone buttons like the other
 # games. X/START (keyboard Z, unused by Opalo) open the menu on the map, B goes
 # back and runs when held (A used to), Y is the turbo key (Alt), and the yellow
@@ -1834,6 +1903,9 @@ module RetrodexSource
 	end
 
 	def self.patched(path, text)
+		if text.is_a?(String) && path.is_a?(String) && path =~ /\.rb\z/i && defined?(RetrodexDelta)
+			text = RetrodexDelta.fix(text) || text
+		end
 		entries = for_path(path)
 		return text unless entries && text.is_a?(String)
 		entries.each do |changes, what, append|
@@ -3506,6 +3578,340 @@ module RetrodexGSVitro
 end
 # <<< retrodex-gsvitro
 
+# >>> retrodex-tgom
+# Pokemon This Gym of Mine 4.2.3 (Essentials 18 for RPG Maker XP, Ruby 1.8,
+# Data/Scripts.rxdata). Phone buttons like the other games: X/START open the
+# menu (was B), B runs when held (was Z / Shift), SELECT opens the Ready menu
+# of registered items (was F5) and changes the letters when typing a name, L
+# and R scroll lists by pages. The keyboard table of Essentials (PSystem_
+# Controls) gets the keys the phone sends; the controls page, the title and
+# the letter grid show the phone buttons; PC-only options are hidden.
+module RetrodexTGOM
+	ROWS = {
+		'it' => [
+			[:dpad, 'Muoviti e scorri gli elenchi'],
+			['A', 'Interagisci e conferma'],
+			['B', 'Indietro. Tienilo premuto per correre'],
+			['X', 'Apri il menu (anche START)'],
+			['L', 'Pagina precedente negli elenchi'],
+			['R', 'Pagina successiva negli elenchi'],
+			['SELECT', 'Oggetti registrati. Nei nomi: cambia lettere'],
+		],
+		'en' => [
+			[:dpad, 'Move and scroll through lists'],
+			['A', 'Interact and confirm'],
+			['B', 'Back. Hold it to run'],
+			['X', 'Open the menu (START too)'],
+			['L', 'Previous page of lists'],
+			['R', 'Next page of lists'],
+			['SELECT', 'Registered items. In names: change letters'],
+		],
+		'es' => [
+			[:dpad, "Mu\u00e9vete y recorre las listas"],
+			['A', "Interact\u00faa y confirma"],
+			['B', "Atr\u00e1s. Mantenlo pulsado para correr"],
+			['X', "Abre el men\u00fa (tambi\u00e9n START)"],
+			['L', "P\u00e1gina anterior de las listas"],
+			['R', "P\u00e1gina siguiente de las listas"],
+			['SELECT', 'Objetos registrados. En nombres: cambia letras'],
+		],
+		'fr' => [
+			[:dpad, "D\u00e9place-toi et parcours les listes"],
+			['A', 'Interagis et confirme'],
+			['B', 'Retour. Maintiens-le pour courir'],
+			['X', 'Ouvre le menu (START aussi)'],
+			['L', "Page pr\u00e9c\u00e9dente des listes"],
+			['R', 'Page suivante des listes'],
+			['SELECT', "Objets enregistr\u00e9s. Noms : change les lettres"],
+		],
+	}
+	PRESS = { 'it' => 'PREMI A', 'en' => 'PRESS A', 'es' => 'PULSA A', 'fr' => 'APPUIE SUR A' }
+	EMPTY_READY = {
+		'it' => "Un oggetto della Borsa pu\u00f2 essere registrato per usarlo subito con SELECT.",
+		'en' => 'An item in the Bag can be registered to SELECT for instant use.',
+		'es' => "Un objeto de la Mochila puede registrarse en SELECT para usarlo al instante.",
+		'fr' => "Un objet du Sac peut \u00eatre enregistr\u00e9 sur SELECT pour l'utiliser tout de suite.",
+	}
+	HELP_PICTURE = %r{(\A|[/\\])Graphics[/\\]Pictures[/\\]helpbg(\.png)?\z}i
+	STRIP_PICTURE = %r{(\A|[/\\])Graphics[/\\]Titles[/\\]start(\.png)?\z}i
+	NAMING_PICTURE = %r{(\A|[/\\])Graphics[/\\]Pictures[/\\]Naming[/\\]overlay_controls(\.png)?\z}i
+
+	# Keys the phone sends (gamepad): A = C, B = X, X and START = Z, Y = D,
+	# L = Q, R = W, SELECT = A. Essentials' table read Z, W, Y and Shift as
+	# Input::A, the A key as Input::L and F, F5 and Tab as Input::F5.
+	KEYS = [
+		['when Input::A;         return [0x5A,0x57,0x59,0x10] # Z, W, Y, Shift', 'when Input::A;         return [0x5A]'],
+		['when Input::L;         return [0x41,0x51,0x21]      # A, Q, Page Up', 'when Input::L;         return [0x51]'],
+		['when Input::R;         return [0x53,0x22]           # S, Page Down', 'when Input::R;         return [0x57]'],
+		['when Input::F5;        return [0x46,0x74,0x09]      # F, F5, Tab', 'when Input::F5;        return [0x41]'],
+	]
+	SCENE_MAP = [
+		# Pause menu on X/START (Input::A) instead of B; Input::A switched
+		# running on and off (run style 1): B is held to run now.
+		["      elsif Input.trigger?(Input::B)\n        unless $game_system.menu_disabled or $game_player.moving?\n          $game_temp.menu_calling = true",
+		 "      elsif Input.trigger?(Input::A)\n        unless $game_system.menu_disabled or $game_player.moving?\n          $game_temp.menu_calling = true"],
+		["      elsif Input.trigger?(Input::A)\n        if $PokemonSystem.runstyle==1",
+		 "      elsif false\n        if $PokemonSystem.runstyle==1"],
+	]
+	RUN = [
+		['input = ($PokemonSystem.runstyle==1) ? $PokemonGlobal.runtoggle : Input.press?(Input::A)', 'input = Input.press?(Input::B)'],
+	]
+	OPTIONS = [
+		# Running key (B is held on the phone), keyboard text entry, window
+		# size and border of the PC window.
+		["       EnumOption.new(_INTL(\"Running Key\"),", "       RetrodexTGOM::Hidden.new(_INTL(\"Running Key\"),"],
+		["       EnumOption.new(_INTL(\"Text Entry\"),", "       RetrodexTGOM::Hidden.new(_INTL(\"Text Entry\"),"],
+		["       EnumOption.new(_INTL(\"Screen Size\"),", "       RetrodexTGOM::Hidden.new(_INTL(\"Screen Size\"),"],
+		["       EnumOption.new(_INTL(\"Screen Border\"),", "       RetrodexTGOM::Hidden.new(_INTL(\"Screen Border\"),"],
+		["    @PokemonOptions = pbAddOnOptions(@PokemonOptions)\n",
+		 "    @PokemonOptions = pbAddOnOptions(@PokemonOptions)\n    @PokemonOptions = @PokemonOptions.reject { |o| o.nil? }\n"],
+	]
+	TEXT_ENTRY = [
+		['  if ($PokemonSystem.textinput==1 rescue false)   # Keyboard', '  if false   # Keyboard'],
+	]
+	READY = [
+		['pbMessage(_INTL("An item in the Bag can be registered to this key for instant use."))',
+		 'pbMessage(RetrodexControls.pick(RetrodexTGOM::EMPTY_READY))'],
+	]
+	PAUSE_MENU = [
+		# X/START close the pause menu they opened, like B.
+		["      pbUpdateSceneMap\n      if Input.trigger?(Input::B)\n        pbPlayCloseMenuSE",
+		 "      pbUpdateSceneMap\n      if Input.trigger?(Input::B) || Input.trigger?(Input::A)\n        pbPlayCloseMenuSE"],
+	]
+	CONTROLS = <<~'RUBY'
+		# Retrodex: one page with the phone buttons (Graphics/Pictures/helpbg,
+		# drawn by Retrodex) instead of the keyboard keys.
+		class ButtonEventScene < EventScene
+			def initialize(viewport = nil)
+				super
+				Graphics.freeze
+				addImage(0, 0, "Graphics/Pictures/helpbg")
+				Graphics.transition(20)
+				onCTrigger.set(method(:pbOnScreen1))
+			end
+
+			def pbOnScreen1(scene, *args)
+				Graphics.freeze
+				scene.dispose
+				Graphics.transition(20)
+			end
+		end
+	RUBY
+
+	# An option the phone does not use: Hidden.new returns nil, and the list
+	# of options drops it.
+	module Hidden
+		def self.new(*args, &block)
+			nil
+		end
+	end
+
+	def self.game?
+		RetrodexControls.game_title =~ /\APok[e\u00e9]mon This Gym of Mine\z/i ? true : false
+	end
+
+	# The title's "PRESS ENTER" strip: a black band 512x10 at y 322.
+	def self.draw_strip(b)
+		b.fill_rect(0, 0, b.width, b.height, Color.new(0, 0, 0))
+		b.font.bold = true rescue nil
+		b.font.size = 12
+		b.font.color = Color.new(248, 248, 248)
+		b.draw_text(0, RetrodexControls.ink_offset(b, b.height), b.width, b.height, RetrodexControls.pick(PRESS), 1)
+	end
+
+	# [x, y, w, h, bar colour, label] over "F KEY", "X KEY" and "Z KEY" of the
+	# 480x206 letter grid picture.
+	NAMING_LABELS = [
+		[92, 5, 68, 12, [80, 176, 200], 'SELECT'],
+		[300, 5, 68, 12, [208, 136, 192], 'B'],
+		[380, 5, 72, 12, [184, 144, 224], 'X'],
+	]
+
+	def self.draw_naming(b)
+		return unless b.width == 480 && b.height == 206
+		NAMING_LABELS.each do |x, y, w, h, bar, label|
+			b.fill_rect(x, y, w, h, Color.new(*bar))
+			b.font.bold = true rescue nil
+			b.font.size = 14
+			b.font.color = Color.new(248, 240, 208)
+			b.draw_text(x, y + RetrodexControls.ink_offset(b, h), w, h, label, 1)
+		end
+	end
+
+	def self.run
+		return unless game?
+		RetrodexSource.patch_script('PSystem_Controls', 'This Gym of Mine: keys of the phone buttons', KEYS)
+		RetrodexSource.patch_script('Scene_Map', 'This Gym of Mine: X/START menu', SCENE_MAP)
+		RetrodexSource.patch_script('Game_Player_Visuals', 'This Gym of Mine: hold B to run', RUN)
+		RetrodexSource.patch_script('PScreen_Options', 'This Gym of Mine: no PC options', OPTIONS)
+		RetrodexSource.patch_script('TextEntry', 'This Gym of Mine: names with the letter grid', TEXT_ENTRY)
+		RetrodexSource.patch_script('PScreen_ReadyMenu', 'This Gym of Mine: Ready menu on SELECT', READY)
+		RetrodexSource.patch_script('PScreen_PauseMenu', 'This Gym of Mine: X/START close the menu', PAUSE_MENU)
+		if RetrodexSource.patch_script('Scene_Controls', 'This Gym of Mine: phone controls page', replace: CONTROLS)
+			RetrodexControls.replace_picture(HELP_PICTURE, 512, 384) do |b|
+				RetrodexControls.draw_page(b, RetrodexControls.pick(ROWS), :continue)
+			end
+		end
+		RetrodexControls.replace_picture(STRIP_PICTURE, 512, 10) { |b| draw_strip(b) }
+		RetrodexControls.modify_picture(NAMING_PICTURE) { |b| draw_naming(b) }
+		RetrodexSource.log('This Gym of Mine: phone buttons ready')
+	rescue Exception => e
+		RetrodexSource.log("This Gym of Mine controls not set: #{e.class}: #{e.message}")
+	end
+end
+# Pokemon This Gym of Mine RankUp (Essentials 20.1 on mkxp-z, Data/Scripts.rxdata
+# and Data/PluginScripts.rxdata). Essentials 20 already opens the menu with X
+# (ACTION), runs with B held (BACK) and has the Ready menu on Y (SPECIAL);
+# L/SELECT and R move a page up and down in lists (were S and A, not on the
+# phone). One controls page, PRESS A on the title, phone buttons on the letter
+# grid and on the skip button of animations; PC-only options hidden.
+module RetrodexTGOMRankUp
+	ROWS = {
+		'it' => [
+			[:dpad, 'Muoviti e scorri gli elenchi'],
+			['A', 'Interagisci e conferma'],
+			['B', 'Indietro. Tienilo premuto per correre'],
+			['X', 'Menu (anche START). Salta le animazioni'],
+			['Y', 'Menu rapido degli oggetti registrati'],
+			['L', 'Pagina precedente negli elenchi (anche SELECT)'],
+			['R', 'Pagina successiva negli elenchi'],
+		],
+		'en' => [
+			[:dpad, 'Move and scroll through lists'],
+			['A', 'Interact and confirm'],
+			['B', 'Back. Hold it to run'],
+			['X', 'Menu (START too). Skip animations'],
+			['Y', 'Ready menu of registered items'],
+			['L', 'Previous page of lists (SELECT too)'],
+			['R', 'Next page of lists'],
+		],
+		'es' => [
+			[:dpad, "Mu\u00e9vete y recorre las listas"],
+			['A', "Interact\u00faa y confirma"],
+			['B', "Atr\u00e1s. Mantenlo pulsado para correr"],
+			['X', "Men\u00fa (tambi\u00e9n START). Salta animaciones"],
+			['Y', "Men\u00fa r\u00e1pido de objetos registrados"],
+			['L', "P\u00e1gina anterior de las listas (tambi\u00e9n SELECT)"],
+			['R', "P\u00e1gina siguiente de las listas"],
+		],
+		'fr' => [
+			[:dpad, "D\u00e9place-toi et parcours les listes"],
+			['A', 'Interagis et confirme'],
+			['B', 'Retour. Maintiens-le pour courir'],
+			['X', "Menu (START aussi). Passe les animations"],
+			['Y', "Menu rapide des objets enregistr\u00e9s"],
+			['L', "Page pr\u00e9c\u00e9dente des listes (SELECT aussi)"],
+			['R', 'Page suivante des listes'],
+		],
+	}
+	EMPTY_READY = {
+		'it' => "Un oggetto della Borsa pu\u00f2 essere registrato per usarlo subito con Y.",
+		'en' => 'An item in the Bag can be registered to Y for instant use.',
+		'es' => "Un objeto de la Mochila puede registrarse en Y para usarlo al instante.",
+		'fr' => "Un objet du Sac peut \u00eatre enregistr\u00e9 sur Y pour l'utiliser tout de suite.",
+	}
+	HELP_PICTURE = %r{(\A|[/\\])Controls help[/\\]help_bg(\.png)?\z}i
+	STRIP_PICTURE = RetrodexTGOM::STRIP_PICTURE
+	NAMING_PICTURE = RetrodexTGOM::NAMING_PICTURE
+	SKIP_PICTURE = %r{(\A|[/\\])Essentials Deluxe[/\\]Animations[/\\]skip_button(\.png)?\z}i
+	NAMING_LABELS = [
+		[92, 5, 68, 12, [80, 176, 200], 'Y'],
+		[300, 5, 68, 12, [208, 136, 192], 'B'],
+		[380, 5, 72, 12, [184, 144, 224], 'X'],
+	]
+
+	OPTIONS = [
+		["  \"name\"        => _INTL(\"Text Entry\"),\n", "  \"name\"        => _INTL(\"Text Entry\"),\n  \"condition\"   => proc { next false },\n"],
+		["  \"name\"        => _INTL(\"Screen Size\"),\n", "  \"name\"        => _INTL(\"Screen Size\"),\n  \"condition\"   => proc { next false },\n"],
+	]
+	TEXT_ENTRY = [
+		['  if ($PokemonSystem.textinput == 1 rescue false)   # Keyboard', '  if false   # Keyboard'],
+	]
+	READY = [
+		['pbMessage(_INTL("An item in the Bag can be registered to this key for instant use."))',
+		 'pbMessage(RetrodexControls.pick(RetrodexTGOMRankUp::EMPTY_READY))'],
+	]
+	CONTROLS = <<~'RUBY'
+		# Retrodex: the four PC pages become one page with the phone buttons
+		# (Graphics/Pictures/Controls help/help_bg, drawn by Retrodex).
+		class ButtonEventScene < EventScene
+			def initialize(viewport = nil)
+				super
+				Graphics.freeze
+				addImage(0, 0, "Graphics/Pictures/Controls help/help_bg")
+				Graphics.transition(20)
+				onCTrigger.set(method(:pbOnScreenEnd))
+			end
+
+			def pbOnScreenEnd(scene, *args)
+				# as the game's own last page: its "fadetoblack" needs the black viewport
+				$game_temp.background_bitmap = Graphics.snap_to_bitmap
+				Graphics.freeze
+				@viewport.color = Color.new(0, 0, 0, 255)
+				Graphics.transition(8, "fadetoblack")
+				$game_temp.background_bitmap.dispose
+				scene.dispose
+			end
+		end
+	RUBY
+
+	# Input::X (JUMPUP) answers to L too, Input::Y (JUMPDOWN, the S key) to R.
+	module Buttons
+		%i[trigger? press? repeat? release?].each do |m|
+			define_method(m) do |b, *rest|
+				return super(b, *rest) || super(Input::L, *rest) if b == Input::X
+				return super(Input::R, *rest) if b == Input::Y
+				super(b, *rest)
+			end
+		end
+	end
+
+	def self.game?
+		RetrodexControls.game_title =~ /\APok[e\u00e9]mon This Gym of Mine v20/i ? true : false
+	end
+
+	def self.draw_naming(b)
+		return unless b.width == 480 && b.height == 206
+		NAMING_LABELS.each do |x, y, w, h, bar, label|
+			b.fill_rect(x, y, w, h, Color.new(*bar))
+			b.font.bold = true rescue nil
+			b.font.size = 14
+			b.font.color = Color.new(248, 240, 208)
+			b.draw_text(x, y + RetrodexControls.ink_offset(b, h), w, h, label, 1)
+		end
+	end
+
+	# "ACTION" on the grey key of the 150x38 skip button: phone X.
+	def self.draw_skip(b)
+		return unless b.width == 150 && b.height == 38
+		b.fill_rect(84, 15, 44, 14, Color.new(232, 232, 232))
+		b.font.bold = true rescue nil
+		b.font.size = 14
+		b.font.color = Color.new(144, 144, 144)
+		b.draw_text(84, 15 + RetrodexControls.ink_offset(b, 14), 44, 14, 'X', 1)
+	end
+
+	def self.run
+		return unless game?
+		Input.singleton_class.prepend(Buttons)
+		RetrodexSource.patch_script('UI_Options', 'This Gym of Mine RankUp: no PC options', OPTIONS)
+		RetrodexSource.patch_script('UI_TextEntry', 'This Gym of Mine RankUp: names with the letter grid', TEXT_ENTRY)
+		RetrodexSource.patch_script('UI_ReadyMenu', 'This Gym of Mine RankUp: Ready menu on Y', READY)
+		if RetrodexSource.patch_script('UI_Controls', 'This Gym of Mine RankUp: phone controls page', replace: CONTROLS)
+			RetrodexControls.replace_picture(HELP_PICTURE, 512, 384) do |b|
+				RetrodexControls.draw_page(b, RetrodexControls.pick(ROWS), :continue)
+			end
+		end
+		RetrodexControls.replace_picture(STRIP_PICTURE, 512, 10) { |b| RetrodexTGOM.draw_strip(b) }
+		RetrodexControls.modify_picture(NAMING_PICTURE) { |b| draw_naming(b) }
+		RetrodexControls.modify_picture(SKIP_PICTURE) { |b| draw_skip(b) }
+		RetrodexSource.log('This Gym of Mine RankUp: phone buttons ready')
+	rescue Exception => e
+		RetrodexSource.log("This Gym of Mine RankUp controls not set: #{e.class}: #{e.message}")
+	end
+end
+# <<< retrodex-tgom
+
 # >>> retrodex-using (tested by modules/retrodex-engine/test/retrodex_using_test.rb)
 # Old Essentials (Opalo...) defines a top-level helper using(window) { ... } that
 # disposes the window after the block. In Ruby 2+ Module has its own private
@@ -3552,6 +3958,7 @@ end
 
 RetrodexUsing.run
 RetrodexSnapshot.run
+RetrodexDelta.run
 RetrodexOpalo.run
 RetrodexReborn.run
 RetrodexFireAsh.run
@@ -3560,3 +3967,5 @@ RetrodexXeno.run
 RetrodexPokeZ.run
 RetrodexDesolation.run
 RetrodexGSVitro.run
+RetrodexTGOM.run
+RetrodexTGOMRankUp.run

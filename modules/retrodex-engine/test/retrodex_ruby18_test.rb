@@ -153,6 +153,15 @@ class RetrodexRuby18Test < Minitest::Test
     $RGSS_SCRIPTS = nil
   end
 
+  # This Gym of Mine: Essentials' FontInstaller said the text "will not be
+  # optimal"; the engine loads the game's Fonts folder, so it is skipped.
+  def test_font_installer_skipped_when_fonts_exist
+    src = "module FontInstaller\r\n  Names = ['Power Green']\r\n  def self.install\r\n    pbMessage('x')\r\n  end\r\nend\r\n"
+    out = RetrodexRuby18.fix_fonts(src)
+    assert_includes out, "  def self.install\r\n    return if (Names.all? { |n| Font.exist?(n) } rescue false)\n"
+    assert_nil RetrodexRuby18.fix_fonts("def self.install\n  1\nend\n")
+  end
+
   # GS Vitro (PokeBattle_Dynamax): Ruby 1.8 took "_INTL (a, b)" as a call.
   def test_space_before_call_parentheses
     out = RetrodexRuby18.fix_paren_space("msg = _INTL (\"{1} grew!\", name)\n")
