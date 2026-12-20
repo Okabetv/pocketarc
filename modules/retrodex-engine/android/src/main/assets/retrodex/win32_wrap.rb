@@ -1363,6 +1363,46 @@ if $RETRODEX_RUBY18 || $RETRODEX_RUBY18_FILES
 	end
 end
 
+# >>> retrodex-sprintf (tested by modules/retrodex-engine/test/retrodex_sprintf_test.rb)
+# Ruby 1.8 (RPG Maker XP) printed a "%" at the end of a format as it is:
+# sprintf("%d%", 95) was "95%". Current Ruby stops the game with
+# "incomplete format specifier" (This Gym of Mine, move accuracy in the
+# summary screen when learning a move). Only the format that Ruby rejects
+# for that reason is retried, with the last "%" doubled.
+module RetrodexSprintf
+	def self.retry?(e, fmt)
+		e.message.start_with?('incomplete format specifier') && fmt.is_a?(String) &&
+			fmt[/%+\z/].to_s.length.odd?
+	end
+end
+module Kernel
+	alias_method :retrodex_sprintf18, :sprintf
+	alias_method :retrodex_format18, :format
+	private :retrodex_sprintf18, :retrodex_format18
+	private def sprintf(fmt, *args)
+		retrodex_sprintf18(fmt, *args)
+	rescue ArgumentError => e
+		raise unless RetrodexSprintf.retry?(e, fmt)
+		retrodex_sprintf18(fmt + '%', *args)
+	end
+	private def format(fmt, *args)
+		retrodex_format18(fmt, *args)
+	rescue ArgumentError => e
+		raise unless RetrodexSprintf.retry?(e, fmt)
+		retrodex_format18(fmt + '%', *args)
+	end
+end
+class String
+	alias_method :retrodex_percent18, :%
+	def %(args)
+		retrodex_percent18(args)
+	rescue ArgumentError => e
+		raise unless RetrodexSprintf.retry?(e, self)
+		(self + '%').retrodex_percent18(args)
+	end
+end
+# <<< retrodex-sprintf
+
 # >>> retrodex-silent-midi (tested by modules/retrodex-engine/test/retrodex_games_test.rb)
 # A MIDI file with no length at all (only meta events, e.g. Xenoverse's
 # Audio/BGM/blank.mid, played to silence the music) makes the engine's MIDI
