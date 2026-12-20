@@ -18,7 +18,8 @@ create index if not exists reports_resolved_install
 
 -- For the developers (service role / SQL editor only): marks a report and
 -- every other unresolved report with the same error (same dedupe_key, so
--- also from other phones) as resolved. Returns how many rows changed.
+-- also from other phones) as resolved. Reports written by the player
+-- (kind user_report) all share one dedupe_key, so only that one is marked. Returns how many rows changed.
 --   select retrodex.resolve(35, '{"it":"…","en":"…","es":"…","fr":"…"}');
 --   select retrodex.resolve(35, '{"it":"…",…}', '0.2.17');  -- needs a new APK
 create or replace function retrodex.resolve(report_id bigint, note jsonb, fixed_in text default null)
@@ -29,14 +30,19 @@ set search_path = ''
 as $$
 declare
   k text;
+  kd text;
   n integer;
 begin
   if note is null or jsonb_typeof(note) <> 'object' then
     raise exception 'note must be {"it":…,"en":…,"es":…,"fr":…}';
   end if;
-  select r.dedupe_key into k from retrodex.reports r where r.id = report_id;
+  select r.dedupe_key, r.kind into k, kd from retrodex.reports r where r.id = report_id;
   if not found then
     raise exception 'report % not found', report_id;
+  end if;
+  -- Reports written by the player all share one dedupe_key: only this one.
+  if kd = 'user_report' then
+    k := null;
   end if;
   update retrodex.reports r
      set resolved_at = now(), resolved_note = note, fixed_in_version = nullif(fixed_in, '')
