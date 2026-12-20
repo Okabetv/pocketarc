@@ -42,7 +42,9 @@ module QA
 			$game_variables = Game_Variables.new; $game_self_switches = Game_SelfSwitches.new
 			$game_screen = Game_Screen.new; $game_player = Game_Player.new
 			log('cur', 'setup new game: items')
-			$ItemData = readItemList('Data/items.dat') unless $ItemData || reb || !Object.private_method_defined?(:readItemList) || !File.exist?('Data/items.dat')
+			# Not for This Gym of Mine 4.2.3: there readItemList runs for minutes
+			# (the game loads its items itself when needed).
+			$ItemData = readItemList('Data/items.dat') unless $ItemData || reb || CFG[:game] == 'tgom' || !Object.private_method_defined?(:readItemList) || !File.exist?('Data/items.dat')
 			log('cur', 'setup new game: metadata')
 			$PokemonMap = mk.call(:PokemonMapMetadata); $PokemonGlobal = mk.call(:PokemonGlobalMetadata)
 			$PokemonStorage = mk.call(:PokemonStorage); $PokemonEncounters = mk.call(:PokemonEncounters)
