@@ -1,3 +1,3 @@
 # Games tested by .github/workflows/ios-games.yml (slugs, empty = all)
-# run 6: finer QA setup steps
+# run 8: TGOM without readItemList in the QA setup
 tgom
