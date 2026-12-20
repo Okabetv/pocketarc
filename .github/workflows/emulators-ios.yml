@@ -1,0 +1,187 @@
+# Builds the handheld emulators for iPhone and iPad (device and simulator)
+# and publishes them as assets of the "emu-ios-build" pre-release:
+#   - mgba_libretro.xcframework      mGBA (MPL-2.0), GBA / GB / GBC
+#   - melondsds_libretro.xcframework melonDS DS (GPL-3.0), Nintendo DS
+#       (dynamic frameworks inside the app: both cores define the same
+#        retro_* functions, so each is opened on its own with dlopen)
+#   - rdxtools.xcframework           xdelta3 (GPL-2.0+) + libarchive (BSD-2)
+#       + liblzma (0BSD): ROM patches and .rar/.7z import (static)
+# Same pinned sources as Android (emulators/versions.env). No game, BIOS or
+# firmware is downloaded or shipped. iOS allows no JIT: melonDS runs its
+# interpreter.
+name: Build handheld emulators (iOS)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/emulators-ios.yml"
+      - "emulators/versions.env"
+      - "emulators/ios/**"
+      - "emulators/xdelta/**"
+      - "emulators/archive/**"
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: emu-ios-build
+  IOS_MIN: "15.1"
+
+concurrency:
+  group: emulators-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.lib }} (${{ matrix.sdk }})
+    runs-on: macos-26
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        lib: [mgba, melondsds, rdxtools]
+        sdk: [iphoneos, iphonesimulator]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read pinned versions
+        run: grep -v '^#' emulators/versions.env | grep . >> "$GITHUB_ENV"
+      - name: Tools
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          cmake --version | head -1
+      - name: Clone sources
+        run: |
+          clone() { # url ref dir
+            for i in 1 2 3; do
+              rm -rf "$3" && git clone -q "$1" "$3" && break
+              sleep 10
+            done
+            git -C "$3" checkout -q "$2"
+            git -C "$3" submodule update --init --recursive --depth 1 || git -C "$3" submodule update --init --recursive
+          }
+          mkdir -p src
+          case "${{ matrix.lib }}" in
+            mgba) clone "$MGBA_REPO" "$MGBA_REF" src/mgba ;;
+            melondsds) clone "$MELONDSDS_REPO" "$MELONDSDS_REF" src/melondsds ;;
+            rdxtools)
+              clone "$XDELTA_REPO" "$XDELTA_REF" src/xdelta
+              clone "$XZ_REPO" "$XZ_REF" src/xz
+              clone "$LIBARCHIVE_REPO" "$LIBARCHIVE_REF" src/libarchive ;;
+          esac
+          shopt -s nullglob
+          for p in emulators/patches/${{ matrix.lib }}/*.patch emulators/ios/patches/${{ matrix.lib }}/*.patch; do
+            echo "Applying $p"; git -C src/${{ matrix.lib }} apply --verbose "$GITHUB_WORKSPACE/$p"
+          done
+      - name: Configure and build
+        run: |
+          set -o pipefail
+          COMMON=(-G Ninja -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=${{ matrix.sdk }}
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MIN
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
+          mkdir -p out
+          case "${{ matrix.lib }}" in
+            mgba)
+              cmake -S src/mgba -B build "${COMMON[@]}" \
+                -DBUILD_LIBRETRO=ON -DBUILD_SHARED=OFF -DBUILD_STATIC=OFF \
+                -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_GL=OFF -DBUILD_GLES2=OFF -DBUILD_GLES3=OFF \
+                -DBUILD_LTO=OFF -DSKIP_GIT=ON \
+                -DUSE_DEBUGGERS=OFF -DUSE_GDB_STUB=OFF -DUSE_EDITLINE=OFF -DUSE_FFMPEG=OFF \
+                -DUSE_ZLIB=OFF -DUSE_PNG=OFF -DUSE_LIBZIP=OFF -DUSE_MINIZIP=OFF -DUSE_SQLITE3=OFF \
+                -DUSE_ELF=OFF -DUSE_LZMA=OFF -DUSE_EPOXY=OFF -DUSE_DISCORD_RPC=OFF -DUSE_LUA=OFF \
+                -DUSE_JSON_C=OFF -DENABLE_SCRIPTING=OFF -DM_CORE_GB=ON -DM_CORE_GBA=ON 2>&1 | tail -30
+              cmake --build build --target mgba_libretro 2>&1 | tail -40
+              find build -name 'mgba_libretro*' -type f | head
+              cp "$(find build -name 'mgba_libretro*' -type f \( -name '*.dylib' -o -name '*.so' \) | head -1)" out/mgba_libretro ;;
+            melondsds)
+              # The core is a CMake MODULE (a Mach-O bundle): build it as a
+              # dylib instead, which an app can link and embed as a framework.
+              cmake -S src/melondsds -B build "${COMMON[@]}" -DENABLE_OGLRENDERER=OFF -DENABLE_JIT=OFF \
+                -DBUILD_AS_SHARED_LIBRARY=ON 2>&1 | tail -40
+              cmake --build build 2>&1 | tail -40
+              find build -name 'melondsds_libretro*' -type f | head
+              cp "$(find build -name 'melondsds_libretro*' -type f \( -name '*.dylib' -o -name '*.so' \) | head -1)" out/melondsds_libretro
+              file out/melondsds_libretro
+              file out/melondsds_libretro | grep -q "shared library" || { echo "not a dylib"; exit 1; }
+              tar --exclude=.git -czf emu-ios-melondsds-src.tar.gz src build/_deps/*-src ;;
+            rdxtools)
+              cmake -S emulators/ios -B build "${COMMON[@]}" \
+                -DXDELTA_DIR="$PWD/src/xdelta/xdelta3" -DXZ_DIR="$PWD/src/xz" -DLIBARCHIVE_DIR="$PWD/src/libarchive" 2>&1 | tail -30
+              cmake --build build --target rdxtools archive_static liblzma 2>&1 | tail -30
+              libtool -static -o out/librdxtools.a build/librdxtools.a \
+                "$(find build -name 'libarchive*.a' | head -1)" "$(find build -name 'liblzma.a' | head -1)"
+              mkdir -p out/include && cp emulators/ios/rdxtools.h out/include/ ;;
+          esac
+          ls -la out
+      - name: Frameworks
+        if: matrix.lib != 'rdxtools'
+        run: |
+          N=${{ matrix.lib }}_libretro
+          F=out/$N.framework; mkdir -p "$F"
+          mv out/$N "$F/$N"
+          install_name_tool -id "@rpath/$N.framework/$N" "$F/$N"
+          PLATFORM=$([ ${{ matrix.sdk }} = iphoneos ] && echo iPhoneOS || echo iPhoneSimulator)
+          cat > "$F/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>$N</string>
+            <key>CFBundleIdentifier</key><string>io.github.nelloascioneweb.retrodex.$(echo $N | tr _ -)</string>
+            <key>CFBundleName</key><string>$N</string>
+            <key>CFBundlePackageType</key><string>FMWK</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleSupportedPlatforms</key><array><string>$PLATFORM</string></array>
+            <key>MinimumOSVersion</key><string>$IOS_MIN</string>
+          </dict></plist>
+          PLIST
+          otool -L "$F/$N" | head; nm -gU "$F/$N" | grep ' _retro_' | head -5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-${{ matrix.lib }}-${{ matrix.sdk }}
+          path: |
+            out
+            emu-ios-*-src.tar.gz
+          retention-days: 3
+
+  package:
+    needs: build
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: XCFrameworks
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          mkdir -p dist
+          for n in mgba melondsds; do
+            xcodebuild -create-xcframework \
+              -framework parts/ios-$n-iphoneos/out/${n}_libretro.framework \
+              -framework parts/ios-$n-iphonesimulator/out/${n}_libretro.framework \
+              -output dist/${n}_libretro.xcframework
+          done
+          xcodebuild -create-xcframework \
+            -library parts/ios-rdxtools-iphoneos/out/librdxtools.a -headers parts/ios-rdxtools-iphoneos/out/include \
+            -library parts/ios-rdxtools-iphonesimulator/out/librdxtools.a -headers parts/ios-rdxtools-iphonesimulator/out/include \
+            -output dist/rdxtools.xcframework
+          grep -v '^#' emulators/versions.env | grep . > dist/versions.txt
+          echo "built from $GITHUB_SHA" >> dist/versions.txt
+          tar czf emu-ios.tar.gz -C dist .
+          cp parts/ios-melondsds-iphoneos/emu-ios-melondsds-src.tar.gz . 2>/dev/null || true
+          ls -la emu-ios.tar.gz
+      - name: Publish (pre-release emu-ios-build)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --prerelease --title "Handheld emulators for iOS (automatic build)" \
+              --notes "mGBA (MPL-2.0) and melonDS DS (GPL-3.0) libretro cores, xdelta3 (GPL-2.0+), libarchive (BSD-2-Clause) and liblzma (0BSD), built for iPhone/iPad from emulators/versions.env. No games, BIOS or firmware. Not a Retrodex release."
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber emu-ios.tar.gz
+          [ -f emu-ios-melondsds-src.tar.gz ] && gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber emu-ios-melondsds-src.tar.gz || true

@@ -1,0 +1,1865 @@
+// GBA / GB / GBC and DS games on iPhone and iPad: a libretro frontend for the
+// mGBA (MPL-2.0) and melonDS DS (GPL-3.0) cores, the iOS twin of the Android
+// HandheldActivity (same screen layouts, buttons, saves and 3 state slots).
+//
+// The cores are dynamic frameworks inside the app (Frameworks/), opened one
+// at a time with dlopen: both define the same retro_* functions. iOS gives
+// apps no JIT, so melonDS runs its interpreter.
+//
+// Threads: the core runs on its own thread ("retrodex-emu"); everything that
+// touches the core (save states, cartridge save, options) is queued to that
+// thread and done between two frames. Video frames are copied to a buffer
+// and shown by a CADisplayLink on the main thread; sound goes through a ring
+// buffer to AVAudioEngine, whose fill level also paces the core.
+#import "RetrodexEmulator.h"
+
+#import <AVFoundation/AVFoundation.h>
+#import <GameController/GameController.h>
+#import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIKit.h>
+#include <atomic>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <mach/mach_time.h>
+#include <map>
+#include <mutex>
+#include <stdarg.h>
+#include <string>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+#include "libretro.h"
+
+// A controller hides the touch pad. The simulator always reports a virtual
+// one, which would hide the pad in every test screenshot: ignore it there.
+static BOOL RetrodexEmuControllerConnected(void)
+{
+#if TARGET_OS_SIMULATOR
+  return NO;
+#else
+  return GCController.controllers.count > 0;
+#endif
+}
+
+
+static NSString *const kSramFile = @"game.sav";
+static const int kSlots = 3;
+static const CGFloat kButtonAlpha = 0.55;
+static const CGFloat kThumbMax = 320;
+static const NSTimeInterval kAutosave = 60;
+
+#pragma mark - Texts
+
+// The same words as the Android strings (values-*/strings.xml), in the app's
+// language (RETRODEX_LANG, set from the preload before every game).
+static NSString *T(NSString *key)
+{
+  static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *table;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    table = @{
+      @"it": @{
+        @"continue": @"Continua", @"save": @"Salva stato", @"load": @"Carica stato",
+        @"swap": @"Scambia schermi", @"library": @"Torna alla libreria",
+        @"saved": @"Stato salvato nello slot %d", @"loaded": @"Caricato lo slot %d",
+        @"none": @"Nessuno stato salvato", @"error": @"Impossibile salvare o caricare la partita",
+        @"saveTitle": @"Salva in quale slot?", @"loadTitle": @"Carica quale slot?",
+        @"slot": @"Slot %d", @"empty": @"Vuoto", @"today": @"oggi %@",
+        @"replaceTitle": @"Sostituire lo slot %d?",
+        @"replaceBody": @"Il salvataggio di prima in questo slot verrà sostituito.",
+        @"replace": @"Sostituisci", @"cancel": @"Annulla",
+        @"startError": @"Non è stato possibile avviare questo gioco", @"menu": @"Menu",
+      },
+      @"en": @{
+        @"continue": @"Continue", @"save": @"Save state", @"load": @"Load state",
+        @"swap": @"Swap screens", @"library": @"Back to library",
+        @"saved": @"State saved in slot %d", @"loaded": @"Slot %d loaded",
+        @"none": @"No saved state yet", @"error": @"Could not save or load the game state",
+        @"saveTitle": @"Save in which slot?", @"loadTitle": @"Load which slot?",
+        @"slot": @"Slot %d", @"empty": @"Empty", @"today": @"today %@",
+        @"replaceTitle": @"Replace slot %d?",
+        @"replaceBody": @"The state saved in this slot before will be replaced.",
+        @"replace": @"Replace", @"cancel": @"Cancel",
+        @"startError": @"This game could not be started", @"menu": @"Menu",
+      },
+      @"es": @{
+        @"continue": @"Continuar", @"save": @"Guardar estado", @"load": @"Cargar estado",
+        @"swap": @"Intercambiar pantallas", @"library": @"Volver a la biblioteca",
+        @"saved": @"Estado guardado en la ranura %d", @"loaded": @"Ranura %d cargada",
+        @"none": @"Aún no hay estados guardados", @"error": @"No se pudo guardar ni cargar la partida",
+        @"saveTitle": @"¿En qué ranura guardar?", @"loadTitle": @"¿Qué ranura cargar?",
+        @"slot": @"Ranura %d", @"empty": @"Vacía", @"today": @"hoy %@",
+        @"replaceTitle": @"¿Reemplazar la ranura %d?",
+        @"replaceBody": @"Se reemplazará el estado guardado antes en esta ranura.",
+        @"replace": @"Reemplazar", @"cancel": @"Cancelar",
+        @"startError": @"No se pudo iniciar este juego", @"menu": @"Menú",
+      },
+      @"fr": @{
+        @"continue": @"Continuer", @"save": @"Sauvegarder l'état", @"load": @"Charger un état",
+        @"swap": @"Inverser les écrans", @"library": @"Retour à la bibliothèque",
+        @"saved": @"État sauvegardé dans l'emplacement %d", @"loaded": @"Emplacement %d chargé",
+        @"none": @"Aucun état sauvegardé", @"error": @"Impossible de sauvegarder ou de charger la partie",
+        @"saveTitle": @"Sauvegarder dans quel emplacement ?", @"loadTitle": @"Charger quel emplacement ?",
+        @"slot": @"Emplacement %d", @"empty": @"Vide", @"today": @"aujourd'hui %@",
+        @"replaceTitle": @"Remplacer l'emplacement %d ?",
+        @"replaceBody": @"L'état sauvegardé avant dans cet emplacement sera remplacé.",
+        @"replace": @"Remplacer", @"cancel": @"Annuler",
+        @"startError": @"Impossible de lancer ce jeu", @"menu": @"Menu",
+      },
+    };
+  });
+  const char *env = getenv("RETRODEX_LANG");
+  NSDictionary *t = table[env ? @(env) : @"en"] ?: table[@"en"];
+  return t[key] ?: table[@"en"][key] ?: key;
+}
+
+static void EmuLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+static void EmuLog(NSString *format, ...)
+{
+  va_list args;
+  va_start(args, format);
+  NSString *text = [[NSString alloc] initWithFormat:format arguments:args];
+  va_end(args);
+  // stdout too: the simulator checks read it.
+  printf("[retrodex-emu] %s\n", text.UTF8String);
+  fflush(stdout);
+  NSLog(@"[retrodex-emu] %@", text);
+}
+
+#pragma mark - The core (one game at a time)
+
+struct Core {
+  void *handle = nullptr;
+  void (*init)(void);
+  void (*deinit)(void);
+  void (*get_system_info)(struct retro_system_info *);
+  void (*get_system_av_info)(struct retro_system_av_info *);
+  void (*set_environment)(retro_environment_t);
+  void (*set_video_refresh)(retro_video_refresh_t);
+  void (*set_audio_sample)(retro_audio_sample_t);
+  void (*set_audio_sample_batch)(retro_audio_sample_batch_t);
+  void (*set_input_poll)(retro_input_poll_t);
+  void (*set_input_state)(retro_input_state_t);
+  void (*set_controller_port_device)(unsigned, unsigned);
+  void (*run)(void);
+  size_t (*serialize_size)(void);
+  bool (*serialize)(void *, size_t);
+  bool (*unserialize)(const void *, size_t);
+  bool (*load_game)(const struct retro_game_info *);
+  void (*unload_game)(void);
+  void *(*get_memory_data)(unsigned);
+  size_t (*get_memory_size)(unsigned);
+};
+
+static Core gCore;
+static bool gCoreInited = false;
+static retro_pixel_format gPixelFormat = RETRO_PIXEL_FORMAT_0RGB1555;
+static std::string gSystemDir, gSaveDir;
+// Core options: changed only on the core thread (queued), read by the core.
+static std::map<std::string, std::string> gVars;
+static bool gVarsChanged = false;
+
+// Video: the last frame as 32-bit BGRX (what Core Graphics draws directly).
+static std::mutex gVideoLock;
+static std::vector<uint32_t> gFrame;
+static unsigned gFrameW = 0, gFrameH = 0;
+static bool gFrameNew = false;
+static float gAspect = 0; // from the core's geometry; 0 = width / height
+
+// Sound: stereo 16-bit ring, written by the core thread, read by the audio thread.
+static const size_t kRing = 1 << 15; // frames
+static int16_t gRing[kRing * 2];
+static std::atomic<size_t> gRingWrite{0}, gRingRead{0};
+static double gSampleRate = 32768;
+static double gFps = 60;
+
+// Input.
+static std::atomic<uint32_t> gTouchButtons{0}, gPadButtons{0};
+static std::atomic<int> gPointerX{0}, gPointerY{0};
+static std::atomic<bool> gPointerDown{false};
+
+// Thread state.
+static std::atomic<bool> gRunning{false}, gPaused{false};
+static std::mutex gTaskLock;
+static NSMutableArray<dispatch_block_t> *gTasks;
+static NSThread *gThread;
+static std::atomic<bool> gThreadDone{true};
+
+// The mapped ROM, for cores that read it from memory.
+static void *gRomMap = nullptr;
+static size_t gRomSize = 0;
+
+static size_t RingFill(void)
+{
+  return gRingWrite.load(std::memory_order_acquire) - gRingRead.load(std::memory_order_acquire);
+}
+
+static void CoreLog(enum retro_log_level level, const char *fmt, ...)
+{
+#if !TARGET_OS_SIMULATOR
+  if (level < RETRO_LOG_WARN)
+    return;
+#else
+  if (level < RETRO_LOG_INFO)
+    return;
+#endif
+  char buf[1024];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(buf, sizeof buf, fmt, args);
+  va_end(args);
+  size_t n = strlen(buf);
+  while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+    buf[--n] = 0;
+  // Noise: mGBA logs every DMA, melonDS DS every option it does not get.
+  if (!strncmp(buf, "GBA DMA", 7) || !strncmp(buf, "Failed to get value", 19))
+    return;
+  EmuLog(@"core: %s", buf);
+}
+
+static void ApplyGeometry(const struct retro_game_geometry &g)
+{
+  std::lock_guard<std::mutex> lock(gVideoLock);
+  gAspect = g.aspect_ratio > 0 ? g.aspect_ratio : 0;
+}
+
+static bool Environment(unsigned cmd, void *data)
+{
+  switch (cmd & ~(RETRO_ENVIRONMENT_EXPERIMENTAL | RETRO_ENVIRONMENT_PRIVATE)) {
+    case RETRO_ENVIRONMENT_GET_CAN_DUPE:
+      if (data) *(bool *)data = true;
+      return true;
+    case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
+      auto f = *(const enum retro_pixel_format *)data;
+      if (f != RETRO_PIXEL_FORMAT_0RGB1555 && f != RETRO_PIXEL_FORMAT_XRGB8888 && f != RETRO_PIXEL_FORMAT_RGB565)
+        return false;
+      gPixelFormat = f;
+      return true;
+    }
+    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+      *(const char **)data = gSystemDir.c_str();
+      return true;
+    case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
+      *(const char **)data = gSaveDir.c_str();
+      return true;
+    case RETRO_ENVIRONMENT_GET_VARIABLE: {
+      auto *v = (struct retro_variable *)data;
+      if (!v || !v->key)
+        return false;
+      auto it = gVars.find(v->key);
+      if (it == gVars.end()) {
+        v->value = nullptr;
+        return false;
+      }
+      v->value = it->second.c_str();
+      return true;
+    }
+    case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
+      *(bool *)data = gVarsChanged;
+      gVarsChanged = false;
+      return true;
+    case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
+      *(unsigned *)data = 2;
+      return true;
+    case RETRO_ENVIRONMENT_SET_VARIABLES:
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS:
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL:
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK:
+    case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
+    case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
+    case RETRO_ENVIRONMENT_SET_MEMORY_MAPS:
+    case RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO:
+    case RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS:
+    case RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS:
+    case RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY:
+    case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
+    case RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE:
+    case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
+      return true;
+    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
+      ((struct retro_log_callback *)data)->log = CoreLog;
+      return true;
+    case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
+      return true;
+    case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
+      if (data) *(int *)data = 3;
+      return true;
+    case RETRO_ENVIRONMENT_SET_GEOMETRY:
+      ApplyGeometry(*(const struct retro_game_geometry *)data);
+      return true;
+    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
+      auto *av = (const struct retro_system_av_info *)data;
+      ApplyGeometry(av->geometry);
+      if (av->timing.fps > 1) gFps = av->timing.fps;
+      return true;
+    }
+    case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION:
+      *(unsigned *)data = 1;
+      return true;
+    case RETRO_ENVIRONMENT_SET_MESSAGE:
+      // melonDS DS sends an empty message every frame to clear its notice.
+      if (data && ((const struct retro_message *)data)->msg && *((const struct retro_message *)data)->msg)
+        EmuLog(@"core message: %s", ((const struct retro_message *)data)->msg);
+      return true;
+    case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:
+      if (data && ((const struct retro_message_ext *)data)->msg && *((const struct retro_message_ext *)data)->msg)
+        EmuLog(@"core message: %s", ((const struct retro_message_ext *)data)->msg);
+      return true;
+    case RETRO_ENVIRONMENT_GET_LANGUAGE: {
+      const char *env = getenv("RETRODEX_LANG");
+      std::string lang = env ? env : "en";
+      unsigned v = RETRO_LANGUAGE_ENGLISH;
+      if (lang == "it") v = RETRO_LANGUAGE_ITALIAN;
+      else if (lang == "es") v = RETRO_LANGUAGE_SPANISH;
+      else if (lang == "fr") v = RETRO_LANGUAGE_FRENCH;
+      *(unsigned *)data = v;
+      return true;
+    }
+    case RETRO_ENVIRONMENT_GET_FASTFORWARDING:
+      if (data) *(bool *)data = false;
+      return true;
+    default:
+      return false;
+  }
+}
+
+static inline uint32_t From565(uint16_t c)
+{
+  uint32_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+  return ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+}
+
+static inline uint32_t From1555(uint16_t c)
+{
+  uint32_t r = (c >> 10) & 31, g = (c >> 5) & 31, b = c & 31;
+  return ((r << 3 | r >> 2) << 16) | ((g << 3 | g >> 2) << 8) | (b << 3 | b >> 2);
+}
+
+static void VideoRefresh(const void *data, unsigned width, unsigned height, size_t pitch)
+{
+  if (!data || !width || !height)
+    return; // same frame as before
+  std::lock_guard<std::mutex> lock(gVideoLock);
+  gFrame.resize((size_t)width * height);
+  uint32_t *out = gFrame.data();
+  const uint8_t *row = (const uint8_t *)data;
+  for (unsigned y = 0; y < height; y++, row += pitch, out += width) {
+    switch (gPixelFormat) {
+      case RETRO_PIXEL_FORMAT_XRGB8888:
+        memcpy(out, row, width * 4);
+        break;
+      case RETRO_PIXEL_FORMAT_RGB565: {
+        const uint16_t *in = (const uint16_t *)row;
+        for (unsigned x = 0; x < width; x++) out[x] = From565(in[x]);
+        break;
+      }
+      default: {
+        const uint16_t *in = (const uint16_t *)row;
+        for (unsigned x = 0; x < width; x++) out[x] = From1555(in[x]);
+        break;
+      }
+    }
+  }
+  gFrameW = width;
+  gFrameH = height;
+  gFrameNew = true;
+}
+
+static size_t AudioBatch(const int16_t *data, size_t frames)
+{
+  size_t w = gRingWrite.load(std::memory_order_relaxed);
+  size_t r = gRingRead.load(std::memory_order_acquire);
+  size_t room = kRing - (w - r);
+  size_t n = frames < room ? frames : room; // a full ring drops the newest sound
+  for (size_t i = 0; i < n; i++) {
+    size_t at = ((w + i) & (kRing - 1)) * 2;
+    gRing[at] = data[i * 2];
+    gRing[at + 1] = data[i * 2 + 1];
+  }
+  gRingWrite.store(w + n, std::memory_order_release);
+  return frames;
+}
+
+static void AudioSample(int16_t left, int16_t right)
+{
+  int16_t pair[2] = { left, right };
+  AudioBatch(pair, 1);
+}
+
+static void InputPoll(void) {}
+
+static int16_t InputState(unsigned port, unsigned device, unsigned index, unsigned key)
+{
+  if (port != 0)
+    return 0;
+  switch (device) {
+    case RETRO_DEVICE_JOYPAD: {
+      uint32_t mask = gTouchButtons.load() | gPadButtons.load();
+      if (key == RETRO_DEVICE_ID_JOYPAD_MASK)
+        return (int16_t)mask;
+      return (mask >> key) & 1;
+    }
+    case RETRO_DEVICE_POINTER:
+      if (index != 0)
+        return 0;
+      switch (key) {
+        case RETRO_DEVICE_ID_POINTER_X: return (int16_t)gPointerX.load();
+        case RETRO_DEVICE_ID_POINTER_Y: return (int16_t)gPointerY.load();
+        case RETRO_DEVICE_ID_POINTER_PRESSED: return gPointerDown.load() ? 1 : 0;
+        case RETRO_DEVICE_ID_POINTER_COUNT: return gPointerDown.load() ? 1 : 0;
+      }
+      return 0;
+  }
+  return 0;
+}
+
+static NSString *FrameworkPath(NSString *name)
+{
+  return [NSBundle.mainBundle.privateFrameworksPath
+    stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.framework/%@", name, name]];
+}
+
+static NSString *CoreName(NSString *system)
+{
+  return [system isEqualToString:@"nds"] ? @"melondsds_libretro" : @"mgba_libretro";
+}
+
+static bool LoadCore(NSString *name, NSString **error)
+{
+  void *h = dlopen(FrameworkPath(name).fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+  if (!h) {
+    if (error) *error = [NSString stringWithFormat:@"dlopen %@: %s", name, dlerror()];
+    return false;
+  }
+  Core c;
+  c.handle = h;
+  bool ok = true;
+#define SYM(field, symbol) \
+  do { \
+    *(void **)&c.field = dlsym(h, #symbol); \
+    if (!c.field) ok = false; \
+  } while (0)
+  SYM(init, retro_init);
+  SYM(deinit, retro_deinit);
+  SYM(get_system_info, retro_get_system_info);
+  SYM(get_system_av_info, retro_get_system_av_info);
+  SYM(set_environment, retro_set_environment);
+  SYM(set_video_refresh, retro_set_video_refresh);
+  SYM(set_audio_sample, retro_set_audio_sample);
+  SYM(set_audio_sample_batch, retro_set_audio_sample_batch);
+  SYM(set_input_poll, retro_set_input_poll);
+  SYM(set_input_state, retro_set_input_state);
+  SYM(set_controller_port_device, retro_set_controller_port_device);
+  SYM(run, retro_run);
+  SYM(serialize_size, retro_serialize_size);
+  SYM(serialize, retro_serialize);
+  SYM(unserialize, retro_unserialize);
+  SYM(load_game, retro_load_game);
+  SYM(unload_game, retro_unload_game);
+  SYM(get_memory_data, retro_get_memory_data);
+  SYM(get_memory_size, retro_get_memory_size);
+#undef SYM
+  if (!ok) {
+    if (error) *error = [NSString stringWithFormat:@"%@: missing libretro functions", name];
+    dlclose(h);
+    return false;
+  }
+  gCore = c;
+  return true;
+}
+
+// Runs [block] on the core thread between two frames and waits for it.
+static void RunOnCore(dispatch_block_t block)
+{
+  if (gThreadDone.load()) {
+    block();
+    return;
+  }
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  {
+    std::lock_guard<std::mutex> lock(gTaskLock);
+    [gTasks addObject:^{
+      block();
+      dispatch_semaphore_signal(done);
+    }];
+  }
+  dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+}
+
+static void DrainTasks(void)
+{
+  NSArray<dispatch_block_t> *tasks;
+  {
+    std::lock_guard<std::mutex> lock(gTaskLock);
+    if (gTasks.count == 0)
+      return;
+    tasks = [gTasks copy];
+    [gTasks removeAllObjects];
+  }
+  for (dispatch_block_t t in tasks)
+    t();
+}
+
+static void WriteAtomically(NSData *data, NSString *path)
+{
+  [data writeToFile:path options:NSDataWritingAtomic error:nil];
+}
+
+/// Core thread only: writes game.sav when the core keeps the cartridge save
+/// in memory (mGBA). melonDS DS writes its own file in the save folder.
+static void SaveSramOnCore(void)
+{
+  if (!gCoreInited)
+    return;
+  size_t size = gCore.get_memory_size(RETRO_MEMORY_SAVE_RAM);
+  void *mem = gCore.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+  if (!size || !mem)
+    return;
+  NSData *data = [NSData dataWithBytes:mem length:size];
+  NSString *path = [@(gSaveDir.c_str()) stringByAppendingPathComponent:kSramFile];
+  NSData *old = [NSData dataWithContentsOfFile:path];
+  if (![old isEqualToData:data])
+    WriteAtomically(data, path);
+}
+
+static void LoadSramOnCore(void)
+{
+  size_t size = gCore.get_memory_size(RETRO_MEMORY_SAVE_RAM);
+  void *mem = gCore.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+  NSData *data = [NSData dataWithContentsOfFile:[@(gSaveDir.c_str()) stringByAppendingPathComponent:kSramFile]];
+  if (!size || !mem || data.length == 0)
+    return;
+  memcpy(mem, data.bytes, MIN(size, data.length));
+  EmuLog(@"cartridge save loaded (%lu bytes)", (unsigned long)data.length);
+}
+
+@interface RetrodexEmuThread : NSObject
++ (void)main:(id)unused;
+@end
+
+@implementation RetrodexEmuThread
+
++ (void)main:(id)unused
+{
+  uint64_t frames = 0, lastFrames = 0;
+  mach_timebase_info_data_t tb;
+  mach_timebase_info(&tb);
+  auto toNs = [&](uint64_t t) { return (double)t * tb.numer / tb.denom; };
+  uint64_t next = mach_absolute_time();
+  CFTimeInterval lastReport = CACurrentMediaTime();
+  while (gRunning.load()) {
+    @autoreleasepool {
+      DrainTasks();
+      if (gPaused.load()) {
+        usleep(10000);
+        next = mach_absolute_time();
+        continue;
+      }
+      gCore.run();
+      frames++;
+      // Paced by the clock at the core's frame rate, corrected by the sound
+      // ring: a little faster when it runs low, slower when it fills up, so
+      // the sound never stops or lags behind.
+      double frameNs = 1e9 / (gFps > 1 ? gFps : 60);
+      double fill = (double)RingFill() / gSampleRate; // seconds of sound waiting
+      if (fill < 0.03) frameNs *= 0.98;
+      else if (fill > 0.12) frameNs *= 1.05;
+      next += (uint64_t)(frameNs * tb.denom / tb.numer);
+      uint64_t now = mach_absolute_time();
+      if (next > now) {
+        mach_wait_until(next);
+      } else if (toNs(now - next) > 100e6) {
+        next = now; // too slow to keep up: don't try to catch up
+      }
+      CFTimeInterval t = CACurrentMediaTime();
+      if (t - lastReport >= 10) {
+        EmuLog(@"fps=%.1f sound=%.0f ms", (frames - lastFrames) / (t - lastReport), fill * 1000);
+        lastFrames = frames;
+        lastReport = t;
+      }
+    }
+  }
+  DrainTasks();
+  gThreadDone.store(true);
+}
+
+@end
+
+#pragma mark - Sound
+
+@interface RetrodexEmuAudio : NSObject
+@property (nonatomic, strong) AVAudioEngine *engine;
+@property (nonatomic, strong) AVAudioSourceNode *source;
+@end
+
+@implementation RetrodexEmuAudio
+
+- (BOOL)start
+{
+  AVAudioSession *session = AVAudioSession.sharedInstance;
+  [session setCategory:AVAudioSessionCategoryAmbient error:nil];
+  [session setActive:YES error:nil];
+  AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:gSampleRate channels:2];
+  _engine = [AVAudioEngine new];
+  _source = [[AVAudioSourceNode alloc] initWithFormat:format renderBlock:^OSStatus(
+      BOOL *isSilence, const AudioTimeStamp *ts, AVAudioFrameCount count, AudioBufferList *out) {
+    float *l = (float *)out->mBuffers[0].mData;
+    float *r = out->mNumberBuffers > 1 ? (float *)out->mBuffers[1].mData : nullptr;
+    size_t rd = gRingRead.load(std::memory_order_relaxed);
+    size_t avail = gRingWrite.load(std::memory_order_acquire) - rd;
+    size_t n = MIN((size_t)count, avail);
+    for (size_t i = 0; i < n; i++) {
+      size_t at = ((rd + i) & (kRing - 1)) * 2;
+      l[i] = gRing[at] / 32768.0f;
+      if (r) r[i] = gRing[at + 1] / 32768.0f;
+    }
+    for (size_t i = n; i < count; i++) {
+      l[i] = 0;
+      if (r) r[i] = 0;
+    }
+    gRingRead.store(rd + n, std::memory_order_release);
+    return noErr;
+  }];
+  [_engine attachNode:_source];
+  [_engine connect:_source to:_engine.mainMixerNode format:format];
+  NSError *error = nil;
+  if (![_engine startAndReturnError:&error]) {
+    EmuLog(@"sound off: %@", error);
+    return NO;
+  }
+  return YES;
+}
+
+- (void)resume
+{
+  if (_engine && !_engine.isRunning)
+    [_engine startAndReturnError:nil];
+}
+
+- (void)pause
+{
+  [_engine pause];
+}
+
+- (void)stop
+{
+  [_engine stop];
+  _engine = nil;
+  _source = nil;
+}
+
+@end
+
+#pragma mark - On-screen buttons
+
+@interface RetrodexEmuButton : UIView
+@property (nonatomic, copy) NSString *label;
+@property (nonatomic) BOOL round;
+@property (nonatomic) int retroId; // -1 = action button
+@property (nonatomic, copy, nullable) void (^action)(void);
+@property (nonatomic) BOOL pressed;
+@end
+
+@implementation RetrodexEmuButton
+
+- (instancetype)initWithLabel:(NSString *)label retroId:(int)retroId round:(BOOL)round
+{
+  if ((self = [super initWithFrame:CGRectZero])) {
+    _label = [label copy];
+    _retroId = retroId;
+    _round = round;
+    self.opaque = NO;
+    self.backgroundColor = UIColor.clearColor;
+    self.contentMode = UIViewContentModeRedraw;
+    self.alpha = kButtonAlpha;
+  }
+  return self;
+}
+
+- (void)setPressed:(BOOL)pressed
+{
+  if (_pressed == pressed)
+    return;
+  _pressed = pressed;
+  if (_retroId >= 0) {
+    if (pressed) gTouchButtons.fetch_or(1u << _retroId);
+    else gTouchButtons.fetch_and(~(1u << _retroId));
+  }
+  if (pressed)
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+  [self setNeedsDisplay];
+}
+
+- (void)drawRect:(CGRect)rect
+{
+  CGRect r = CGRectInset(self.bounds, 1.5, 1.5);
+  UIBezierPath *shape = _round ? [UIBezierPath bezierPathWithOvalInRect:r]
+                               : [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:r.size.height / 2];
+  [[UIColor colorWithWhite:_pressed ? 0.55 : 0.15 alpha:0.85] setFill];
+  [shape fill];
+  [[UIColor colorWithWhite:1 alpha:0.9] setStroke];
+  shape.lineWidth = 2;
+  [shape stroke];
+  CGFloat size = _round ? r.size.height * 0.42 : MIN(r.size.height * 0.5, r.size.width / MAX(3.0, _label.length * 0.75));
+  NSDictionary *attrs = @{
+    NSFontAttributeName: [UIFont systemFontOfSize:size weight:UIFontWeightBold],
+    NSForegroundColorAttributeName: UIColor.whiteColor,
+  };
+  CGSize text = [_label sizeWithAttributes:attrs];
+  [_label drawAtPoint:CGPointMake(CGRectGetMidX(r) - text.width / 2, CGRectGetMidY(r) - text.height / 2) withAttributes:attrs];
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.pressed = YES; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  BOOL was = _pressed;
+  self.pressed = NO;
+  if (was && _action) _action();
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.pressed = NO; }
+
+@end
+
+// 8 directions; diagonals only near 45° so a thumb slightly off the axis
+// still walks straight.
+@interface RetrodexEmuDPad : UIView
+@property (nonatomic) uint32_t held;
+@end
+
+@implementation RetrodexEmuDPad
+
+- (instancetype)init
+{
+  if ((self = [super initWithFrame:CGRectZero])) {
+    self.opaque = NO;
+    self.backgroundColor = UIColor.clearColor;
+    self.contentMode = UIViewContentModeRedraw;
+    self.alpha = kButtonAlpha;
+  }
+  return self;
+}
+
+- (void)setHeld:(uint32_t)held
+{
+  if (_held == held)
+    return;
+  uint32_t all = (1u << RETRO_DEVICE_ID_JOYPAD_UP) | (1u << RETRO_DEVICE_ID_JOYPAD_DOWN) |
+                 (1u << RETRO_DEVICE_ID_JOYPAD_LEFT) | (1u << RETRO_DEVICE_ID_JOYPAD_RIGHT);
+  gTouchButtons.fetch_and(~all);
+  gTouchButtons.fetch_or(held);
+  if (held && (held & ~_held))
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+  _held = held;
+  [self setNeedsDisplay];
+}
+
+- (void)track:(UITouch *)touch
+{
+  CGPoint p = [touch locationInView:self];
+  CGFloat dx = p.x - CGRectGetMidX(self.bounds), dy = p.y - CGRectGetMidY(self.bounds);
+  if (hypot(dx, dy) < self.bounds.size.width * 0.08) {
+    self.held = 0;
+    return;
+  }
+  double angle = atan2(-dy, dx) * 180 / M_PI; // 0 = right, 90 = up
+  if (angle < 0) angle += 360;
+  uint32_t up = 1u << RETRO_DEVICE_ID_JOYPAD_UP, down = 1u << RETRO_DEVICE_ID_JOYPAD_DOWN;
+  uint32_t left = 1u << RETRO_DEVICE_ID_JOYPAD_LEFT, right = 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT;
+  const double d = 20; // half-width of the diagonal sectors
+  uint32_t held;
+  if (fabs(angle - 45) < d) held = up | right;
+  else if (fabs(angle - 135) < d) held = up | left;
+  else if (fabs(angle - 225) < d) held = down | left;
+  else if (fabs(angle - 315) < d) held = down | right;
+  else if (angle < 45 || angle >= 315) held = right;
+  else if (angle < 135) held = up;
+  else if (angle < 225) held = left;
+  else held = down;
+  self.held = held;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self track:touches.anyObject]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self track:touches.anyObject]; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.held = 0; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.held = 0; }
+
+- (void)drawRect:(CGRect)rect
+{
+  CGFloat s = self.bounds.size.width, arm = s / 3;
+  UIBezierPath *cross = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(1.5, arm, s - 3, arm) cornerRadius:6];
+  [cross appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(arm, 1.5, arm, s - 3) cornerRadius:6]];
+  cross.usesEvenOddFillRule = NO;
+  [[UIColor colorWithWhite:0.15 alpha:0.85] setFill];
+  [cross fill];
+  [[UIColor colorWithWhite:0.55 alpha:0.9] setFill];
+  if (_held & (1u << RETRO_DEVICE_ID_JOYPAD_UP)) UIRectFill(CGRectInset(CGRectMake(arm, 0, arm, arm), 2, 2));
+  if (_held & (1u << RETRO_DEVICE_ID_JOYPAD_DOWN)) UIRectFill(CGRectInset(CGRectMake(arm, 2 * arm, arm, arm), 2, 2));
+  if (_held & (1u << RETRO_DEVICE_ID_JOYPAD_LEFT)) UIRectFill(CGRectInset(CGRectMake(0, arm, arm, arm), 2, 2));
+  if (_held & (1u << RETRO_DEVICE_ID_JOYPAD_RIGHT)) UIRectFill(CGRectInset(CGRectMake(2 * arm, arm, arm, arm), 2, 2));
+  UIBezierPath *outline = [UIBezierPath bezierPath];
+  CGFloat a = arm, b = 2 * arm, e = s - 1.5, o = 1.5;
+  CGPoint pts[] = { {a, o}, {b, o}, {b, a}, {e, a}, {e, b}, {b, b}, {b, e}, {a, e}, {a, b}, {o, b}, {o, a}, {a, a} };
+  [outline moveToPoint:pts[0]];
+  for (int i = 1; i < 12; i++) [outline addLineToPoint:pts[i]];
+  [outline closePath];
+  outline.lineWidth = 2;
+  [[UIColor colorWithWhite:1 alpha:0.9] setStroke];
+  [outline stroke];
+}
+
+@end
+
+#pragma mark - Save state slots
+
+@interface RetrodexEmuSlotsController : UIViewController
+@property (nonatomic) BOOL saving;
+@property (nonatomic, copy) NSString *saveDir;
+@property (nonatomic, copy) void (^picked)(int slot); // 0 = cancelled
+@end
+
+static NSString *StatePath(NSString *dir, int slot)
+{
+  // Slot 1 keeps the name of the single quick save of Android 0.2.15.
+  return [dir stringByAppendingPathComponent:slot == 1 ? @"quick.state" : [NSString stringWithFormat:@"state-%d.state", slot]];
+}
+
+static NSString *ThumbPath(NSString *dir, int slot)
+{
+  return [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"state-%d.png", slot]];
+}
+
+static NSString *SavedAt(NSDate *date)
+{
+  NSDateFormatter *f = [NSDateFormatter new];
+  const char *env = getenv("RETRODEX_LANG");
+  f.locale = [NSLocale localeWithLocaleIdentifier:env ? @(env) : @"en"];
+  if ([NSCalendar.currentCalendar isDateInToday:date]) {
+    f.dateStyle = NSDateFormatterNoStyle;
+    f.timeStyle = NSDateFormatterShortStyle;
+    return [NSString stringWithFormat:T(@"today"), [f stringFromDate:date]];
+  }
+  f.dateStyle = NSDateFormatterMediumStyle;
+  f.timeStyle = NSDateFormatterShortStyle;
+  return [f stringFromDate:date];
+}
+
+@implementation RetrodexEmuSlotsController
+
+- (void)viewDidLoad
+{
+  [super viewDidLoad];
+  self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
+  BOOL landscape = self.view.bounds.size.width > self.view.bounds.size.height;
+
+  UIView *panel = [UIView new];
+  panel.backgroundColor = [UIColor colorWithRed:0x16 / 255.0 green:0x0B / 255.0 blue:0x3A / 255.0 alpha:1];
+  panel.layer.cornerRadius = 18;
+  panel.translatesAutoresizingMaskIntoConstraints = NO;
+  [self.view addSubview:panel];
+
+  UILabel *title = [UILabel new];
+  title.text = T(_saving ? @"saveTitle" : @"loadTitle");
+  title.textColor = UIColor.whiteColor;
+  title.font = [UIFont systemFontOfSize:19 weight:UIFontWeightBold];
+
+  UIStackView *cards = [UIStackView new];
+  cards.axis = landscape ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
+  cards.spacing = 10;
+  cards.distribution = UIStackViewDistributionFillEqually;
+  NSFileManager *fm = NSFileManager.defaultManager;
+  for (int slot = 1; slot <= kSlots; slot++) {
+    NSString *path = StatePath(_saveDir, slot);
+    BOOL full = [fm fileExistsAtPath:path];
+    BOOL enabled = _saving || full;
+    UIControl *card = [UIControl new];
+    card.tag = slot;
+    card.enabled = enabled;
+    card.alpha = enabled ? 1 : 0.45;
+    card.backgroundColor = enabled ? [UIColor colorWithRed:0x26 / 255.0 green:0x1B / 255.0 blue:0x57 / 255.0 alpha:1]
+                                   : [UIColor colorWithRed:0x1B / 255.0 green:0x13 / 255.0 blue:0x40 / 255.0 alpha:1];
+    card.layer.cornerRadius = 14;
+    card.layer.borderWidth = 2;
+    card.layer.borderColor = (enabled ? [UIColor colorWithRed:0x7A / 255.0 green:0x62 / 255.0 blue:0xF0 / 255.0 alpha:1]
+                                      : [UIColor colorWithRed:0x33 / 255.0 green:0x26 / 255.0 blue:0x6E / 255.0 alpha:1]).CGColor;
+    [card addTarget:self action:@selector(cardTapped:) forControlEvents:UIControlEventTouchUpInside];
+
+    UIImageView *thumb = [UIImageView new];
+    thumb.contentMode = UIViewContentModeScaleAspectFit;
+    thumb.backgroundColor = [UIColor colorWithRed:0x0F / 255.0 green:0x0A / 255.0 blue:0x24 / 255.0 alpha:1];
+    thumb.layer.cornerRadius = 8;
+    thumb.clipsToBounds = YES;
+    thumb.layer.magnificationFilter = kCAFilterNearest;
+    if (full) thumb.image = [UIImage imageWithContentsOfFile:ThumbPath(_saveDir, slot)];
+    CGFloat tw = landscape ? 132 : 96;
+    [thumb.widthAnchor constraintEqualToConstant:tw].active = YES;
+    [thumb.heightAnchor constraintEqualToConstant:tw * 2 / 3].active = YES;
+
+    UILabel *name = [UILabel new];
+    name.text = [NSString stringWithFormat:T(@"slot"), slot];
+    name.textColor = UIColor.whiteColor;
+    name.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+    UILabel *when = [UILabel new];
+    NSDate *date = [[fm attributesOfItemAtPath:path error:nil] fileModificationDate];
+    when.text = full && date ? SavedAt(date) : T(@"empty");
+    when.textColor = [UIColor colorWithRed:0xB9 / 255.0 green:0xB0 / 255.0 blue:0xE0 / 255.0 alpha:1];
+    when.font = [UIFont systemFontOfSize:13];
+    UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[ name, when ]];
+    texts.axis = UILayoutConstraintAxisVertical;
+    texts.spacing = 2;
+
+    UIStackView *inner = [[UIStackView alloc] initWithArrangedSubviews:@[ thumb, texts ]];
+    inner.axis = landscape ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    inner.alignment = landscape ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
+    inner.spacing = landscape ? 6 : 12;
+    inner.userInteractionEnabled = NO;
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:inner];
+    [NSLayoutConstraint activateConstraints:@[
+      [inner.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:10],
+      [inner.trailingAnchor constraintLessThanOrEqualToAnchor:card.trailingAnchor constant:-10],
+      [inner.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
+      [inner.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-10],
+    ]];
+    [cards addArrangedSubview:card];
+  }
+
+  UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+  [cancel setTitle:T(@"cancel") forState:UIControlStateNormal];
+  [cancel setTitleColor:[UIColor colorWithRed:0x7C / 255.0 green:0xFF / 255.0 blue:0xC4 / 255.0 alpha:1] forState:UIControlStateNormal];
+  cancel.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+  [cancel addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+
+  UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[ title, cards, cancel ]];
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.spacing = 14;
+  stack.alignment = UIStackViewAlignmentFill;
+  stack.translatesAutoresizingMaskIntoConstraints = NO;
+  [panel addSubview:stack];
+  UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+  [NSLayoutConstraint activateConstraints:@[
+    [panel.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+    [panel.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+    [panel.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor constant:-24],
+    [panel.widthAnchor constraintLessThanOrEqualToConstant:landscape ? 560 : 420],
+    [panel.heightAnchor constraintLessThanOrEqualToAnchor:safe.heightAnchor constant:-16],
+    [stack.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:16],
+    [stack.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-16],
+    [stack.topAnchor constraintEqualToAnchor:panel.topAnchor constant:16],
+    [stack.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor constant:-10],
+  ]];
+  NSLayoutConstraint *wide = [panel.widthAnchor constraintEqualToConstant:landscape ? 560 : 420];
+  wide.priority = UILayoutPriorityDefaultHigh;
+  wide.active = YES;
+}
+
+- (void)cardTapped:(UIControl *)card
+{
+  int slot = (int)card.tag;
+  void (^picked)(int) = _picked;
+  [self dismissViewControllerAnimated:YES completion:^{ picked(slot); }];
+}
+
+- (void)cancelTapped
+{
+  void (^picked)(int) = _picked;
+  [self dismissViewControllerAnimated:YES completion:^{ picked(0); }];
+}
+
+@end
+
+#pragma mark - The game screen
+
+typedef NS_ENUM(NSInteger, RetrodexEmuMode) { RetrodexEmuModeGBA, RetrodexEmuModeDSPortrait, RetrodexEmuModeDSLandscape };
+
+@interface RetrodexEmuViewController : UIViewController
+@property (nonatomic, copy) NSString *system;
+@property (nonatomic, copy) NSString *gameTitle;
+@property (nonatomic, copy) NSString *saveDir;
+@property (nonatomic, copy, nullable) void (^onExit)(void);
+@end
+
+@interface RetrodexEmuWindow : UIWindow
+@end
+@implementation RetrodexEmuWindow
+@end
+
+@implementation RetrodexEmuViewController {
+  CALayer *_screen;
+  UIView *_controls;
+  UIButton *_menuButton;
+  RetrodexEmuMode _mode;
+  BOOL _swapped;
+  BOOL _menuOpen;
+  BOOL _exiting;
+  CGRect _gameRect;   // where the picture may go
+  CGRect _imageRect;  // where it is
+  CADisplayLink *_link;
+  NSTimer *_autosave;
+  RetrodexEmuAudio *_audio;
+  UITouch *_pointerTouch;
+  unsigned _shownW, _shownH;
+  float _shownAspect;
+  UILabel *_toast;
+  NSMutableArray *_observers;
+}
+
+- (BOOL)isDS { return [_system isEqualToString:@"nds"]; }
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations
+{
+  // GBA in landscape (either way); DS turns freely, like on Android.
+  if (self.isDS)
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? UIInterfaceOrientationMaskAll
+                                                                                : UIInterfaceOrientationMaskAllButUpsideDown;
+  return UIInterfaceOrientationMaskLandscape;
+}
+
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
+- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
+
+- (void)viewDidLoad
+{
+  [super viewDidLoad];
+  self.view.backgroundColor = UIColor.blackColor;
+  self.view.multipleTouchEnabled = YES;
+  _screen = [CALayer layer];
+  _screen.magnificationFilter = kCAFilterNearest;
+  _screen.minificationFilter = kCAFilterLinear;
+  [self.view.layer addSublayer:_screen];
+  _controls = [[UIView alloc] initWithFrame:self.view.bounds];
+  _controls.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  _controls.multipleTouchEnabled = YES;
+  [self.view addSubview:_controls];
+
+  _menuButton = [UIButton buttonWithType:UIButtonTypeSystem];
+  [_menuButton setImage:[UIImage systemImageNamed:@"line.3.horizontal.circle.fill"] forState:UIControlStateNormal];
+  _menuButton.tintColor = UIColor.whiteColor;
+  _menuButton.alpha = kButtonAlpha;
+  _menuButton.accessibilityLabel = T(@"menu");
+  [_menuButton addTarget:self action:@selector(openMenu) forControlEvents:UIControlEventTouchUpInside];
+  [self.view addSubview:_menuButton];
+
+  _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(showFrame)];
+  [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+  _autosave = [NSTimer scheduledTimerWithTimeInterval:kAutosave repeats:YES block:^(NSTimer *t) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ RunOnCore(^{ SaveSramOnCore(); }); });
+  }];
+
+  _audio = [RetrodexEmuAudio new];
+  [_audio start];
+
+  _observers = [NSMutableArray new];
+  NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+  __weak RetrodexEmuViewController *weak = self;
+  [_observers addObject:[nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+    [weak appPaused];
+  }]];
+  [_observers addObject:[nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+    [weak appResumed];
+  }]];
+  [_observers addObject:[nc addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+    if ([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeEnded)
+      [weak appResumed];
+  }]];
+  [_observers addObject:[nc addObserverForName:GCControllerDidConnectNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+    [weak attachControllers];
+  }]];
+  [_observers addObject:[nc addObserverForName:GCControllerDidDisconnectNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+    [weak attachControllers];
+  }]];
+  [self attachControllers];
+#if TARGET_OS_SIMULATOR
+  [self startTestScript];
+#endif
+}
+
+- (void)dealloc
+{
+  for (id o in _observers)
+    [NSNotificationCenter.defaultCenter removeObserver:o];
+}
+
+#pragma mark Layout
+
+- (RetrodexEmuMode)currentMode
+{
+  if (!self.isDS)
+    return RetrodexEmuModeGBA;
+  CGSize s = self.view.bounds.size;
+  return s.height >= s.width ? RetrodexEmuModeDSPortrait : RetrodexEmuModeDSLandscape;
+}
+
+- (NSString *)dsLayout
+{
+  if ([self currentMode] == RetrodexEmuModeDSLandscape)
+    return _swapped ? @"flipped-largescreen-bottom" : @"flipped-largescreen-top";
+  return @"top-bottom";
+}
+
+- (void)viewDidLayoutSubviews
+{
+  [super viewDidLayoutSubviews];
+  [self relayout];
+}
+
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator
+{
+  [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+  [coordinator animateAlongsideTransition:nil completion:^(id ctx) { [self relayout]; }];
+}
+
+- (void)relayout
+{
+  CGRect safe = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+  CGFloat w = safe.size.width, h = safe.size.height, ox = safe.origin.x, oy = safe.origin.y;
+  if (w <= 0 || h <= 0)
+    return;
+  RetrodexEmuMode mode = [self currentMode];
+  if (self.isDS && mode != _mode) {
+    NSString *layout = [self dsLayout];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      RunOnCore(^{
+        gVars["melonds_screen_layout1"] = layout.UTF8String;
+        gVarsChanged = true;
+      });
+    });
+  }
+  _mode = mode;
+  for (UIView *v in _controls.subviews.copy)
+    [v removeFromSuperview];
+  BOOL controller = RetrodexEmuControllerConnected();
+  _controls.hidden = controller;
+
+  // Sizes from the approved Android layout, drawn for a 380 pt tall landscape
+  // screen (or a 380 pt wide portrait one), scaled to this one.
+  switch (mode) {
+    case RetrodexEmuModeGBA: {
+      CGFloat s = h / 380;
+      CGFloat band = controller ? 0 : 124 * s;
+      CGFloat frame = MIN(MIN(h * 1.5, w - 2 * band), w);
+      _gameRect = CGRectMake(ox + (w - frame) / 2, oy + (h - frame / 1.5) / 2, frame, frame / 1.5);
+      auto right = ^CGFloat(CGFloat x, CGFloat size) { return ox + w - (x + size) * s; };
+      [self button:@"L" key:RETRO_DEVICE_ID_JOYPAD_L frame:CGRectMake(ox + 14 * s, oy + 14 * s, 96 * s, 32 * s) round:NO];
+      [self button:@"R" key:RETRO_DEVICE_ID_JOYPAD_R frame:CGRectMake(right(14, 96), oy + 14 * s, 96 * s, 32 * s) round:NO];
+      [self dpad:CGRectMake(ox + 14 * s, oy + 198 * s, 102 * s, 102 * s)];
+      [self button:@"A" key:RETRO_DEVICE_ID_JOYPAD_A frame:CGRectMake(right(12, 54), oy + 194 * s, 54 * s, 54 * s) round:YES];
+      [self button:@"B" key:RETRO_DEVICE_ID_JOYPAD_B frame:CGRectMake(right(64, 54), oy + 250 * s, 54 * s, 54 * s) round:YES];
+      [self button:@"SELECT" key:RETRO_DEVICE_ID_JOYPAD_SELECT frame:CGRectMake(ox + 18 * s, oy + 332 * s, 90 * s, 28 * s) round:NO];
+      [self button:@"START" key:RETRO_DEVICE_ID_JOYPAD_START frame:CGRectMake(right(18, 90), oy + 332 * s, 90 * s, 28 * s) round:NO];
+      CGFloat m = 30 * s;
+      _menuButton.frame = CGRectMake(ox + w / 2 - m / 2, oy + 4 * s, m, m);
+      break;
+    }
+    case RetrodexEmuModeDSPortrait: {
+      CGFloat s = w / 380;
+      auto y = ^CGFloat(CGFloat top) { return oy + h - (780 - top) * s; };
+      auto right = ^CGFloat(CGFloat x, CGFloat size) { return ox + w - (x + size) * s; };
+      // The two screens fill the width, above the buttons.
+      CGFloat bottom = controller ? oy + h : y(574);
+      _gameRect = CGRectMake(ox, oy, w, MAX(bottom - oy, h * 0.4));
+      [self button:@"L" key:RETRO_DEVICE_ID_JOYPAD_L frame:CGRectMake(ox + 14 * s, y(584), 84 * s, 30 * s) round:NO];
+      [self button:@"R" key:RETRO_DEVICE_ID_JOYPAD_R frame:CGRectMake(right(14, 84), y(584), 84 * s, 30 * s) round:NO];
+      [self dpad:CGRectMake(ox + 24 * s, y(626), 120 * s, 120 * s)];
+      [self button:@"X" key:RETRO_DEVICE_ID_JOYPAD_X frame:CGRectMake(right(62, 44), y(620), 44 * s, 44 * s) round:YES];
+      [self button:@"Y" key:RETRO_DEVICE_ID_JOYPAD_Y frame:CGRectMake(right(110, 44), y(664), 44 * s, 44 * s) round:YES];
+      [self button:@"A" key:RETRO_DEVICE_ID_JOYPAD_A frame:CGRectMake(right(14, 44), y(664), 44 * s, 44 * s) round:YES];
+      [self button:@"B" key:RETRO_DEVICE_ID_JOYPAD_B frame:CGRectMake(right(62, 44), y(708), 44 * s, 44 * s) round:YES];
+      [self button:@"SELECT" key:RETRO_DEVICE_ID_JOYPAD_SELECT frame:CGRectMake(ox + 132 * s, y(722), 54 * s, 24 * s) round:NO];
+      [self button:@"START" key:RETRO_DEVICE_ID_JOYPAD_START frame:CGRectMake(ox + 194 * s, y(722), 54 * s, 24 * s) round:NO];
+      CGFloat m = 30 * s;
+      _menuButton.frame = controller ? CGRectMake(ox + w - m - 6, oy + 6, m, m)
+                                     : CGRectMake(ox + w / 2 - m / 2, y(584), m, m);
+      break;
+    }
+    case RetrodexEmuModeDSLandscape: {
+      CGFloat s = h / 380;
+      CGFloat band = controller ? 0 : 150 * s;
+      CGFloat frame = MIN(MIN(h * 16 / 9, w - band), w);
+      CGFloat fh = frame * 9 / 16;
+      _gameRect = CGRectMake(ox, oy, frame, fh);
+      auto right = ^CGFloat(CGFloat x, CGFloat size) { return ox + w - (x + size) * s; };
+      CGFloat column = frame / 4;
+      [self button:@"L" key:RETRO_DEVICE_ID_JOYPAD_L frame:CGRectMake(ox + 14 * s, oy + 12 * s, 96 * s, 30 * s) round:NO];
+      [self button:@"R" key:RETRO_DEVICE_ID_JOYPAD_R frame:CGRectMake(right(14, 96), oy + 12 * s, 96 * s, 30 * s) round:NO];
+      [self button:@"SELECT" key:RETRO_DEVICE_ID_JOYPAD_SELECT frame:CGRectMake(ox + 18 * s, oy + 50 * s, 90 * s, 26 * s) round:NO];
+      [self button:@"START" key:RETRO_DEVICE_ID_JOYPAD_START frame:CGRectMake(right(18, 90), oy + 50 * s, 90 * s, 26 * s) round:NO];
+      RetrodexEmuButton *swap = [self button:@"⇄" key:-1 frame:CGRectMake(ox + 5 * s, oy + fh / 3 - 36 * s, column - 10 * s, 30 * s) round:NO];
+      __weak RetrodexEmuViewController *weak = self;
+      swap.action = ^{ [weak swapScreens]; };
+      CGFloat padTop = MIN(fh * 2 / 3 + 11 * s, h - 110 * s);
+      [self dpad:CGRectMake(ox + 22 * s, oy + padTop, 102 * s, 102 * s)];
+      CGFloat dy = oy + padTop - 20 * s;
+      [self button:@"X" key:RETRO_DEVICE_ID_JOYPAD_X frame:CGRectMake(right(52, 40), dy, 40 * s, 40 * s) round:YES];
+      [self button:@"Y" key:RETRO_DEVICE_ID_JOYPAD_Y frame:CGRectMake(right(96, 40), dy + 42 * s, 40 * s, 40 * s) round:YES];
+      [self button:@"A" key:RETRO_DEVICE_ID_JOYPAD_A frame:CGRectMake(right(8, 40), dy + 42 * s, 40 * s, 40 * s) round:YES];
+      [self button:@"B" key:RETRO_DEVICE_ID_JOYPAD_B frame:CGRectMake(right(52, 40), dy + 84 * s, 40 * s, 40 * s) round:YES];
+      CGFloat m = 30 * s;
+      _menuButton.frame = CGRectMake(ox + w - band / 2 - m / 2 - (controller ? m : 0), oy + 92 * s, m, m);
+      break;
+    }
+  }
+  _shownW = 0; // place the picture again
+  [self placeImage];
+}
+
+- (RetrodexEmuButton *)button:(NSString *)label key:(int)retroId frame:(CGRect)frame round:(BOOL)round
+{
+  RetrodexEmuButton *b = [[RetrodexEmuButton alloc] initWithLabel:label retroId:retroId round:round];
+  b.frame = frame;
+  [_controls addSubview:b];
+  return b;
+}
+
+- (void)dpad:(CGRect)frame
+{
+  RetrodexEmuDPad *d = [RetrodexEmuDPad new];
+  d.frame = frame;
+  [_controls addSubview:d];
+}
+
+// Fits the core's picture in _gameRect: centred, or at the top for the DS.
+- (void)placeImage
+{
+  unsigned fw, fh;
+  float aspect;
+  {
+    std::lock_guard<std::mutex> lock(gVideoLock);
+    fw = gFrameW;
+    fh = gFrameH;
+    aspect = gAspect;
+  }
+  if (!fw || !fh)
+    return;
+  if (fw == _shownW && fh == _shownH && aspect == _shownAspect)
+    return;
+  _shownW = fw;
+  _shownH = fh;
+  _shownAspect = aspect;
+  double a = aspect > 0 ? aspect : (double)fw / fh;
+  CGRect g = _gameRect;
+  CGFloat iw = g.size.width, ih = iw / a;
+  if (ih > g.size.height) {
+    ih = g.size.height;
+    iw = ih * a;
+  }
+  // Whole pixels look sharper; keep the picture on the pixel grid.
+  CGFloat scale = UIScreen.mainScreen.scale;
+  iw = floor(iw * scale) / scale;
+  ih = floor(ih * scale) / scale;
+  CGFloat x = g.origin.x + floor((g.size.width - iw) / 2 * scale) / scale;
+  CGFloat y = self.isDS ? g.origin.y : g.origin.y + floor((g.size.height - ih) / 2 * scale) / scale;
+  _imageRect = CGRectMake(x, y, iw, ih);
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _screen.frame = _imageRect;
+  [CATransaction commit];
+}
+
+- (void)showFrame
+{
+  NSData *pixels = nil;
+  unsigned w = 0, h = 0;
+  {
+    std::lock_guard<std::mutex> lock(gVideoLock);
+    if (!gFrameNew)
+      return;
+    gFrameNew = false;
+    w = gFrameW;
+    h = gFrameH;
+    pixels = [NSData dataWithBytes:gFrame.data() length:gFrame.size() * 4];
+  }
+  [self placeImage];
+  CGImageRef image = [self imageFrom:pixels width:w height:h];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _screen.contents = (__bridge id)image;
+  [CATransaction commit];
+  CGImageRelease(image);
+}
+
+- (CGImageRef)imageFrom:(NSData *)pixels width:(unsigned)w height:(unsigned)h CF_RETURNS_RETAINED
+{
+  CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, space,
+                                   kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaNoneSkipFirst,
+                                   provider, NULL, false, kCGRenderingIntentDefault);
+  CGColorSpaceRelease(space);
+  CGDataProviderRelease(provider);
+  return image;
+}
+
+#pragma mark DS touch screen
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  if (!self.isDS || _pointerTouch)
+    return;
+  _pointerTouch = touches.anyObject;
+  [self trackPointer];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  if (_pointerTouch && [touches containsObject:_pointerTouch])
+    [self trackPointer];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  if (_pointerTouch && [touches containsObject:_pointerTouch]) {
+    _pointerTouch = nil;
+    gPointerDown.store(false);
+  }
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  [self touchesEnded:touches withEvent:event];
+}
+
+// libretro pointer: -0x7fff..0x7fff across the picture; the core finds
+// where its touch screen is in the layout.
+- (void)trackPointer
+{
+  CGPoint p = [_pointerTouch locationInView:self.view];
+  CGRect r = _imageRect;
+  if (r.size.width <= 0 || !CGRectContainsPoint(r, p)) {
+    gPointerDown.store(false);
+    return;
+  }
+  double x = (p.x - r.origin.x) / r.size.width * 2 - 1;
+  double y = (p.y - r.origin.y) / r.size.height * 2 - 1;
+  gPointerX.store((int)lround(x * 0x7fff));
+  gPointerY.store((int)lround(y * 0x7fff));
+  gPointerDown.store(true);
+}
+
+#pragma mark Controllers
+
+- (void)attachControllers
+{
+  for (GCController *c in GCController.controllers) {
+    GCExtendedGamepad *pad = c.extendedGamepad;
+    if (!pad)
+      continue;
+    pad.valueChangedHandler = ^(GCExtendedGamepad *g, GCControllerElement *element) {
+      uint32_t m = 0;
+      auto set = [&](BOOL on, unsigned key) { if (on) m |= 1u << key; };
+      // Nintendo layout: the right face button is A, the bottom one B.
+      set(g.buttonB.isPressed, RETRO_DEVICE_ID_JOYPAD_A);
+      set(g.buttonA.isPressed, RETRO_DEVICE_ID_JOYPAD_B);
+      set(g.buttonY.isPressed, RETRO_DEVICE_ID_JOYPAD_X);
+      set(g.buttonX.isPressed, RETRO_DEVICE_ID_JOYPAD_Y);
+      set(g.leftShoulder.isPressed || g.leftTrigger.isPressed, RETRO_DEVICE_ID_JOYPAD_L);
+      set(g.rightShoulder.isPressed || g.rightTrigger.isPressed, RETRO_DEVICE_ID_JOYPAD_R);
+      set(g.buttonMenu.isPressed, RETRO_DEVICE_ID_JOYPAD_START);
+      set(g.buttonOptions.isPressed, RETRO_DEVICE_ID_JOYPAD_SELECT);
+      float sx = g.leftThumbstick.xAxis.value, sy = g.leftThumbstick.yAxis.value;
+      set(g.dpad.up.isPressed || sy > 0.5, RETRO_DEVICE_ID_JOYPAD_UP);
+      set(g.dpad.down.isPressed || sy < -0.5, RETRO_DEVICE_ID_JOYPAD_DOWN);
+      set(g.dpad.left.isPressed || sx < -0.5, RETRO_DEVICE_ID_JOYPAD_LEFT);
+      set(g.dpad.right.isPressed || sx > 0.5, RETRO_DEVICE_ID_JOYPAD_RIGHT);
+      gPadButtons.store(m);
+    };
+  }
+  if (!RetrodexEmuControllerConnected())
+    gPadButtons.store(0);
+  if (self.isViewLoaded)
+    [self relayout];
+}
+
+#pragma mark Menu
+
+- (void)releaseButtons
+{
+  gTouchButtons.store(0);
+  gPointerDown.store(false);
+  _pointerTouch = nil;
+  for (UIView *v in _controls.subviews) {
+    if ([v isKindOfClass:RetrodexEmuButton.class]) ((RetrodexEmuButton *)v).pressed = NO;
+    if ([v isKindOfClass:RetrodexEmuDPad.class]) ((RetrodexEmuDPad *)v).held = 0;
+  }
+}
+
+- (void)setGamePaused:(BOOL)paused
+{
+  gPaused.store(paused);
+  if (paused) [_audio pause];
+  else [_audio resume];
+}
+
+- (void)openMenu
+{
+  if (_menuOpen || _exiting)
+    return;
+  _menuOpen = YES;
+  [self releaseButtons];
+  [self setGamePaused:YES];
+  [self showMainMenu];
+}
+
+- (void)closeMenu
+{
+  _menuOpen = NO;
+  if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive)
+    [self setGamePaused:NO];
+}
+
+- (void)showMainMenu
+{
+  UIAlertController *menu = [UIAlertController alertControllerWithTitle:_gameTitle message:nil
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+  __weak RetrodexEmuViewController *weak = self;
+  [menu addAction:[UIAlertAction actionWithTitle:T(@"continue") style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+    [weak closeMenu];
+  }]];
+  [menu addAction:[UIAlertAction actionWithTitle:T(@"save") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [weak showSlots:YES];
+  }]];
+  [menu addAction:[UIAlertAction actionWithTitle:T(@"load") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [weak showSlots:NO];
+  }]];
+  if ([self currentMode] == RetrodexEmuModeDSLandscape) {
+    [menu addAction:[UIAlertAction actionWithTitle:T(@"swap") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+      [weak swapScreens];
+      [weak closeMenu];
+    }]];
+  }
+  [menu addAction:[UIAlertAction actionWithTitle:T(@"library") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    [weak exitGame];
+  }]];
+  [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)showSlots:(BOOL)saving
+{
+  if (!saving) {
+    BOOL any = NO;
+    for (int i = 1; i <= kSlots; i++) any |= [NSFileManager.defaultManager fileExistsAtPath:StatePath(_saveDir, i)];
+    if (!any) {
+      [self toast:T(@"none")];
+      [self closeMenu];
+      return;
+    }
+  }
+  RetrodexEmuSlotsController *slots = [RetrodexEmuSlotsController new];
+  slots.saving = saving;
+  slots.saveDir = _saveDir;
+  slots.modalPresentationStyle = UIModalPresentationOverFullScreen;
+  slots.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+  __weak RetrodexEmuViewController *weak = self;
+  slots.picked = ^(int slot) {
+    RetrodexEmuViewController *me = weak;
+    if (!me) return;
+    if (slot == 0) {
+      [me showMainMenu];
+    } else if (!saving) {
+      [me loadState:slot];
+    } else if ([NSFileManager.defaultManager fileExistsAtPath:StatePath(me->_saveDir, slot)]) {
+      [me confirmReplace:slot];
+    } else {
+      [me saveState:slot];
+    }
+  };
+  [self presentViewController:slots animated:YES completion:nil];
+}
+
+- (void)confirmReplace:(int)slot
+{
+  UIAlertController *ask = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:T(@"replaceTitle"), slot]
+                                                               message:T(@"replaceBody")
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+  __weak RetrodexEmuViewController *weak = self;
+  [ask addAction:[UIAlertAction actionWithTitle:T(@"cancel") style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+    [weak showSlots:YES];
+  }]];
+  [ask addAction:[UIAlertAction actionWithTitle:T(@"replace") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    [weak saveState:slot];
+  }]];
+  [self presentViewController:ask animated:YES completion:nil];
+}
+
+- (void)swapScreens
+{
+  _swapped = !_swapped;
+  NSString *layout = [self dsLayout];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    RunOnCore(^{
+      gVars["melonds_screen_layout1"] = layout.UTF8String;
+      gVarsChanged = true;
+    });
+  });
+}
+
+- (NSData *)thumbnailPNG
+{
+  NSData *pixels;
+  unsigned w, h;
+  {
+    std::lock_guard<std::mutex> lock(gVideoLock);
+    w = gFrameW;
+    h = gFrameH;
+    if (!w || !h) return nil;
+    pixels = [NSData dataWithBytes:gFrame.data() length:gFrame.size() * 4];
+  }
+  CGImageRef image = [self imageFrom:pixels width:w height:h];
+  CGFloat k = MIN(1.0, kThumbMax / MAX(w, h));
+  CGSize size = CGSizeMake(MAX(1, round(w * k)), MAX(1, round(h * k)));
+  UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+  format.scale = 1;
+  UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+  NSData *png = [r PNGDataWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    CGContextSetInterpolationQuality(ctx.CGContext, kCGInterpolationHigh);
+    [[UIImage imageWithCGImage:image] drawInRect:CGRectMake(0, 0, size.width, size.height)];
+  }];
+  CGImageRelease(image);
+  return png;
+}
+
+- (void)saveState:(int)slot
+{
+  NSString *dir = _saveDir;
+  NSData *png = [self thumbnailPNG];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    __block NSData *state = nil;
+    RunOnCore(^{
+      size_t size = gCore.serialize_size();
+      NSMutableData *d = [NSMutableData dataWithLength:size];
+      if (size && gCore.serialize(d.mutableBytes, size)) state = d;
+    });
+    BOOL ok = state != nil && [state writeToFile:StatePath(dir, slot) options:NSDataWritingAtomic error:nil];
+    if (ok) {
+      if (png) [png writeToFile:ThumbPath(dir, slot) options:NSDataWritingAtomic error:nil];
+      else [NSFileManager.defaultManager removeItemAtPath:ThumbPath(dir, slot) error:nil];
+    }
+    EmuLog(@"save state %d: %@ (%lu bytes)", slot, ok ? @"ok" : @"failed", (unsigned long)state.length);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self toast:ok ? [NSString stringWithFormat:T(@"saved"), slot] : T(@"error")];
+      [self closeMenu];
+    });
+  });
+}
+
+- (void)loadState:(int)slot
+{
+  NSData *state = [NSData dataWithContentsOfFile:StatePath(_saveDir, slot)];
+  if (!state) {
+    [self toast:T(@"none")];
+    [self closeMenu];
+    return;
+  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    __block BOOL ok = NO;
+    RunOnCore(^{ ok = gCore.unserialize(state.bytes, state.length); });
+    EmuLog(@"load state %d: %@", slot, ok ? @"ok" : @"failed");
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self toast:ok ? [NSString stringWithFormat:T(@"loaded"), slot] : T(@"error")];
+      [self closeMenu];
+    });
+  });
+}
+
+- (void)toast:(NSString *)text
+{
+  [_toast removeFromSuperview];
+  UILabel *l = [UILabel new];
+  l.text = [NSString stringWithFormat:@"  %@  ", text];
+  l.textColor = UIColor.whiteColor;
+  l.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+  l.backgroundColor = [UIColor colorWithWhite:0.1 alpha:0.85];
+  l.layer.cornerRadius = 14;
+  l.clipsToBounds = YES;
+  l.textAlignment = NSTextAlignmentCenter;
+  [l sizeToFit];
+  CGRect b = self.view.bounds;
+  l.frame = CGRectMake((b.size.width - l.bounds.size.width - 12) / 2, b.size.height - self.view.safeAreaInsets.bottom - 64,
+                       l.bounds.size.width + 12, 30);
+  [self.view addSubview:l];
+  _toast = l;
+  [UIView animateWithDuration:0.3 delay:1.8 options:0 animations:^{ l.alpha = 0; } completion:^(BOOL f) {
+    [l removeFromSuperview];
+  }];
+}
+
+#pragma mark Lifecycle
+
+- (void)appPaused
+{
+  if (_exiting) return;
+  [self releaseButtons];
+  [self setGamePaused:YES];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ RunOnCore(^{ SaveSramOnCore(); }); });
+}
+
+- (void)appResumed
+{
+  if (_exiting || _menuOpen) return;
+  [self setGamePaused:NO];
+}
+
+- (void)exitGame
+{
+  if (_exiting) return;
+  _exiting = YES;
+  [_link invalidate];
+  _link = nil;
+  [_autosave invalidate];
+  _autosave = nil;
+  [self releaseButtons];
+  void (^onExit)(void) = _onExit;
+  RetrodexEmuAudio *audio = _audio;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    RunOnCore(^{ SaveSramOnCore(); });
+    gPaused.store(false);
+    gRunning.store(false);
+    for (int i = 0; i < 300 && !gThreadDone.load(); i++) usleep(10000);
+    // The core writes its own saves (melonDS DS) when the game is unloaded.
+    gCore.unload_game();
+    gCore.deinit();
+    gCoreInited = false;
+    if (gRomMap) {
+      munmap(gRomMap, gRomSize);
+      gRomMap = nullptr;
+    }
+    // The frameworks are linked to the app too: they stay loaded.
+    dlclose(gCore.handle);
+    gCore = Core();
+    EmuLog(@"game closed");
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [audio stop];
+      if (onExit) onExit();
+    });
+  });
+}
+
+#if TARGET_OS_SIMULATOR
+// Simulator checks (.github/workflows/ios-games.yml):
+//   RETRODEX_TEST_EMU_PRESS = seconds during which START and A are pressed in
+//     turn every 2 s (gets past the title screens);
+//   RETRODEX_TEST_EMU_STATES = seconds after the start: save state 3, load it;
+//   RETRODEX_TEST_EMU_EXIT = seconds after the start: back to the Library.
+- (void)startTestScript
+{
+  NSDictionary *env = NSProcessInfo.processInfo.environment;
+  double press = [env[@"RETRODEX_TEST_EMU_PRESS"] doubleValue];
+  double states = [env[@"RETRODEX_TEST_EMU_STATES"] doubleValue];
+  double exitAfter = [env[@"RETRODEX_TEST_EMU_EXIT"] doubleValue];
+  __weak RetrodexEmuViewController *weak = self;
+  if (press > 0) {
+    __block int n = 0;
+    [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) {
+      if (!weak || ++n > press) { [t invalidate]; gTouchButtons.store(0); return; }
+      unsigned key = (n / 2) % 3 == 0 ? RETRO_DEVICE_ID_JOYPAD_START : RETRO_DEVICE_ID_JOYPAD_A;
+      gTouchButtons.store(n % 2 ? (1u << key) : 0);
+    }];
+  }
+  if (states > 0) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(states * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [weak saveState:3];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [weak loadState:3]; });
+    });
+  }
+  if (exitAfter > 0) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(exitAfter * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [weak exitGame];
+    });
+  }
+}
+#endif
+
+@end
+
+#pragma mark - Starting a game
+
+@implementation RetrodexEmulator
+
+static BOOL sRunning = NO;
+static UIWindow *sWindow;
+
++ (BOOL)isRunning { return sRunning; }
+
++ (BOOL)coresInstalled
+{
+  NSFileManager *fm = NSFileManager.defaultManager;
+  return [fm fileExistsAtPath:FrameworkPath(@"mgba_libretro")] && [fm fileExistsAtPath:FrameworkPath(@"melondsds_libretro")];
+}
+
++ (UIWindow *)appWindow
+{
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) continue;
+    for (UIWindow *w in ((UIWindowScene *)scene).windows)
+      if (w.isKeyWindow) return w;
+  }
+  return nil;
+}
+
+static void CoreOptions(NSString *system)
+{
+  gVars.clear();
+  if ([system isEqualToString:@"nds"]) {
+    gVars["melonds_touch_mode"] = "touch";
+    gVars["melonds_show_cursor"] = "disabled";
+    gVars["melonds_number_of_screen_layouts"] = "1";
+    gVars["melonds_screen_layout1"] = "top-bottom";
+    gVars["melonds_hybrid_ratio"] = "3";
+    gVars["melonds_hybrid_small_screen"] = "one";
+    gVars["melonds_screen_gap"] = "0";
+    gVars["melonds_show_current_layout"] = "disabled";
+    gVars["melonds_show_bios_warnings"] = "disabled";
+    gVars["melonds_show_unsupported_features"] = "disabled";
+    // SD card images are for homebrew and DSi software only, and slow to create.
+    gVars["melonds_homebrew_sdcard"] = "disabled";
+    gVars["melonds_dsi_sdcard"] = "disabled";
+    // No JIT on iOS.
+    gVars["melonds_jit_enable"] = "disabled";
+    gVars["melonds_render_mode"] = "software";
+    gVars["melonds_threaded_renderer"] = "enabled";
+  } else {
+    // Pressing left and right together breaks some games.
+    gVars["mgba_allow_opposing_directions"] = "no";
+  }
+  gVarsChanged = false;
+}
+
++ (BOOL)launchRom:(NSString *)rom system:(NSString *)system title:(NSString *)title saveDir:(NSString *)saveDir
+       completion:(void (^)(void))completion error:(NSString **)error
+{
+  if (sRunning || !gThreadDone.load()) {
+    if (error) *error = @"A game is already running";
+    return NO;
+  }
+  NSString *coreName = CoreName(system);
+  if (!LoadCore(coreName, error))
+    return NO;
+
+  NSString *systemDir = [[NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject]
+    stringByAppendingPathComponent:@"retrodex/emu/system"];
+  [NSFileManager.defaultManager createDirectoryAtPath:systemDir withIntermediateDirectories:YES attributes:nil error:nil];
+  [NSFileManager.defaultManager createDirectoryAtPath:saveDir withIntermediateDirectories:YES attributes:nil error:nil];
+  gSystemDir = systemDir.fileSystemRepresentation;
+  gSaveDir = saveDir.fileSystemRepresentation;
+  CoreOptions(system);
+  gPixelFormat = RETRO_PIXEL_FORMAT_0RGB1555;
+  gTouchButtons.store(0);
+  gPadButtons.store(0);
+  gPointerDown.store(false);
+  gRingRead.store(0);
+  gRingWrite.store(0);
+  {
+    std::lock_guard<std::mutex> lock(gVideoLock);
+    gFrame.clear();
+    gFrameW = gFrameH = 0;
+    gFrameNew = false;
+    gAspect = 0;
+  }
+
+  gCore.set_environment(Environment);
+  gCore.set_video_refresh(VideoRefresh);
+  gCore.set_audio_sample(AudioSample);
+  gCore.set_audio_sample_batch(AudioBatch);
+  gCore.set_input_poll(InputPoll);
+  gCore.set_input_state(InputState);
+  gCore.init();
+  gCoreInited = true;
+
+  struct retro_system_info info = {};
+  gCore.get_system_info(&info);
+  struct retro_game_info game = {};
+  std::string path = rom.fileSystemRepresentation;
+  game.path = path.c_str();
+  if (!info.need_fullpath) {
+    int fd = open(path.c_str(), O_RDONLY);
+    struct stat st;
+    if (fd >= 0 && fstat(fd, &st) == 0 && st.st_size > 0) {
+      void *m = mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+      if (m != MAP_FAILED) {
+        gRomMap = m;
+        gRomSize = (size_t)st.st_size;
+        game.data = m;
+        game.size = gRomSize;
+      }
+    }
+    if (fd >= 0) close(fd);
+  }
+  EmuLog(@"starting %@ (%@ %s) with %@", rom.lastPathComponent, system, info.library_version ?: "", coreName);
+  if (!gCore.load_game(&game)) {
+    gCore.deinit();
+    gCoreInited = false;
+    if (gRomMap) { munmap(gRomMap, gRomSize); gRomMap = nullptr; }
+    dlclose(gCore.handle);
+    gCore = Core();
+    if (error) *error = @"The core could not load the game";
+    return NO;
+  }
+  gCore.set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
+  struct retro_system_av_info av = {};
+  gCore.get_system_av_info(&av);
+  gFps = av.timing.fps > 1 ? av.timing.fps : 60;
+  gSampleRate = av.timing.sample_rate > 1000 ? av.timing.sample_rate : 32768;
+  ApplyGeometry(av.geometry);
+  LoadSramOnCore();
+  EmuLog(@"ready: %ux%u %.2f fps, sound %.0f Hz", av.geometry.base_width, av.geometry.base_height, gFps, gSampleRate);
+
+  gTasks = [NSMutableArray new];
+  gPaused.store(false);
+  gRunning.store(true);
+  gThreadDone.store(false);
+  gThread = [[NSThread alloc] initWithTarget:RetrodexEmuThread.class selector:@selector(main:) object:nil];
+  gThread.name = @"retrodex-emu";
+  gThread.qualityOfService = NSQualityOfServiceUserInteractive;
+  gThread.stackSize = 8 * 1024 * 1024;
+  [gThread start];
+
+  // The game screen, in its own window (its own turning rules), over the app.
+  UIWindow *app = [self appWindow];
+  RetrodexEmuViewController *vc = [RetrodexEmuViewController new];
+  vc.system = system;
+  vc.gameTitle = title;
+  vc.saveDir = saveDir;
+  __weak UIWindow *weakApp = app;
+  vc.onExit = ^{
+    UIWindow *appWindow = weakApp;
+    appWindow.hidden = NO;
+    [appWindow makeKeyAndVisible];
+    sWindow.hidden = YES;
+    sWindow = nil;
+    sRunning = NO;
+    if (@available(iOS 16.0, *)) {
+      [appWindow.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+      UIWindowSceneGeometryPreferencesIOS *prefs =
+        [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskPortrait];
+      [appWindow.windowScene requestGeometryUpdateWithPreferences:prefs errorHandler:nil];
+    }
+    if (completion) completion();
+  };
+  UIWindow *window = app.windowScene ? [[RetrodexEmuWindow alloc] initWithWindowScene:app.windowScene]
+                                     : [[RetrodexEmuWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+  window.rootViewController = vc;
+  window.windowLevel = UIWindowLevelNormal + 1;
+  [window makeKeyAndVisible];
+  sWindow = window;
+  sRunning = YES;
+  app.hidden = YES;
+  if (@available(iOS 16.0, *)) {
+    [vc setNeedsUpdateOfSupportedInterfaceOrientations];
+    if (![system isEqualToString:@"nds"]) {
+      UIWindowSceneGeometryPreferencesIOS *prefs =
+        [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];
+      [window.windowScene requestGeometryUpdateWithPreferences:prefs errorHandler:^(NSError *e) {
+        EmuLog(@"landscape request failed: %@", e);
+      }];
+    }
+  }
+
+  return YES;
+}
+
+@end

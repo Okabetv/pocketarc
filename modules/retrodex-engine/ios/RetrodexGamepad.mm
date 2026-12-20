@@ -4,6 +4,18 @@
 #include <math.h>
 #include <stdlib.h>
 
+// A controller hides the touch pad. The simulator always reports a virtual
+// one, which would hide the pad in every test screenshot: ignore it there.
+static BOOL RetrodexControllerConnected(void)
+{
+#if TARGET_OS_SIMULATOR
+  return NO;
+#else
+  return GCController.controllers.count > 0;
+#endif
+}
+
+
 // On-screen gamepad shown over the game on iPhone: the same Nintendo-style
 // layout and keys as the Android one (android/.../gamepad_layout.xml and
 // GamepadConfig.java). Each button sends to SDL the keyboard key that mkxp-z
@@ -495,7 +507,7 @@ static __weak UIWindow *sAppWindow;
 
   // With a controller connected the on-screen pad goes away, and the game
   // gets the whole screen back.
-  BOOL controller = GCController.controllers.count > 0;
+  BOOL controller = RetrodexControllerConnected();
   CGFloat scale = (controller || getenv("RETRODEX_TEST_NO_SCALE")) ? 1 : RetrodexGameScale(gameWindow.bounds.size);
   CGAffineTransform want = CGAffineTransformMakeScale(scale, scale);
   if (!CGAffineTransformEqualToTransform(root.transform, want))

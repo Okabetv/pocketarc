@@ -58,6 +58,32 @@ elsif !(File.directory?(xcframework) && File.file?(stamp) && File.read(stamp) ==
   File.write(stamp, engine_tag)
 end
 
+# GBA / DS emulators (mGBA, melonDS DS) and rdxtools (xdelta, libarchive),
+# built by .github/workflows/emulators-ios.yml: the release named in
+# emulators/IOS_RELEASE. RETRODEX_IOS_EMU_DIR = a local folder instead.
+emu_tag = ENV['RETRODEX_IOS_EMU_TAG'] || File.read(File.join(repo_dir, 'emulators', 'IOS_RELEASE')).strip
+emu_dir = File.join(module_dir, 'ios', 'Emu')
+emu_stamp = File.join(emu_dir, '.tag')
+emu_frameworks = %w[mgba_libretro melondsds_libretro rdxtools].map { |n| "ios/Emu/#{n}.xcframework" }
+emu_local = ENV['RETRODEX_IOS_EMU_DIR']
+if emu_local && !emu_local.empty?
+  FileUtils.rm_rf(emu_dir)
+  FileUtils.mkdir_p(emu_dir)
+  FileUtils.cp_r(Dir[File.join(emu_local, '*.xcframework')], emu_dir)
+  File.write(emu_stamp, 'local')
+elsif !(File.file?(emu_stamp) && File.read(emu_stamp) == emu_tag &&
+        emu_frameworks.all? { |f| File.directory?(File.join(module_dir, f)) })
+  FileUtils.rm_rf(emu_dir)
+  FileUtils.mkdir_p(emu_dir)
+  url = "https://github.com/nelloascioneweb/retrodex/releases/download/#{emu_tag}/emu-ios.tar.gz"
+  archive = File.join(emu_dir, 'emu-ios.tar.gz')
+  Pod::UI.puts "Retrodex: downloading the iOS emulators from #{url}"
+  URI.open(url, 'rb') { |src| File.binwrite(archive, src.read) }
+  system('tar', '-xzf', archive, '-C', emu_dir) or raise "Retrodex: cannot unpack #{archive}"
+  FileUtils.rm_f(archive)
+  File.write(emu_stamp, emu_tag)
+end
+
 Pod::Spec.new do |s|
   s.name           = 'RetrodexEngine'
   s.version        = '0.1.0'
@@ -74,9 +100,9 @@ Pod::Spec.new do |s|
   s.dependency 'ExpoModulesCore'
   s.dependency 'ZIPFoundation', '~> 0.9.19'
 
-  s.source_files = 'ios/*.{h,m,mm,swift}'
-  s.public_header_files = 'ios/RetrodexGameLauncher.h'
-  s.vendored_frameworks = 'ios/Engine/RetrodexMkxpz.xcframework'
+  s.source_files = 'ios/*.{h,c,m,mm,swift}'
+  s.public_header_files = %w[ios/RetrodexGameLauncher.h ios/RetrodexEmulator.h ios/RetrodexRomPatch.h]
+  s.vendored_frameworks = ['ios/Engine/RetrodexMkxpz.xcframework'] + emu_frameworks
   s.resource_bundles = {
     'RetrodexEngineAssets' => [
       'android/src/main/assets/retrodex/win32_wrap.rb',

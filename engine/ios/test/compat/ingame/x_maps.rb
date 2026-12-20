@@ -28,7 +28,9 @@ module QA
 			def update; $qa_tour ? nil : qa_iupdate; end
 		end
 		Object.class_eval { def pbGetTimeNow; Time.local(2026, 6, 15, 12, 0, 0); end }
+		log('cur', 'setup new game')
 		Graphics.transition(0)
+		log('cur', 'setup new game: objects')
 		if defined?(Game) && Game.respond_to?(:start_new)
 			Game.start_new
 		else
@@ -39,7 +41,9 @@ module QA
 			$game_system = Game_System.new; $game_switches = Game_Switches.new
 			$game_variables = Game_Variables.new; $game_self_switches = Game_SelfSwitches.new
 			$game_screen = Game_Screen.new; $game_player = Game_Player.new
+			log('cur', 'setup new game: items')
 			$ItemData = readItemList('Data/items.dat') unless reb || !Object.private_method_defined?(:readItemList)
+			log('cur', 'setup new game: metadata')
 			$PokemonMap = mk.call(:PokemonMapMetadata); $PokemonGlobal = mk.call(:PokemonGlobalMetadata)
 			$PokemonStorage = mk.call(:PokemonStorage); $PokemonEncounters = mk.call(:PokemonEncounters)
 			($PokemonTemp.begunNewGame = true) rescue nil
@@ -50,20 +54,30 @@ module QA
 				$MapFactory.setup(sys.start_map_id)
 			else
 				$PokemonBag ||= mk.call(:PokemonBag)
+				log('cur', 'setup new game: map factory')
 				sys = $data_system = (Object.private_method_defined?(:pbLoadRxData) ? pbLoadRxData('Data/System') : load_data('Data/System.rxdata'))
 				$MapFactory = PokemonMapFactory.new(sys.start_map_id)
 			end
+			log('cur', 'setup new game: player')
 			$game_player.moveto(sys.start_x, sys.start_y); $game_player.refresh
+			log('cur', 'setup new game: autoplay')
 			$game_map.autoplay; $game_map.update
 			$scene = Scene_Map.new
 		end
+		log('cur', 'setup player')
 		begin
 			pl = $player || $Trainer
 			pbChangePlayer(CFG[:pl] || 0) if !pl || CFG[:pl]
-			pbTrainerName('QA') if !($player || $Trainer)
+			if !($player || $Trainer)
+				# The name screen (the letter grid on the phone) would wait for
+				# a player: the name is given straight away.
+				Object.class_eval { alias_method :qa_enter_name, :pbEnterPlayerName; def pbEnterPlayerName(*a); 'QA'; end } if Object.private_method_defined?(:pbEnterPlayerName) || Object.method_defined?(:pbEnterPlayerName)
+				pbTrainerName('QA')
+			end
 		rescue Exception => e
 			log('errors', "pbChangePlayer #{err(e)}")
 		end
+		log('cur', 'setup scene')
 		$scene = Scene_Map.new unless $scene.is_a?(Scene_Map)
 		$scene.createSpritesets
 		Graphics.transition(0)
@@ -163,7 +177,7 @@ module QA
 		Dir.mkdir(File.join(OUT, 'shots')) unless File.directory?(File.join(OUT, 'shots'))
 		ids = map_ids
 		ids = ids.select { |i| i >= CFG[:from] } if CFG[:from]
-		ids = ids.first(CFG[:max]) if CFG[:max]
+		ids = ids[0, CFG[:max]] if CFG[:max]
 		ids = CFG[:only] if CFG[:only]
 		ids.each do |id|
 			$qa_where = format('Map%03d', id)

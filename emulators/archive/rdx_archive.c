@@ -54,6 +54,21 @@ struct rdx_archive *rdx_open_fd_block(int fd, size_t block)
 	return r;
 }
 
+/* A zip read through libarchive (iOS: zips whose entries use LZMA or XZ,
+ * which the app's own zip reader cannot decode). [fd] must be a regular
+ * file: the zip index is at its end. */
+struct rdx_archive *rdx_open_fd_zip(int fd)
+{
+	struct rdx_archive *r = calloc(1, sizeof(*r));
+	if (!r)
+		return NULL;
+	r->a = archive_read_new();
+	archive_read_support_format_zip_seekable(r->a);
+	if (archive_read_open_fd(r->a, fd, 1024 * 1024) != ARCHIVE_OK)
+		keep_error(r, "Cannot open the archive");
+	return r;
+}
+
 /* 1 = entry, 0 = end, -1 = error. */
 int rdx_next(struct rdx_archive *r, const char **name, int64_t *size, int *is_dir, int *encrypted)
 {

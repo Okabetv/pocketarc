@@ -13,6 +13,7 @@ on:
       - "modules/retrodex-engine/RetrodexEngine.podspec"
       - "modules/retrodex-engine/expo-module.config.json"
       - "engine/IOS_RELEASE"
+      - "emulators/IOS_RELEASE"
       - "engine/ios/test/**"
 
 permissions:
@@ -23,7 +24,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ds-rom:
+    # A tiny DS program of our own (engine/ios/test/handheld/ds) to test the
+    # DS emulator: no game is needed, melonDS boots it with its free BIOS.
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        working-directory: engine/ios/test/handheld/ds
+        run: make && ls -l RetrodexDS.nds
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ds-rom
+          path: engine/ios/test/handheld/ds/RetrodexDS.nds
+
   simulator:
+    needs: ds-rom
+    if: ${{ !cancelled() }}
     # Expo SDK 58 needs a Swift newer than the one in Xcode 26.3 (macos-15).
     runs-on: macos-26
     timeout-minutes: 90
@@ -97,6 +115,38 @@ jobs:
           echo "--- engine stderr"; tail -100 shots/engine-stderr.txt || true
           echo "--- app log (filtered)"
           grep -vE "\((CoreFoundation|AudioToolbox|AudioToolboxCore|libEmbeddedSystemAUs.dylib|CoreAudio|caulk|UIKitCore|FrontBoardServices|RunningBoardServices|BaseBoard|CFNetwork|libsystem_info.dylib|Network|CoreMotion|GameController)\)" app.log | tail -150 || true
+      - name: Handheld test ROMs
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ds-rom
+          path: hb
+      - name: GBA and DS emulators
+        run: |
+          # GBA: jsmolka's CPU test ROM (MIT), zipped like a download; DS: our
+          # own program from the ds-rom job. Each one runs with the test script
+          # of the player (buttons, save and load state 3, back to the Library),
+          # then starts again (AUTOPLAY_TIMES=2) to test a second launch.
+          mkdir -p hb
+          curl -sSfL -o hb/arm.gba https://raw.githubusercontent.com/jsmolka/gba-tests/master/arm/arm.gba
+          (cd hb && zip -q "GBA Tests.zip" arm.gba)
+          DATA=$(xcrun simctl get_app_container "$DEVICE" io.github.nelloascioneweb.retrodex data)
+          for ROM in "GBA Tests.zip" RetrodexDS.nds; do
+            [ -f "hb/$ROM" ] || { echo "::warning::$ROM missing"; continue; }
+            NAME=$(echo "${ROM%.*}" | tr -cd 'A-Za-z0-9')
+            cp "hb/$ROM" "$DATA/tmp/$ROM"
+            xcrun simctl terminate "$DEVICE" io.github.nelloascioneweb.retrodex || true
+            SIMCTL_CHILD_RETRODEX_IMPORT_ZIP="$DATA/tmp/$ROM" SIMCTL_CHILD_RETRODEX_AUTOPLAY=@imported \
+            SIMCTL_CHILD_RETRODEX_TEST_EMU_PRESS=8 SIMCTL_CHILD_RETRODEX_TEST_EMU_STATES=12 \
+            SIMCTL_CHILD_RETRODEX_TEST_EMU_EXIT=20 SIMCTL_CHILD_RETRODEX_AUTOPLAY_TIMES=2 \
+              xcrun simctl launch --terminate-running-process --stdout="$PWD/shots/emu-$NAME.txt" --stderr="$PWD/shots/emu-$NAME-err.txt" \
+              "$DEVICE" io.github.nelloascioneweb.retrodex
+            for i in $(seq -w 1 18); do sleep 3; xcrun simctl io "$DEVICE" screenshot "shots/emu-$NAME-$i.png" >/dev/null 2>&1 || true; done
+            echo "--- $ROM"; cat "shots/emu-$NAME.txt" || true; tail -30 "shots/emu-$NAME-err.txt" || true
+          done
+          GAMES="$DATA/Library/Application Support/retrodex"
+          echo "--- files"; ls -lR "$GAMES/games" "$GAMES/saves" 2>/dev/null | grep -v "^$" | head -80 || true
+          grep -q "retrodex-emu.*fps" shots/emu-*.txt || { echo "::error::no emulator frames"; exit 1; }
       - name: iPad
         run: |
           # The same test game on an iPad: the game is shrunk so the pad has

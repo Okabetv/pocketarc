@@ -8,10 +8,11 @@ public class RetrodexEngineModule: Module {
   public func definition() -> ModuleDefinition {
     Name("RetrodexEngine")
 
-    Events("onExtractProgress")
+    Events("onExtractProgress", "onGameEnded")
 
     OnCreate {
       RetrodexPaths.prepare()
+      RetrodexEngineModule.current = self
       RetrodexInGameMenu.observe()
       // Automatic tests on the simulator: start a game without touching the
       // screen (xcrun simctl launch with SIMCTL_CHILD_RETRODEX_AUTOPLAY).
@@ -31,9 +32,9 @@ public class RetrodexEngineModule: Module {
             let gameUri = URL(fileURLWithPath: parts[0]).absoluteString
             let gameName = (parts[0] as NSString).lastPathComponent
             let gp = try RetrodexImport.prepareZip(uri: gameUri, want: "game") { _, _, _ in }
-            let gi = try RetrodexImport.inspectZip(uri: gameUri, name: gameName)
+            let gi = try RetrodexEngineModule.inspect(uri: gameUri, name: gameName)
             testLog("[retrodex] game zip: inner=\(String(describing: gp["inner"] ?? nil)) kind=\(gi["kind"] ?? "") files=\(gi["files"] ?? "")")
-            let path = try RetrodexImport.importZip(uri: gameUri, pickedName: gameName) { _, _, _ in }
+            let path = try RetrodexEngineModule.importAny(uri: gameUri, name: gameName) { _, _, _ in }
             RetrodexImport.release(gameUri)
             testLog("[retrodex] import ok: \(path)")
             imported = path
@@ -41,9 +42,9 @@ public class RetrodexEngineModule: Module {
               let patchUri = URL(fileURLWithPath: parts[1]).absoluteString
               let patchName = (parts[1] as NSString).lastPathComponent
               let pp = try RetrodexImport.prepareZip(uri: patchUri, want: "patch") { _, _, _ in }
-              let pi = try RetrodexImport.inspectZip(uri: patchUri, name: patchName)
+              let pi = try RetrodexEngineModule.inspect(uri: patchUri, name: patchName)
               testLog("[retrodex] patch zip: inner=\(String(describing: pp["inner"] ?? nil)) kind=\(pi["kind"] ?? "") files=\(pi["files"] ?? "")")
-              let n = try RetrodexImport.applyPatch(uri: patchUri, pickedName: patchName, gamePath: path) { _, _, _ in }
+              let n = try RetrodexEngineModule.applyAny(uri: patchUri, name: patchName, gamePath: path) { _, _, _ in }
               RetrodexImport.release(patchUri)
               testLog("[retrodex] patch ok: \(n) files")
             }
@@ -78,14 +79,23 @@ public class RetrodexEngineModule: Module {
         .compactMap { RetrodexImport.findGameFolder($0) }
         .compactMap { dir -> [String: String]? in
           let ini = dir.appendingPathComponent("Game.ini")
+          let meta = RetrodexImport.readMeta(dir)
+          let system = (meta["system"] as? String).flatMap { RetrodexHandheld.isRomSystem($0) ? $0 : nil }
+          // A name given in the Library (Rename) wins over the game's own.
+          let named = (meta["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
           var game = [
             "folder": dir.lastPathComponent,
             "path": dir.path,
-            "title": RetrodexPaths.readTitle(ini) ?? dir.lastPathComponent,
+            "title": named ?? (system == nil ? RetrodexPaths.readTitle(ini) : nil) ?? dir.lastPathComponent,
+            "system": system ?? "rgss",
           ]
-          if let cover = RetrodexPaths.findCover(dir) { game["cover"] = cover }
+          if system != nil {
+            let icon = dir.appendingPathComponent("cover.png")
+            if fm.fileExists(atPath: icon.path) { game["cover"] = icon.path }
+          } else if let cover = RetrodexPaths.findCover(dir) {
+            game["cover"] = cover
+          }
           for (k, v) in RetrodexArt.listFields(dir) { game[k] = v }
-          let meta = RetrodexImport.readMeta(dir)
           for key in ["patchLanguage", "patchAuthor"] {
             if let v = meta[key] as? String, !v.isEmpty { game[key] = v }
           }
@@ -147,17 +157,17 @@ public class RetrodexEngineModule: Module {
     }
 
     AsyncFunction("inspectZip") { (uri: String, name: String) -> [String: Any?] in
-      try RetrodexImport.inspectZip(uri: uri, name: name)
+      try RetrodexEngineModule.inspect(uri: uri, name: name)
     }
 
     AsyncFunction("importZip") { (uri: String, name: String, size: Double) -> String in
-      try RetrodexImport.importZip(uri: uri, pickedName: name) { done, total, files in
+      try RetrodexEngineModule.importAny(uri: uri, name: name) { done, total, files in
         self.sendEvent("onExtractProgress", ["path": uri, "done": Double(done), "total": Double(total), "files": files])
       }
     }
 
     AsyncFunction("applyPatch") { (uri: String, name: String, size: Double, gamePath: String) -> Int in
-      try RetrodexImport.applyPatch(uri: uri, pickedName: name, gamePath: gamePath) { done, total, files in
+      try RetrodexEngineModule.applyAny(uri: uri, name: name, gamePath: gamePath) { done, total, files in
         self.sendEvent("onExtractProgress", ["path": uri, "done": Double(done), "total": Double(total), "files": files])
       }
     }
@@ -165,6 +175,31 @@ public class RetrodexEngineModule: Module {
     AsyncFunction("deleteGame") { (path: String) in
       try RetrodexImport.deleteGame(path: path)
     }
+
+    // A name shown in the Library ('' = the game's own name again).
+    AsyncFunction("renameGame") { (gamePath: String, title: String) in
+      let game = URL(fileURLWithPath: gamePath)
+      guard RetrodexHandheld.isGameDir(game) else {
+        throw Exception(name: "ERR_NO_GAME", description: "Not a game: \(gamePath)", code: "ERR_NO_GAME")
+      }
+      let clean = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+      RetrodexImport.writeMeta(game) { meta in
+        if clean.isEmpty {
+          meta["title"] = nil
+          meta["renamed"] = nil
+        } else {
+          meta["title"] = clean
+          meta["renamed"] = true
+        }
+      }
+    }
+
+    // GBA / GB / DS games (RetrodexEmulator.mm).
+    Function("emulatorsInstalled") { RetrodexEmulator.coresInstalled() }
+
+    // "Players online": on iOS the app stays in the foreground during a game
+    // and keeps sending its own signals, so the engine has nothing to do.
+    Function("setOnlineSession") { (_: String) in }
 
     // MARK: Cover art (see RetrodexArt.swift)
 
@@ -196,7 +231,7 @@ public class RetrodexEngineModule: Module {
 
     AsyncFunction("setPatchInfo") { (gamePath: String, patchName: String, language: String?, author: String?) in
       let game = URL(fileURLWithPath: gamePath)
-      guard FileManager.default.fileExists(atPath: game.appendingPathComponent("Game.ini").path) else {
+      guard RetrodexHandheld.isGameDir(game) else {
         throw Exception(name: "ERR_NO_GAME", description: "Game.ini not found in \(gamePath)", code: "ERR_NO_GAME")
       }
       RetrodexImport.writeMeta(game) { meta in
@@ -215,8 +250,53 @@ public class RetrodexEngineModule: Module {
     }
   }
 
+  static weak var current: RetrodexEngineModule?
+
+  // A ROM or ROM patch (GBA/DS), else an RPG Maker game or patch.
+  static func inspect(uri: String, name: String) throws -> [String: Any?] {
+    if let rom = try RetrodexHandheld.inspect(uri: uri, name: name) { return rom }
+    return try RetrodexImport.inspectZip(uri: uri, name: name)
+  }
+
+  static func importAny(uri: String, name: String, progress: @escaping (Int64, Int64, Int) -> Void) throws -> String {
+    if let rom = try RetrodexHandheld.importRom(uri: uri, pickedName: name, progress: progress) { return rom }
+    return try RetrodexImport.importZip(uri: uri, pickedName: name, progress: progress)
+  }
+
+  static func applyAny(uri: String, name: String, gamePath: String, progress: @escaping (Int64, Int64, Int) -> Void) throws -> Int {
+    let game = URL(fileURLWithPath: gamePath)
+    if RetrodexHandheld.isHandheldGame(game) {
+      return try RetrodexHandheld.applyRomPatch(uri: uri, pickedName: name, game: game, progress: progress)
+    }
+    return try RetrodexImport.applyPatch(uri: uri, pickedName: name, gamePath: gamePath, progress: progress)
+  }
+
+  static func gameEnded(_ path: String) {
+    current?.sendEvent("onGameEnded", ["path": path])
+  }
+
   static func startGame(path: String, ended: (() -> Void)? = nil) throws {
     let dir = URL(fileURLWithPath: path)
+    if RetrodexHandheld.isHandheldGame(dir) {
+      guard !RetrodexGameLauncher.isRunning else {
+        throw Exception(name: "ERR_GAME_RUNNING", description: "A game is already running", code: "ERR_GAME_RUNNING")
+      }
+      RetrodexAppDelegateSubscriber.gameRunning = true
+      do {
+        try RetrodexHandheld.launch(dir) {
+          RetrodexAppDelegateSubscriber.gameRunning = false
+          gameEnded(path)
+          ended?()
+        }
+      } catch {
+        RetrodexAppDelegateSubscriber.gameRunning = false
+        throw error
+      }
+      return
+    }
+    guard !RetrodexEmulator.isRunning else {
+      throw Exception(name: "ERR_GAME_RUNNING", description: "A game is already running", code: "ERR_GAME_RUNNING")
+    }
     guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("Game.ini").path) else {
       throw Exception(name: "ERR_NO_GAME", description: "Game.ini not found in \(path)", code: "ERR_NO_GAME")
     }
@@ -233,6 +313,7 @@ public class RetrodexEngineModule: Module {
     RetrodexAppDelegateSubscriber.gameRunning = true
     let started = RetrodexGameLauncher.launchGame(atPath: dir.path) { _ in
       RetrodexAppDelegateSubscriber.gameRunning = false
+      gameEnded(path)
       ended?()
     }
     if !started {

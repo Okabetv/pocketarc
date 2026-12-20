@@ -55,7 +55,7 @@ module QA
 			r = yield
 			log('play', "#{tag}\tok #{@fcount}\t#{r.inspect[0, 80]}")
 		rescue Stop => e
-			log('play', "#{tag}\tSTOP #{e.message} @ #{(e.backtrace || []).reject { |l| l =~ /win32_wrap/ }.first(6).join(' < ')}")
+			log('play', "#{tag}\tSTOP #{e.message} @ #{(e.backtrace || []).reject { |l| l =~ /win32_wrap/ }[0, 6].join(' < ')}")
 		rescue Exception => e
 			log('play', "#{tag}\tERR #{err(e)}")
 		end
@@ -78,7 +78,7 @@ module QA
 		end
 		r
 	end
-	def self.modern?; defined?(GameData) ? true : false; end
+	def self.modern?; defined?(GameData::Species) && defined?(Pokemon) ? true : false; end  # GS Vitro has a GameData of its own
 	# Reborn and games on its framework (Desolation): symbols, $cache.
 	def self.reb?; CFG[:game] == 'reborn' || (!modern? && !defined?(PBSpecies) && defined?($cache) && $cache.respond_to?(:pkmn)) ? true : false; end
 	def self.trainer; ($player if defined?($player)) || $Trainer; end

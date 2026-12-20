@@ -15,7 +15,7 @@ module QA
 	def self.err(e)
 		u = lambda { |x| x.to_s.dup.force_encoding('UTF-8').scrub('?') }
 		bt = (e.backtrace || []).map(&u)
-		"#{e.class}: #{u[e.message][0, 400].gsub("\n", ' | ')} @ #{((e.is_a?(SystemStackError) ? bt.first(6) : bt.reject { |l| l =~ /win32_wrap/ }.first(8))).join(' < ')}"
+		"#{e.class}: #{u[e.message][0, 400].gsub("\n", ' | ')} @ #{((e.is_a?(SystemStackError) ? bt[0, 6] : bt.reject { |l| l =~ /win32_wrap/ }[0, 8])).join(' < ')}"
 	end
 	def self.hook
 		return if $qa_started
