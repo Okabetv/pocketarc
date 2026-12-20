@@ -163,7 +163,7 @@ module QA
 		Dir.mkdir(File.join(OUT, 'shots')) unless File.directory?(File.join(OUT, 'shots'))
 		ids = map_ids
 		ids = ids.select { |i| i >= CFG[:from] } if CFG[:from]
-		ids = ids.first(CFG[:max]) if CFG[:max]
+		ids = ids[0, CFG[:max]] if CFG[:max]
 		ids = CFG[:only] if CFG[:only]
 		ids.each do |id|
 			$qa_where = format('Map%03d', id)

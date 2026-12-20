@@ -55,7 +55,7 @@ module QA
 			r = yield
 			log('play', "#{tag}\tok #{@fcount}\t#{r.inspect[0, 80]}")
 		rescue Stop => e
-			log('play', "#{tag}\tSTOP #{e.message} @ #{(e.backtrace || []).reject { |l| l =~ /win32_wrap/ }.first(6).join(' < ')}")
+			log('play', "#{tag}\tSTOP #{e.message} @ #{(e.backtrace || []).reject { |l| l =~ /win32_wrap/ }[0, 6].join(' < ')}")
 		rescue Exception => e
 			log('play', "#{tag}\tERR #{err(e)}")
 		end
