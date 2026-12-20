@@ -218,5 +218,21 @@
     "playTip": "Press and hold a game in the Library for saves, cover and patch.",
     "helpTitle": "Something wrong?",
     "helpBody": "If a game crashes, Retrodex sends an anonymous report so we can fix it (you can turn it off in Settings). You'll find this guide again in Settings → Guide."
+  },
+  "resolved": {
+    "titleOne": "Problem fixed!",
+    "titleMany": "Problems fixed!",
+    "bodyOneBefore": "Remember the error you had in ",
+    "bodyOneAfter": "? We fixed it, thanks to the report your phone sent.",
+    "bodyManyBefore": "We fixed ",
+    "errors_one": "{{count}} error",
+    "errors_other": "{{count}} errors",
+    "bodyManyAfter": " you had, thanks to the reports your phone sent.",
+    "whatWeFixed": "What we fixed",
+    "unknownGame": "Retrodex",
+    "genericNote": "An error you ran into",
+    "hintRestart": "The fix is already downloaded: restart Retrodex to get it, it takes a second.",
+    "hintActive": "The fix is already active: pick up right where you left off.",
+    "backToPlaying": "Back to playing"
   }
 }

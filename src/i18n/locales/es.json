@@ -221,5 +221,21 @@
     "playTip": "Mantén pulsado un juego en la Biblioteca para partidas guardadas, portada y parche.",
     "helpTitle": "¿Algo va mal?",
     "helpBody": "Si un juego se bloquea, Retrodex envía un informe anónimo para que podamos corregirlo (puedes desactivarlo en Ajustes). Esta guía la encuentras en Ajustes → Guía."
+  },
+  "resolved": {
+    "titleOne": "¡Problema resuelto!",
+    "titleMany": "¡Problemas resueltos!",
+    "bodyOneBefore": "¿Recuerdas el error que tuviste en ",
+    "bodyOneAfter": "? Lo hemos corregido, gracias al informe que envió tu teléfono.",
+    "bodyManyBefore": "Hemos corregido ",
+    "errors_one": "{{count}} error",
+    "errors_other": "{{count}} errores",
+    "bodyManyAfter": " que tuviste, gracias a los informes que envió tu teléfono.",
+    "whatWeFixed": "Qué hemos arreglado",
+    "unknownGame": "Retrodex",
+    "genericNote": "Un error que te había pasado",
+    "hintRestart": "La corrección ya está descargada: reinicia Retrodex para tenerla, tarda un segundo.",
+    "hintActive": "La corrección ya está activa: sigue justo donde lo dejaste.",
+    "backToPlaying": "Volver a jugar"
   }
 }

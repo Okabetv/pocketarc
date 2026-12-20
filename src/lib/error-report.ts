@@ -38,7 +38,7 @@ const ENABLED_KEY = 'retrodex.errorReports.enabled';
 let flushing = false;
 
 /** Random id of this installation (not linked to the person or the phone). */
-async function installId(): Promise<string> {
+export async function installId(): Promise<string> {
   let id = await AsyncStorage.getItem(INSTALL_ID_KEY);
   // Ids saved by older versions on broken emulators ("NaN…") are replaced.
   if (!isUuid(id)) {

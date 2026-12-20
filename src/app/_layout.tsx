@@ -15,6 +15,7 @@ import { LanguageProvider } from '@/i18n/language-context';
 import { startUpdateChecks } from '@/lib/app-updates';
 import { startErrorReporting } from '@/lib/error-report';
 import { startOnlinePresence } from '@/lib/online-players';
+import { startFixedProblemChecks } from '@/lib/resolved-reports';
 
 const theme = {
   ...DarkTheme,
@@ -39,6 +40,8 @@ export default function RootLayout() {
   useEffect(() => startUpdateChecks(), []);
   // "Players online now" counter in Settings.
   useEffect(() => startOnlinePresence(), []);
+  // "Problem fixed" notice for errors this phone reported.
+  useEffect(() => startFixedProblemChecks(), []);
 
   const [loaded, error] = useFonts({
     PressStart2P_400Regular,
