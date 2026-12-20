@@ -42,7 +42,7 @@ module QA
 			$game_variables = Game_Variables.new; $game_self_switches = Game_SelfSwitches.new
 			$game_screen = Game_Screen.new; $game_player = Game_Player.new
 			log('cur', 'setup new game: items')
-			$ItemData = readItemList('Data/items.dat') unless reb || !Object.private_method_defined?(:readItemList)
+			$ItemData = readItemList('Data/items.dat') unless $ItemData || reb || !Object.private_method_defined?(:readItemList) || !File.exist?('Data/items.dat')
 			log('cur', 'setup new game: metadata')
 			$PokemonMap = mk.call(:PokemonMapMetadata); $PokemonGlobal = mk.call(:PokemonGlobalMetadata)
 			$PokemonStorage = mk.call(:PokemonStorage); $PokemonEncounters = mk.call(:PokemonEncounters)
