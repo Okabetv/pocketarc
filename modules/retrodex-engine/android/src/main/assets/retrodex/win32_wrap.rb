@@ -1735,6 +1735,51 @@ module RetrodexSnapshot
 end
 # <<< retrodex-snapshot
 
+# >>> retrodex-delta (tested by modules/retrodex-engine/test/retrodex_games_test.rb)
+# Essentials 20.x was written for mkxp-z builds where Graphics.delta and
+# System.delta count microseconds (Integer); this engine counts seconds
+# (Float). "delta.to_f / 1_000_000" made every timed animation stand still
+# (This Gym of Mine RankUp: the fade at the end of the controls page never
+# ended; weather in Fire Ash and Unbreakable Ties) and the error window
+# waited 500000 seconds. The scripts read both units, in memory.
+module RetrodexDelta
+	CHANGES = [
+		[/self\.delta\.to_f \/ 1_000_000/, 'RetrodexDelta.seconds(self.delta)'],
+		[/\bSystem\.delta\b/, 'RetrodexDelta.micro(System.delta)'],
+	]
+
+	def self.seconds(d)
+		d.is_a?(Integer) ? d / 1_000_000.0 : d.to_f
+	end
+
+	def self.micro(d)
+		d.is_a?(Integer) ? d : (d.to_f * 1_000_000).to_i
+	end
+
+	def self.fix(src)
+		return nil unless src.is_a?(String) && src.include?('delta') && !src.include?('RetrodexDelta')
+		out = src
+		CHANGES.each { |re, to| out = out.gsub(re, to) }
+		out == src ? nil : out
+	rescue Exception
+		nil
+	end
+
+	def self.run
+		n = 0
+		$RGSS_SCRIPTS.each do |s|
+			next unless s.is_a?(Array) && s[3].is_a?(String)
+			out = fix(s[3])
+			next unless out
+			s[3] = out
+			n += 1
+		end
+		System.puts("[Retrodex] #{n} scripts read the frame time in seconds") rescue nil if n > 0
+		RetrodexSource.install_file_hooks
+	end
+end
+# <<< retrodex-delta
+
 # Opalo (old Essentials, its own keyboard Input): phone buttons like the other
 # games. X/START (keyboard Z, unused by Opalo) open the menu on the map, B goes
 # back and runs when held (A used to), Y is the turbo key (Alt), and the yellow
@@ -1858,6 +1903,9 @@ module RetrodexSource
 	end
 
 	def self.patched(path, text)
+		if text.is_a?(String) && path.is_a?(String) && path =~ /\.rb\z/i && defined?(RetrodexDelta)
+			text = RetrodexDelta.fix(text) || text
+		end
 		entries = for_path(path)
 		return text unless entries && text.is_a?(String)
 		entries.each do |changes, what, append|
@@ -3649,7 +3697,7 @@ module RetrodexTGOMRankUp
 			[:dpad, 'Muoviti e scorri gli elenchi'],
 			['A', 'Interagisci e conferma'],
 			['B', 'Indietro. Tienilo premuto per correre'],
-			['X', 'Apri il menu (anche START). Salta le animazioni'],
+			['X', 'Menu (anche START). Salta le animazioni'],
 			['Y', 'Menu rapido degli oggetti registrati'],
 			['L', 'Pagina precedente negli elenchi (anche SELECT)'],
 			['R', 'Pagina successiva negli elenchi'],
@@ -3658,7 +3706,7 @@ module RetrodexTGOMRankUp
 			[:dpad, 'Move and scroll through lists'],
 			['A', 'Interact and confirm'],
 			['B', 'Back. Hold it to run'],
-			['X', 'Open the menu (START too). Skip animations'],
+			['X', 'Menu (START too). Skip animations'],
 			['Y', 'Ready menu of registered items'],
 			['L', 'Previous page of lists (SELECT too)'],
 			['R', 'Next page of lists'],
@@ -3667,7 +3715,7 @@ module RetrodexTGOMRankUp
 			[:dpad, "Mu\u00e9vete y recorre las listas"],
 			['A', "Interact\u00faa y confirma"],
 			['B', "Atr\u00e1s. Mantenlo pulsado para correr"],
-			['X', "Abre el men\u00fa (tambi\u00e9n START). Salta animaciones"],
+			['X', "Men\u00fa (tambi\u00e9n START). Salta animaciones"],
 			['Y', "Men\u00fa r\u00e1pido de objetos registrados"],
 			['L', "P\u00e1gina anterior de las listas (tambi\u00e9n SELECT)"],
 			['R', "P\u00e1gina siguiente de las listas"],
@@ -3676,7 +3724,7 @@ module RetrodexTGOMRankUp
 			[:dpad, "D\u00e9place-toi et parcours les listes"],
 			['A', 'Interagis et confirme'],
 			['B', 'Retour. Maintiens-le pour courir'],
-			['X', "Ouvre le menu (START aussi). Passe les animations"],
+			['X', "Menu (START aussi). Passe les animations"],
 			['Y', "Menu rapide des objets enregistr\u00e9s"],
 			['L', "Page pr\u00e9c\u00e9dente des listes (SELECT aussi)"],
 			['R', 'Page suivante des listes'],
@@ -3722,8 +3770,12 @@ module RetrodexTGOMRankUp
 			end
 
 			def pbOnScreenEnd(scene, *args)
+				# as the game's own last page: its "fadetoblack" needs the black viewport
+				$game_temp.background_bitmap = Graphics.snap_to_bitmap
 				Graphics.freeze
-				Graphics.transition(20, "fadetoblack")
+				@viewport.color = Color.new(0, 0, 0, 255)
+				Graphics.transition(8, "fadetoblack")
+				$game_temp.background_bitmap.dispose
 				scene.dispose
 			end
 		end
@@ -3832,6 +3884,7 @@ end
 
 RetrodexUsing.run
 RetrodexSnapshot.run
+RetrodexDelta.run
 RetrodexOpalo.run
 RetrodexReborn.run
 RetrodexFireAsh.run

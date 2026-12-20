@@ -2,7 +2,7 @@
 # (modules/retrodex-engine/android/src/main/assets/retrodex/win32_wrap.rb,
 # sections retrodex-controls, retrodex-source, retrodex-snapshot, retrodex-reborn,
 # retrodex-fireash, retrodex-ut, retrodex-xeno, retrodex-silent-midi, retrodex-pokez,
-# retrodex-desolation, retrodex-gsvitro, retrodex-tgom). The script lines below are the few lines
+# retrodex-desolation, retrodex-gsvitro, retrodex-tgom, retrodex-delta). The script lines below are the few lines
 # of each game that the preload expects, as they are in Reborn 19.5.0, Fire Ash 3.7.1,
 # Pokemon Z 2.13, Pokemon Desolation 6.0.0, Pokemon GS Vitro 2.0.3 and
 # Pokemon This Gym of Mine 4.2.3.
@@ -69,7 +69,7 @@ end
 PRELOAD = File.expand_path("../android/src/main/assets/retrodex/win32_wrap.rb", __dir__)
 SRC = File.read(PRELOAD)
 eval(SRC[/^module RetrodexRuby18\n.*?^end\n/m] || raise("RetrodexRuby18 not found"), TOPLEVEL_BINDING, PRELOAD)
-%w[retrodex-controls retrodex-source retrodex-snapshot retrodex-reborn retrodex-fireash retrodex-ut retrodex-xeno retrodex-silent-midi retrodex-pokez retrodex-desolation retrodex-gsvitro retrodex-tgom].each do |name|
+%w[retrodex-controls retrodex-source retrodex-snapshot retrodex-reborn retrodex-fireash retrodex-ut retrodex-xeno retrodex-silent-midi retrodex-pokez retrodex-desolation retrodex-gsvitro retrodex-tgom retrodex-delta].each do |name|
   section = SRC[/^# >>> #{name}.*?^# <<< #{name}$/m] or raise "#{name} section not found"
   eval(section, TOPLEVEL_BINDING, PRELOAD)
 end
@@ -814,6 +814,23 @@ class RetrodexGamesTest < Minitest::Test
     assert_equal 2, out.scan("\"condition\"   => proc { next false },").length
     entry = "  if ($PokemonSystem.textinput == 1 rescue false)   # Keyboard\n"
     assert_equal "  if false   # Keyboard\n", RetrodexSource.apply(entry, RetrodexTGOMRankUp::TEXT_ENTRY, "test")
+  end
+
+
+  # Essentials 20.x reads Graphics.delta and System.delta in microseconds;
+  # this engine gives seconds. Both units give the same time.
+  def test_frame_time_in_both_units
+    src = "  def self.delta_s\n    return self.delta.to_f / 1_000_000\n  end\n" \
+          "  t = System.delta\n  until (System.delta - t) >= 500_000\n"
+    out = RetrodexDelta.fix(src)
+    assert_includes out, "return RetrodexDelta.seconds(self.delta)"
+    assert_equal 2, out.scan("RetrodexDelta.micro(System.delta)").length
+    assert_nil RetrodexDelta.fix(out), "fixed only once"
+    assert_nil RetrodexDelta.fix("x = 1\n")
+    assert_in_delta 0.016, RetrodexDelta.seconds(0.016), 1e-9
+    assert_in_delta 0.016, RetrodexDelta.seconds(16_000), 1e-9
+    assert_equal 500_000, RetrodexDelta.micro(0.5)
+    assert_equal 500_000, RetrodexDelta.micro(500_000)
   end
 
 end
