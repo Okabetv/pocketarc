@@ -112,9 +112,13 @@ jobs:
           echo "--- result"; cat "$DATA/Library/Application Support/retrodex/saves/TestGame/retrodex-test.txt" || echo "no result file"
           cp "$DATA/Library/Application Support/retrodex/saves/TestGame/"* shots/ 2>/dev/null || true
           echo "--- engine stdout"; tail -100 shots/engine-stdout.txt || true
+          # The test game starts twice in the same Ruby: neither start may end
+          # in an engine error dialog (saved as an error report).
+          if grep -h "error report saved" shots/engine-stdout.txt; then echo "::error::the test game stopped with an error"; FAILED=1; fi
           echo "--- engine stderr"; tail -100 shots/engine-stderr.txt || true
           echo "--- app log (filtered)"
           grep -vE "\((CoreFoundation|AudioToolbox|AudioToolboxCore|libEmbeddedSystemAUs.dylib|CoreAudio|caulk|UIKitCore|FrontBoardServices|RunningBoardServices|BaseBoard|CFNetwork|libsystem_info.dylib|Network|CoreMotion|GameController)\)" app.log | tail -150 || true
+          [ -z "$FAILED" ]
       - name: Error dialog becomes a report
         run: |
           # A Ruby error that stops the game shows the engine's error dialog;

@@ -3,6 +3,48 @@
 # 0003 and MainActivity). Based on mkxp-z's scripts/preload/win32_wrap.rb
 # (CC0, Ancurio and Splendide Imaginarius), unchanged below the marker, plus a
 # small addition at the end.
+# >>> retrodex-reload (tested by modules/retrodex-engine/test/retrodex_reload_test.rb)
+# On iPhone every game runs in the same Ruby (engine patch 0105): after a game
+# its constants and method changes are undone, but a module prepended to a
+# core class (File, Kernel, Marshal...) cannot be removed. The next game would
+# still run the previous game's hooks, and aliasing File.read again on top of
+# the old hook made the second game stop with "stack level too deep". Here the
+# methods of every prepended module whose constant is gone are removed, so the
+# module does nothing any more. On Android each game has its own Ruby: nothing
+# is stale and nothing changes.
+module RetrodexReload
+	def self.stale?(m)
+		n = m.name
+		return false if n.nil? || n.start_with?('#<')
+		!Object.const_get(n).equal?(m)
+	rescue NameError
+		true
+	end
+
+	def self.clean
+		done = {}
+		ObjectSpace.each_object(Module) do |k|
+			[k, (k.singleton_class rescue nil)].compact.each do |c|
+				anc = c.ancestors
+				i = anc.index(c) or next
+				anc[0...i].each do |m|
+					next if done[m] || !stale?(m)
+					done[m] = true
+					(m.instance_methods(false) + m.private_instance_methods(false) +
+					 m.protected_instance_methods(false)).each { |x| m.send(:remove_method, x) rescue nil }
+				end
+			end
+		end
+		done.size
+	end
+end
+begin
+	n = RetrodexReload.clean
+	System.puts("[Retrodex] hooks of the previous game switched off: #{n}") if n > 0 && defined?(System)
+rescue Exception
+end
+# <<< retrodex-reload
+
 # ---- win32_wrap.rb ----
 # win32_wrap.rb
 # Author: Ancurio (2014)
