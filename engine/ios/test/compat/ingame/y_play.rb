@@ -78,7 +78,7 @@ module QA
 		end
 		r
 	end
-	def self.modern?; defined?(GameData) ? true : false; end
+	def self.modern?; defined?(GameData::Species) && defined?(Pokemon) ? true : false; end  # GS Vitro has a GameData of its own
 	# Reborn and games on its framework (Desolation): symbols, $cache.
 	def self.reb?; CFG[:game] == 'reborn' || (!modern? && !defined?(PBSpecies) && defined?($cache) && $cache.respond_to?(:pkmn)) ? true : false; end
 	def self.trainer; ($player if defined?($player)) || $Trainer; end
