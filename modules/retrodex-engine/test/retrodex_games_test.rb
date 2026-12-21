@@ -612,14 +612,14 @@ class RetrodexGamesTest < Minitest::Test
 
   def test_pages_follow_the_app_language
     $RETRODEX_LANG = "it"
-    assert_equal "Salvataggio rapido", RetrodexControls.pick(RetrodexFireAsh::ROWS)[5][1]
+    assert_equal "Velocit\u00e0 del gioco (1x, 2x, 3x)", RetrodexControls.pick(RetrodexFireAsh::ROWS)[4][1]
     $RETRODEX_LANG = "es"
-    assert_equal "Guardado r\u00e1pido", RetrodexControls.pick(RetrodexFireAsh::ROWS)[5][1]
+    assert_equal "Velocidad del juego (1x, 2x, 3x)", RetrodexControls.pick(RetrodexFireAsh::ROWS)[4][1]
     $RETRODEX_LANG = "fr"
-    assert_equal "Sauvegarde rapide", RetrodexControls.pick(RetrodexFireAsh::ROWS)[5][1]
+    assert_equal "Vitesse du jeu (1x, 2x, 3x)", RetrodexControls.pick(RetrodexFireAsh::ROWS)[4][1]
     assert_equal "COMMANDES", RetrodexControls.texts[:title]
     $RETRODEX_LANG = "de"
-    assert_equal "Quick save", RetrodexControls.pick(RetrodexFireAsh::ROWS)[5][1]
+    assert_equal "Game speed (1x, 2x, 3x)", RetrodexControls.pick(RetrodexFireAsh::ROWS)[4][1]
     $RETRODEX_LANG = nil
     assert_equal "CONTROLS", RetrodexControls.texts[:title]
   ensure
@@ -794,6 +794,180 @@ class RetrodexGamesTest < Minitest::Test
     assert_nil RetrodexEssentialsFixes.fix_commands_with_help("def Kernel.pbShowCommandsWithHelp(a)\n  msgwin.dispose\nend\n"), "no pbDisposeMessageWindow here"
   ensure
     $game_temp = nil
+  end
+
+  # Keys the phone lacks, in code shared by every Essentials game.
+  def test_essentials_text_entry_confirm_and_cancel
+    src = "def pbFreeText(msgwindow,currenttext,passwordbox,maxlength,width=240)\n" \
+          "  loop do\n    if Input.triggerex?(0x1B)\n      ret=currenttext\n      break\n" \
+          "    elsif Input.triggerex?(13)\n      ret=window.text\n      break\n    end\n  end\nend\n" \
+          "class PokemonEntryScene\n  def pbEntry1\n    if Input.triggerex?(:ESCAPE) && @minlength==0\n      x\n" \
+          "    elsif Input.triggerex?(:RETURN) && @sprites[\"entry\"].text.length>=@minlength\n      y\n    end\n  end\n" \
+          "  def pbEntry2\n    if Input.triggerex?(:ESCAPE)\n    end\n  end\nend\n"
+    out = RetrodexEssentialsFixes.fix_text_entry(src)
+    assert_includes out, "if (Input.triggerex?(0x1B) || RetrodexControls.cancel_text?)\n"
+    assert_includes out, "elsif (Input.triggerex?(13) || RetrodexControls.confirm_text?)\n"
+    assert_includes out, "if (Input.triggerex?(:ESCAPE) || RetrodexControls.cancel_text?) && @minlength==0"
+    assert_includes out, "elsif (Input.triggerex?(:RETURN) || RetrodexControls.confirm_text?) && @sprites"
+    assert_includes out, "def pbEntry2\n    if Input.triggerex?(:ESCAPE)\n", "other methods untouched"
+    assert_nil RetrodexEssentialsFixes.fix_text_entry(out), "already fixed"
+    RubyVM::InstructionSequence.compile(out)
+  end
+
+  def test_essentials_text_entry_left_to_game_patch
+    src = "def pbFreeText(a)\n  if Input.triggerex?(0x1B) || RetrodexControls.cancel_text?\n  end\n  if Input.triggerex?(13)\n  end\nend\n"
+    assert_nil RetrodexEssentialsFixes.fix_text_entry(src)
+  end
+
+  def test_essentials_voltorb_notes_and_delete_combo
+    v = "class VoltorbFlip\n  def pbUpdate\n    if Input.trigger?(Input::CTRL)\n      memo\n    end\n  end\nend\n"
+    out = RetrodexEssentialsFixes.fix_voltorb(v)
+    assert_includes out, "if (Input.trigger?(Input::CTRL) || Input.trigger?(Input::A))\n"
+    assert_nil RetrodexEssentialsFixes.fix_voltorb(v.sub("memo", "Input.trigger?(Input::A)")), "Input::A already used"
+    assert_nil RetrodexEssentialsFixes.fix_voltorb("if Input.trigger?(Input::CTRL)\nend\n"), "not Voltorb Flip"
+    t = "    if Input.press?(Input::DOWN) &&\r\n       Input.press?(Input::B) &&\r\n       Input.press?(Input::CTRL)\r\n      delete\r\n    end\r\n"
+    out = RetrodexEssentialsFixes.fix_delete_combo(t)
+    assert_includes out, "Input.press?(Input::B) &&\r\n       (Input.press?(Input::CTRL) || Input.press?(Input::L))\r\n"
+    assert_nil RetrodexEssentialsFixes.fix_delete_combo("if Input.press?(Input::CTRL)\nend\n")
+    assert_equal out, RetrodexEssentialsFixes.fix_script(t, "test")
+  end
+
+  def test_reborn_field_notes_pulse_dex_and_bag_move
+    menu = "        cw.index += 2\n        tts(texts[cw.index + 1])\n        update_menu = true\n" \
+           "      elsif Input.trigger?(Input::Y) && canCheckFieldApp?(fieldnotes)\n        pbPlayCursorSE()\n" \
+           "        infoscene = Scene_FieldNotes_Battle.new\n        pbCheckPokegearScene(infoscene, fieldnotes)\n" \
+           "        update_menu = true\n      elsif Input.trigger?(Input::Z) && canCheckPulseDex?(pulsenotes)\n"
+    moves = "        ttsMove(battler, cw.index, cw.zButton == 2)\n        update_menu = true\n" \
+            "      elsif Input.trigger?(Input::DOWN) && (cw.index & 2) == 0\n" \
+            "        ttsMove(battler, cw.index, cw.zButton == 2)\n        update_menu = true\n" \
+            "      elsif Input.trigger?(Input::Y) && canCheckFieldApp?(fieldnotes)\n"
+    out = RetrodexSource.apply(RetrodexSource.apply(menu + moves, RetrodexReborn::BATTLE_MENU, "t"), RetrodexReborn::BATTLE_MOVES, "t")
+    assert_equal 2, out.scan("(Input.trigger?(Input::Y) || Input.trigger?(Input::A)) && canCheckFieldApp?").length
+    assert_includes out, "(Input.trigger?(Input::Z) || Input.trigger?(Input::X)) && canCheckPulseDex?"
+    insp = "        if Input.trigger?(Input::Y) && canCheckFieldApp?(fieldnotes)\n          x\n" \
+           "        elsif Input.trigger?(Input::Z) && canCheckPulseDex?(pulsenotes)\n"
+    assert RetrodexSource.apply(insp.gsub(/^        if/, "          if"), RetrodexReborn::BATTLE_INSPECT, "t")
+    bag = "        # Select item for switching if A is pressed\r\n        if Input.trigger?(Input::Y)\r\n" \
+          "      commands[commands.length] = _INTL(\"Cancel\")\r\n      # Show commands generated above\r\n" \
+          "      command = @scene.pbShowCommands(_INTL(\"{1} is selected.\", itemname), commands)\r\n"
+    out = RetrodexSource.apply(bag, RetrodexReborn::BAG_MOVE, "t")
+    assert_includes out, "if Input.trigger?(Input::Y) || RetrodexReborn.take_move(self)\r\n"
+    assert_includes out, "commands[cmdRetrodexMove] = RetrodexControls.pick(RetrodexReborn::MOVE_TEXT)\r\n      commands[commands.length] = _INTL(\"Cancel\")"
+    scene = Object.new
+    assert_equal false, RetrodexReborn.take_move(scene)
+    scene.instance_variable_set(:@retrodex_move, true)
+    assert_equal true, RetrodexReborn.take_move(scene)
+    assert_equal false, RetrodexReborn.take_move(scene), "only once"
+  end
+
+  def test_fire_ash_raid_database_and_universe_map_plugins
+    raid = "      elsif Input.trigger?(Input::JUMPDOWN)\n        if @raidlist.length>1 && pkmn!=@raidlist.last\n"
+    assert_includes RetrodexSource.apply(raid, RetrodexFireAsh::RAID_DB, "t"), "Input.trigger?(Input::JUMPDOWN) || Input.trigger?(Input::L)"
+    map = "      if Input.press?(Input::CTRL)\r\n        if Input.trigger?(Input::UP)\r\n          @sprites['principal'].zoom_x += 0.1\r\n"
+    require 'zlib'
+    data = [["Universe", {}, [["a.rb", Zlib::Deflate.deflate(map)]]], ["Other", {}, [["b.rb", Zlib::Deflate.deflate("x = 1\n")]]]]
+    RetrodexSource.patch_plugins(data, RetrodexEssentialsFixes::PLUGINS)
+    assert_includes Zlib::Inflate.inflate(data[0][2][0][1]), "if Input.press?(Input::CTRL) || Input.press?(Input::R)\r\n"
+    assert_equal "x = 1\n", Zlib::Inflate.inflate(data[1][2][0][1])
+  end
+
+  def test_pokemon_z_bag_search_text
+    src = "ESCAPE = 0x1B\nRETURN = 13\n\ndef handle_input(window, msg_window, current_text = '')\n  Graphics.update\n" \
+          "  if Input.triggerex?(ESCAPE)\n    window.text = current_text\n    return true\n  elsif Input.triggerex?(RETURN)\n    return true\n  end\nend\n"
+    out = RetrodexEssentialsFixes.fix_text_entry(src)
+    assert_includes out, "if (Input.triggerex?(ESCAPE) || RetrodexControls.cancel_text?)\n"
+    assert_includes out, "elsif (Input.triggerex?(RETURN) || RetrodexControls.confirm_text?)\n"
+  end
+
+  def test_opalo_f5_on_select_and_r_on_phone_r
+    eval(SRC[/^module RetrodexOpalo\n.*?^end\n/m], TOPLEVEL_BINDING) unless defined?(::RetrodexOpalo)
+    Input.const_set(:F5, 40)
+    Input.const_set(:W, 41)
+    assert_equal Input::X, ::RetrodexOpalo.phone_button(Input::F5)
+    assert_equal Input::W, ::RetrodexOpalo.phone_button(Input::R)
+    assert_nil ::RetrodexOpalo.phone_button(Input::C)
+    assert_equal 8, RetrodexControls.pick(::RetrodexOpalo::ROWS).length
+  ensure
+    Input.send(:remove_const, :F5) if Input.const_defined?(:F5, false)
+    Input.send(:remove_const, :W) if Input.const_defined?(:W, false)
+  end
+
+  def test_gs_vitro_mail_text
+    src = "def Kernel.pbFreeText(msgwindow,currenttext,passwordbox,maxlength,width=240)\n  loop do\n    events=KeyboardText.poll\n" \
+          "    if events.any?{|e| e[0]==KeyboardText::VK_ESCAPE}\n      ret=currenttext\n      break\n    end\n" \
+          "    if events.any?{|e| e[0]==KeyboardText::VK_RETURN}\n      ret=window.text\n      break\n    end\n  end\nend\n"
+    out = RetrodexEssentialsFixes.fix_text_entry(src)
+    assert_includes out, "if (events.any?{|e| e[0]==KeyboardText::VK_ESCAPE} || RetrodexControls.cancel_text?)\n"
+    assert_includes out, "if (events.any?{|e| e[0]==KeyboardText::VK_RETURN} || RetrodexControls.confirm_text?)\n"
+    RubyVM::InstructionSequence.compile(out)
+  end
+
+  def test_tgom_mail_text_and_rankup_delete_combo
+    src = "def pbFreeText(msgwindow,currenttext,passwordbox,maxlength,width=240)\n" \
+          "    if Input.trigger?(Input::ESC)\n      ret=currenttext\n    elsif Input.trigger?(Input::ENTER)\n      ret=window.text\n    end\nend\n"
+    out = RetrodexEssentialsFixes.fix_text_entry(src)
+    assert_includes out, "if (Input.trigger?(Input::ESC) || RetrodexControls.cancel_text?)\n"
+    assert_includes out, "elsif (Input.trigger?(Input::ENTER) || RetrodexControls.confirm_text?)\n"
+    combo = "if Input.press?(Input::DOWN) && Input.press?(Input::BACK) && Input.press?(Input::CTRL)\n"
+    assert_includes RetrodexEssentialsFixes.fix_delete_combo(combo), "Input.press?(Input::BACK) && (Input.press?(Input::CTRL) || Input.press?(Input::L))"
+  end
+
+  def test_key_texts_typed_help_and_games
+    f = ->(t) { RetrodexKeyTexts.fix(t) }
+    assert_equal "Enter text using the keyboard. Press\nB to cancel, or A to confirm.", f.("Enter text using the keyboard. Press\nESC to cancel, or ENTER to confirm.")
+    assert_equal "Enter text using the keyboard. Press\nA to confirm, or B to cancel.", f.("Enter text using the keyboard. Press\nEnter to confirm, or Esc to cancel.")
+    assert_equal "Inserisci il testo usando la tastiera. Premi\nA per confermare, o B per annullare.", f.("Inserisci il testo usando la tastiera. Premi\nInvio per confermare, o Esc per annullare.")
+    assert_equal "Escribe texto usando el teclado.\nPulsa A para confirmar.", f.("Escribe texto usando el teclado.\nPulsa ENTER para confirmar.")
+    assert_equal "Press ENTER to start", f.("Press ENTER to start"), "only typing help"
+    assert_equal "Place your wager with the arrows, then press A.", f.("Place your wager with the arrows, then press the C key.")
+    RetrodexKeyTexts.instance_variable_set(:@any, nil)
+    RetrodexKeyTexts.instance_variable_set(:@table, RetrodexKeyTexts::COMMON + RetrodexKeyTexts::GAMES.values.flatten(1))
+    assert_equal "Presionar\nB para cancelar o A para confirmar. teclado", f.("Presionar\nESC para cancelar o INTRO para confirmar. teclado")
+    assert_equal "\bFeeling slow? Press Y.", f.("\bFeeling slow? Press the 'F' or 'F7' key.")
+    assert_equal "Try pressing L or \nR in battle to inspect", f.("Try pressing Q or \nW in battle to inspect")
+    assert_equal "Es f\u00e1cil, aprietas el \nbot\u00f3n A.", f.("Es f\u00e1cil, aprietas la \ntecla C.")
+    mt = Module.new do
+      def self.getFromHash(t, s) s end
+      def self.getFromMapHash(m, s) s end
+    end
+    mt.singleton_class.prepend(RetrodexKeyTexts::Lookup)
+    assert_equal "Pulsa L.", mt.getFromMapHash(1, "Pulsa la tecla 'Alt' izquierda.")
+  ensure
+    RetrodexKeyTexts.instance_variable_set(:@table, nil)
+    RetrodexKeyTexts.instance_variable_set(:@any, nil)
+  end
+
+  def test_reunion_universe_map_legend
+    code = "    :FR => 'Shift: Lista',\n    :EN => 'Shift: List'\n    :FR => 'Ctrl +/-: Zoom',\n    :EN => 'Ctrl +/-: Zoom'\n" \
+           "    :FR => 'Invio/Clic: Dettagli',\n    :EN => 'Enter/Clic: Detail'\n"
+    group = RetrodexEssentialsFixes::PLUGINS.find { |w, _| w.include?('legend') }[1]
+    out = RetrodexSource.apply(code, group, "t")
+    assert_equal "    :FR => 'X: Lista',\n    :EN => 'X: List'\n    :FR => 'R +/-: Zoom',\n    :EN => 'R +/-: Zoom'\n" \
+                 "    :FR => 'A: Dettagli',\n    :EN => 'A: Detail'\n", out
+  end
+
+  def test_reborn_y_shows_stat_stages_in_battle
+    raw = Module.new do
+      def self.down; @down ||= []; end
+      def self.trigger?(b, *r) down.include?(b) end
+    end
+    raw.singleton_class.prepend(RetrodexReborn::Buttons)
+    raw.down.replace([Input::Z])
+    battle = Class.new { def pbStartBattle; yield; end }
+    battle.prepend(RetrodexReborn::Battle)
+    battle.new.pbStartBattle do
+      assert raw.trigger?(Input::CTRL), "Y = stat stages in battle"
+      refute raw.trigger?(Input::E), "no turbo in battle"
+    end
+    refute RetrodexReborn.in_battle?
+    refute raw.trigger?(Input::CTRL)
+    assert raw.trigger?(Input::E), "turbo outside battle"
+  end
+
+  def test_xenoverse_select_sorts_bag
+    code = "\t\t\tif Input.trigger?(Input::ALT) && @curPocket.length>1 && !@switching\r\n"
+    out = RetrodexSource.apply(code, RetrodexXeno::BAG_SORT, "t")
+    assert_includes out, "if (Input.trigger?(Input::ALT) || Input.trigger?(Input::X)) && @curPocket"
   end
 
   # Scripts loaded from files (Reborn, Xenoverse .rb and Scripts.xvd) get the
