@@ -3015,13 +3015,13 @@ module RetrodexXeno
 	]
 	CMD_TEXTS = {
 		'it' => [["Muoviti / Scorri", "Interagisci / Conferma", "Annulla / Chiudi", "Tieni premuto per correre", "Menu (anche START)", "Usa lo strumento registrato"],
-		         ["Apri Funzione MN", "Apri lista degli Obiettivi", "Pok\u00e9dex: dal menu", "Apri Mappa"]],
+		         ["Apri Funzione MN", "Apri lista degli Obiettivi", "Pok\u00e9dex: dal menu", "Mappa / Box: azioni"]],
 		'en' => [["Move / Navigate", "Interact / Confirm", "Cancel / Close", "Hold to run", "Menu (START too)", "Use the registered item"],
-		         ["Open MN Function", "Open Achievement list", "Pok\u00e9dex: from the menu", "Open Region Map"]],
+		         ["Open MN Function", "Open Achievement list", "Pok\u00e9dex: from the menu", "Map / Box: actions"]],
 		'es' => [["Moverse / Desplazar", "Interactuar / Confirmar", "Cancelar / Cerrar", "Mantener para correr", "Men\u00fa (tambi\u00e9n START)", "Usar el objeto registrado"],
-		         ["Abrir funci\u00f3n MO", "Abrir lista de logros", "Pok\u00e9dex: desde el men\u00fa", "Abrir mapa"]],
+		         ["Abrir funci\u00f3n MO", "Abrir lista de logros", "Pok\u00e9dex: desde el men\u00fa", "Mapa / Caja: acciones"]],
 		'fr' => [["Se d\u00e9placer / Parcourir", "Interagir / Valider", "Annuler / Fermer", "Maintenir pour courir", "Menu (START aussi)", "Utiliser l'objet enregistr\u00e9"],
-		         ["Ouvrir fonction CS", "Ouvrir la liste des succ\u00e8s", "Pok\u00e9dex : depuis le menu", "Ouvrir la carte"]],
+		         ["Ouvrir fonction CS", "Ouvrir la liste des succ\u00e8s", "Pok\u00e9dex : depuis le menu", "Carte / Bo\u00eete : actions"]],
 	}
 	CMD_PAGES = [%r{(\A|[/\\])NewCmd[/\\]page1(\.png)?\z}i, %r{(\A|[/\\])NewCmd[/\\]page2(\.png)?\z}i]
 	CMD_SCREEN = [
@@ -3137,6 +3137,49 @@ module RetrodexXeno
 	# the Bag (@bag.pockets), so Withdraw and Toss with items in the storage
 	# stop the game ("undefined method `pockets' for PCItemStorage").
 	# Keep the storage scenes (165_Bag): they have the same methods.
+	# Ruby 1.8 left a frozen String alone when gsub! changed nothing; Ruby 3
+	# raises. pbPostData/pbPostToString (005_Sockets) escape each key with
+	# key.to_s.gsub!, and String keys of a Hash are frozen: the online lobby
+	# of the Pokemon Centers stopped the game (FrozenError "UID", map 656).
+	POST_DATA = [["      keyString   = key.to_s\n      valueString = value.to_s\n",
+	              "      keyString   = key.to_s.dup\n      valueString = value.to_s.dup\n"]]
+	POST_STRING = [["    keyString   = key.to_s\n    valueString = value.to_s\n",
+	                "    keyString   = key.to_s.dup\n    valueString = value.to_s.dup\n"]]
+
+	# The game's sockets are Winsock calls through Win32API, which do not exist
+	# on the phone: every online request (lobby, gifts, special skins) failed
+	# inside pbHttpRequest (connect on nil after a failed host lookup) and
+	# the error stopped the game. A failed request now answers "" as when the
+	# server gives nothing, which the game handles (no online here).
+	HTTP_REQUEST = <<~'RUBY'
+		unless defined?(retrodex_http_request)
+			alias retrodex_http_request pbHttpRequest
+			def pbHttpRequest(*args)
+				retrodex_http_request(*args)
+			rescue StandardError => e
+				System.puts("[Retrodex] Xenoverse: online request failed (#{e.class}: #{e.message})") rescue nil
+				""
+			end
+		end
+	RUBY
+
+	# The S key of a PC keyboard (Input::Y) has no phone button here (Y is
+	# the D key: the region map). It opens the actions of a Pokemon in the
+	# Box, the Mystery Gift in the menu, the shiny/forms view of the dex and
+	# saves the options. In those screens the phone Y does it too (D is not
+	# used there).
+	Y_SCREENS = {
+		'227_NewStorage.rb' => ['if Input.trigger?(Input::Y) && (@selIndex', 'Box: Y opens the Pokemon actions'],
+		'195_NewMenu_Scene.rb' => ['elsif Input.trigger?(Input::Y) && !(pbInSafari?', 'menu: Y opens the Mystery Gift'],
+		'217_DEX_MAIN.rb' => ['if (Input.trigger?(Input::Y))', 'dex: Y as the S key'],
+		'219_DEX_INFO.rb' => ['if Input.trigger?(Input::Y) && $Trainer.shinyseen', 'dex: Y shows the shiny form'],
+		'228_NewOptions.rb' => ['if Input.trigger?(Input::Y) #save changes', 'options: Y saves'],
+	}
+
+	def self.y_button?
+		Input.trigger?(Input::Y) || Input.trigger?(Input::Z)
+	end
+
 	NEW_BAG = [["\t\tif scene.is_a?(NewBagScreen)\n", "\t\tif scene.is_a?(NewBagScreen) || (defined?(ItemStorageScene) && scene.is_a?(ItemStorageScene))\n"]]
 
 	def self.game?
@@ -3158,6 +3201,12 @@ module RetrodexXeno
 		RetrodexSource.patch_file('046_TextEntry.rb', 'Xenoverse: A confirms typed text', TEXT_ENTRY)
 		RetrodexSource.patch_file('225_NewNameEntry.rb', 'Xenoverse: typing help', TEXT_HELP)
 		RetrodexSource.patch_file('226_NewBag.rb', 'Xenoverse: PC item storage Withdraw/Toss', NEW_BAG)
+		RetrodexSource.patch_file('005_Sockets.rb', 'Xenoverse: online requests with frozen keys', POST_DATA)
+		RetrodexSource.patch_file('005_Sockets.rb', 'Xenoverse: online requests with frozen keys (string)', POST_STRING)
+		RetrodexSource.patch_file('005_Sockets.rb', 'Xenoverse: online requests fail without closing the game', [], HTTP_REQUEST)
+		Y_SCREENS.each do |file, (code, what)|
+			RetrodexSource.patch_file(file, "Xenoverse: #{what}", [[code, code.sub('Input.trigger?(Input::Y)', 'RetrodexXeno.y_button?')]])
+		end
 		RetrodexSource.patch_file('249_Comp.rb', 'Xenoverse: engine screen captures', COMP_SNAP)
 		RetrodexSource.patch_file('045_Messages.rb', 'Xenoverse: phone keys in messages', MESSAGES)
 		RetrodexSource.patch_file('191_Advanced_Fullbox.rb', 'Xenoverse: phone keys in dialogues', FULLBOX)
