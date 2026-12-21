@@ -2808,6 +2808,7 @@ module RetrodexUT
 			['B', 'Indietro. Tienilo premuto per correre'],
 			['X', 'Apri il menu (anche START)'],
 			['Y', 'Turbo: accelera il gioco'],
+			['L', "Pagina gi\u00f9 negli elenchi e nei Box"],
 			['R', 'Menu rapido degli oggetti registrati'],
 			['SELECT', 'Salta in cima agli elenchi'],
 		],
@@ -2817,6 +2818,7 @@ module RetrodexUT
 			['B', 'Back. Hold it to run'],
 			['X', 'Open the menu (START too)'],
 			['Y', 'Turbo: speed up the game'],
+			['L', 'Page down in lists and Boxes'],
 			['R', 'Ready menu of registered items'],
 			['SELECT', 'Jump to the top of lists'],
 		],
@@ -2826,6 +2828,7 @@ module RetrodexUT
 			['B', "Atr\u00e1s. Mantenlo pulsado para correr"],
 			['X', "Abre el men\u00fa (tambi\u00e9n START)"],
 			['Y', "Turbo: acelera el juego"],
+			['L', "P\u00e1gina abajo en listas y Cajas"],
 			['R', "Men\u00fa r\u00e1pido de objetos registrados"],
 			['SELECT', "Ir al principio de las listas"],
 		],
@@ -2835,6 +2838,7 @@ module RetrodexUT
 			['B', "Retour. Maintiens-le pour courir"],
 			['X', "Ouvre le menu (START aussi)"],
 			['Y', "Turbo : acc\u00e9l\u00e8re le jeu"],
+			['L', "Page suivante dans les listes et les Bo\u00eetes"],
 			['R', "Menu rapide des objets enregistr\u00e9s"],
 			['SELECT', "Remonte en haut des listes"],
 		],
@@ -2916,9 +2920,14 @@ module RetrodexUT
 
 	# Phone Y sends Input::Z (SPECIAL) and phone R Input::R (AUX2): swapped, so
 	# Y is the turbo key (AUX2 after the change below) and R the Ready menu.
+	# JUMPDOWN (Input::Y, no phone button: page down in lists, next Box,
+	# next Purify Chamber set) is phone L too, free everywhere it is read.
 	module Buttons
 		%i[trigger? press? repeat? release?].each do |m|
-			define_method(m) { |b, *rest| super(RetrodexUT.swap(b), *rest) }
+			define_method(m) do |b, *rest|
+				hit = super(RetrodexUT.swap(b), *rest)
+				hit || (b == Input::Y ? super(Input::L, *rest) : hit)
+			end
 		end
 	end
 
@@ -2927,6 +2936,13 @@ module RetrodexUT
 		return Input::Z if key == Input::R
 		key
 	end
+
+	# Plugins reading the game's R (AUX2), which the swap puts on phone Y:
+	# phone R (the game's SPECIAL, unused there) too.
+	EVS = [["        elsif Input.trigger?(Input::R)\n          max_addable",
+	        "        elsif Input.trigger?(Input::R) || Input.trigger?(Input::SPECIAL)\n          max_addable"]]
+	GACHA = [["      if Input.trigger?(Input::R)\n        changeBanner(0)",
+	          "      if Input.trigger?(Input::R) || Input.trigger?(Input::SPECIAL)\n        changeBanner(0)"]]
 
 	def self.fix_turbo_text(map)
 		RetrodexSource.each_list(map) do |list|
@@ -2968,6 +2984,8 @@ module RetrodexUT
 				['Unbreakable Ties: summary names R', SUMMARY],
 				['Unbreakable Ties: summary names B', SUMMARY_BACK],
 				['Unbreakable Ties: X/START close the menu', MENU],
+				['Unbreakable Ties: EV redistributor, all EVs on R', EVS],
+				['Unbreakable Ties: Gachapon banner on R', GACHA],
 			])
 		end
 		RetrodexSource.on_load_data(/Map022\.rxdata\z/i) { |map| fix_turbo_text(map) }
@@ -4422,10 +4440,13 @@ module RetrodexEssentialsFixes
 	TEXT_DEFS = /^[ \t]*def[ \t]+(?:Kernel\.|self\.)?(?:pbFreeText|pbEntry1|handle_input)\b/
 	# trigger?(Input::ESC / ENTER): This Gym of Mine's own Input module;
 	# events.any?{...VK_ESCAPE}: GS Vitro's KeyboardText.
-	ESC_KEY = /Input\.(?:triggerex\?\((?::ESCAPE|0x1[bB]|27|Input::KEY_ESCAPE|ESCAPE)\)|trigger\?\(Input::ESC\))|events\.any\?\{\|e\| e\[0\]==KeyboardText::VK_ESCAPE\}/
-	ENTER_KEY = /Input\.(?:triggerex\?\((?::RETURN|0x0[dD]|13|Input::KEY_RETURN|RETURN)\)|trigger\?\(Input::ENTER\))|events\.any\?\{\|e\| e\[0\]==KeyboardText::VK_RETURN\}/
+	# A key a game's own change already pairs with a phone button
+	# ("|| RetrodexControls...") is left as it is.
+	DONE = /(?![ \t]*\|\|[ \t]*Retrodex\w*\.)/
+	ESC_KEY = /(?:Input\.(?:triggerex\?\((?::ESCAPE|0x1[bB]|27|Input::KEY_ESCAPE|ESCAPE)\)|trigger\?\(Input::ESC\))|events\.any\?\{\|e\| e\[0\]==KeyboardText::VK_ESCAPE\})#{DONE}/
+	ENTER_KEY = /(?:Input\.(?:triggerex\?\((?::RETURN|0x0[dD]|13|Input::KEY_RETURN|RETURN)\)|trigger\?\(Input::ENTER\))|events\.any\?\{\|e\| e\[0\]==KeyboardText::VK_RETURN\})#{DONE}/
 
-	# Text typed with the keyboard: A confirms, B cancels (bodies a game's own
+	# Text typed with the keyboard: A confirms, B cancels (keys a game's own
 	# change already handles are left as they are).
 	def self.fix_text_entry(src)
 		return nil unless src.is_a?(String) && src =~ TEXT_DEFS
@@ -4436,12 +4457,10 @@ module RetrodexEssentialsFixes
 			start = rest.index("\n", i) || rest.length
 			j = rest.index(NEXT_DEF, start) || rest.length
 			body = rest[i...j]
-			unless body.include?('RetrodexControls')
-				fixed = body.gsub(ESC_KEY) { "(#{$&} || RetrodexControls.cancel_text?)" }
-				fixed = fixed.gsub(ENTER_KEY) { "(#{$&} || RetrodexControls.confirm_text?)" }
-				changed ||= fixed != body
-				body = fixed
-			end
+			fixed = body.gsub(ESC_KEY) { "(#{$&} || RetrodexControls.cancel_text?)" }
+			fixed = fixed.gsub(ENTER_KEY) { "(#{$&} || RetrodexControls.confirm_text?)" }
+			changed ||= fixed != body
+			body = fixed
 			out << rest[0...i] << body
 			rest = rest[j..-1]
 		end
@@ -4509,13 +4528,33 @@ module RetrodexEssentialsFixes
 		]],
 	]
 
+	# The same fixes on the plugins (Data/PluginScripts.rxdata), after the
+	# games' own changes to them (Unbreakable Ties: its title screen plugin,
+	# BW_TextEntry).
+	def self.fix_plugins(data)
+		require 'zlib' unless defined?(Zlib)
+		data.each do |plugin|
+			next unless plugin.is_a?(Array) && plugin[2].is_a?(Array)
+			plugin[2].each do |scr|
+				next unless scr.is_a?(Array) && scr[1].is_a?(String)
+				code = Zlib::Inflate.inflate(scr[1]).force_encoding(Encoding::UTF_8) rescue next
+				out = fix_script(code, "#{plugin[0]}/#{scr[0]}")
+				scr[1] = Zlib::Deflate.deflate(out) if out
+			end
+		end
+		data
+	end
+
 	def self.run
 		($RGSS_SCRIPTS || []).each do |s|
 			next unless s.is_a?(Array) && s[3].is_a?(String)
 			out = fix_script(s[3], s[1])
 			s[3] = out if out
 		end
-		RetrodexSource.on_load_data(/PluginScripts\.rxdata\z/i) { |data| RetrodexSource.patch_plugins(data, PLUGINS) }
+		RetrodexSource.on_load_data(/PluginScripts\.rxdata\z/i) do |data|
+			RetrodexSource.patch_plugins(data, PLUGINS)
+			fix_plugins(data)
+		end
 	rescue Exception => e
 		System.puts("[Retrodex] Essentials fixes not applied: #{e.class}: #{e.message}") rescue nil
 	end
