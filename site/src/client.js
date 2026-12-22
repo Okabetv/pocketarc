@@ -91,7 +91,13 @@ async function countPlayers() {
       if (r.ok) online = Number((await r.json()).online) || 0;
     }
   } catch { /* the counter stays hidden */ }
-  $$('.online').forEach((p) => { p.hidden = !online; p.textContent = t(online === 1 ? 'onlineOne' : 'onlineMany', { x: online }); });
+  const [text, now] = t(online === 1 ? 'onlineOne' : 'onlineMany', { x: online }).split('*');
+  $$('.online').forEach((p) => {
+    const mark = document.createElement('mark');
+    mark.textContent = now;
+    p.replaceChildren(text, mark);
+    p.hidden = !online;
+  });
 }
 
 /* ---------- the page ---------- */
