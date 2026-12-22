@@ -19,8 +19,8 @@ export const STRINGS = {
   language: ['Lingua', 'Language', 'Idioma', 'Langue'],
 
   heroTitle: ['I tuoi fan game, su ogni schermo', 'Your fan games, on every screen', 'Tus fan games, en cada pantalla', 'Tes fan games, sur tous tes écrans'],
-  onlineOne: ['1 giocatore online ora', '1 player online now', '1 jugador en línea ahora', '1 joueur en ligne'],
-  onlineMany: ['{x} giocatori online ora', '{x} players online now', '{x} jugadores en línea ahora', '{x} joueurs en ligne'],
+  onlineOne: ['1 giocatore sta giocando', '1 player is playing', '1 jugador está jugando', '1 joueur est en train de jouer'],
+  onlineMany: ['{x} giocatori stanno giocando', '{x} players are playing', '{x} jugadores están jugando', '{x} joueurs sont en train de jouer'],
   heroText: ['Retrodex apre i giochi fatti con RPG Maker XP e le ROM GBA e DS. Scegli il file e, se c’è, la patch di traduzione: al resto pensa lui.', 'Retrodex opens games made with RPG Maker XP, plus GBA and DS ROMs. Pick the file and, if there is one, the translation patch: it does the rest.', 'Retrodex abre juegos hechos con RPG Maker XP y ROM de GBA y DS. Elige el archivo y, si lo hay, el parche de traducción: él hace el resto.', 'Retrodex ouvre les jeux faits avec RPG Maker XP et les ROM GBA et DS. Choisis le fichier et, s’il existe, le patch de traduction : il fait le reste.'],
   getFor: ['Scarica per {x}', 'Download for {x}', 'Descargar para {x}', 'Télécharger pour {x}'],
   allVersions: ['Tutte le versioni', 'All versions', 'Todas las versiones', 'Toutes les versions'],
