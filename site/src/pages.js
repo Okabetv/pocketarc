@@ -33,7 +33,11 @@ export function site({ lang, release, link, asset }) {
   const faq = (list) => list.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('');
   const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(lang, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   const crumbs = (name) => `<nav class="crumbs" aria-label="${t('crumbs')}"><a href="${to('home')}">Retrodex</a> <span aria-hidden="true">›</span> <span aria-current="page">${name}</span></nav>`;
-  const discord = (cls = 'btn') => `<a class="${cls}" href="${release.discord ?? to('aiuto')}" data-discord ${release.discord ? outside : ''}>${cls === 'btn' || cls.includes('quiet') ? t('discordBtn') : 'Discord'}</a>`;
+  // Until there is an invite, a plain label instead of a link that leads nowhere.
+  const discord = (cls) => {
+    if (!release.discord) return `<span class="${cls ? 'btn off' : 'soon'}">${t('discordSoon')}</span>`;
+    return `<a class="${cls}" href="${release.discord}" ${outside}>${cls ? t('discordBtn') : 'Discord'}</a>`;
+  };
 
   function button(p) {
     const label = t('btn' + cap(p));
@@ -120,8 +124,8 @@ export function site({ lang, release, link, asset }) {
         <div id="faq">${faq(questions)}</div><p id="none" hidden>${t('searchNone')}</p>
       </div></section>
       <section class="band violet"><div class="wrap duo top">
-        <div><h2>${t('reportTitle')}</h2><p class="lead">${t('reportText')}</p></div>
-        <div><h2>${t('discordTitle')}</h2><p class="lead">${t('discordText')}</p>${discord()}</div>
+        <div>${soonTag}<h2>${t('reportTitle')}</h2><p class="lead">${t('reportText')}</p></div>
+        <div><h2>${t('discordTitle')}</h2><p class="lead">${t('discordText')}</p>${discord('btn')}</div>
       </div></section>`,
 
     privacy: () => `

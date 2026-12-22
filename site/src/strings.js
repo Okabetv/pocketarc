@@ -104,7 +104,7 @@ export const STRINGS = {
   discordTitle: ['Parla con noi', 'Talk to us', 'Habla con nosotros', 'Parle avec nous'],
   discordText: ['Su Discord trovi chi gioca, chi traduce e chi sviluppa Retrodex. Puoi anche chiedere di aggiungere un gioco.', 'On Discord you’ll find players, translators and the people building Retrodex. You can also ask us to support a game.', 'En Discord están quienes juegan, quienes traducen y quienes desarrollan Retrodex. También puedes pedir que añadamos un juego.', 'Sur Discord, tu trouves des joueurs, des traducteurs et l’équipe de Retrodex. Tu peux aussi demander la prise en charge d’un jeu.'],
   discordBtn: ['Entra su Discord', 'Join the Discord', 'Entrar en Discord', 'Rejoindre le Discord'],
-  discordSoon: ['Il link d’invito arriva a breve.', 'The invite link is coming shortly.', 'El enlace de invitación llegará en breve.', 'Le lien d’invitation arrive bientôt.'],
+  discordSoon: ['Discord in arrivo', 'Discord coming soon', 'Discord próximamente', 'Discord arrive bientôt'],
 
   guideTitle: ['Come giocare ai fan game su telefono e computer', 'How to play fan games on your phone and computer', 'Cómo jugar a fan games en el móvil y el ordenador', 'Comment jouer aux fan games sur téléphone et ordinateur'],
   guideText: ['Cinque passi, uguali su telefono e computer.', 'Five steps, the same on phone and computer.', 'Cinco pasos, iguales en el móvil y el ordenador.', 'Cinq étapes, identiques sur téléphone et ordinateur.'],
