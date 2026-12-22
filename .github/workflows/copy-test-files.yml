@@ -1,6 +1,6 @@
 # Copies the encrypted games for the iOS check from this repository to the
 # private one, then compares every file. It deletes nothing. Started by
-# changing this file; it can run again safely, copied files are skipped.
+# changing this file; it can run again safely: files already there are skipped.
 name: Copy test files
 
 on:
