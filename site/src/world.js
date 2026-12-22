@@ -1,6 +1,8 @@
 // The little pixel-art worlds: the playable one on the home page and the small scenes.
+import { sprite } from './sprites.js';
+
 const TILE = 16;
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
+export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 function seeded(seed) {
   let s = seed;
@@ -145,7 +147,7 @@ function paintRidge(x, w, base, height, color, edge, seed, step) {
 
 /* ---------- the playable world ---------- */
 
-class World {
+export class World {
   constructor(canvas, { onMeet, onPlay }) {
     this.canvas = canvas; this.x = canvas.getContext('2d'); this.onMeet = onMeet; this.onPlay = onPlay;
     this.keys = new Set(); this.hero = null; this.idle = 0; this.sparks = [];
@@ -470,7 +472,7 @@ const SCENES = {
   },
 };
 
-function mountScene(canvas) {
+export function mountScene(canvas) {
   const name = canvas.dataset.scene, state = {}, x = canvas.getContext('2d');
   if (name === 'camp') {
     const fit = () => { const b = canvas.getBoundingClientRect(), s = b.width < 700 ? 2 : 3; canvas.width = Math.ceil(b.width / s); canvas.height = Math.ceil(b.height / s); };

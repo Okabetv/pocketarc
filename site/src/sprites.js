@@ -27,11 +27,11 @@ const SPRITES = {
   glitcho: mirror(['..oooooo', '..oxxxxx', 'x.oxIIII', '..oxIiII', '.xoxIiII', '..oxIIII', '..oxIIIi', 'x.oxxxxx', '...oxxxx', '..o.oooo', '...x..x.']),
 };
 
-const CREATURES = ['germolo', 'lumeo', 'tizzolo', 'muschiotto', 'gocciolo', 'glitcho'];
+export const CREATURES = ['germolo', 'lumeo', 'tizzolo', 'muschiotto', 'gocciolo', 'glitcho'];
 
 const spriteCache = new Map();
 /** The sprite as a small canvas, optionally flipped or as a plain silhouette. */
-function sprite(name, { flip = false, shade = '' } = {}) {
+export function sprite(name, { flip = false, shade = '' } = {}) {
   const key = name + flip + shade;
   if (spriteCache.has(key)) return spriteCache.get(key);
   const rows = SPRITES[name];
