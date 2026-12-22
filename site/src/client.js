@@ -37,7 +37,7 @@ function open(html, cls = '') {
 }
 const shut = () => { if (box.open) box.close(); };
 const steps = (p) => `<ol class="steps">${text['install' + cap(p)].map((s) => `<li>${s}</li>`).join('')}</ol>`;
-const discordLink = () => `<a class="btn" data-discord href="${options.discord ?? '#'}" ${options.discord ? outside : ''}>${t('discordBtn')}</a>`;
+const discordLink = () => (options.discord ? `<a class="btn" href="${options.discord}" ${outside}>${t('discordBtn')}</a>` : `<span class="btn off">${t('discordSoon')}</span>`);
 
 /** The file of the newest release, asked to GitHub; the address in the page if there is no answer. */
 async function newest(p, known) {
@@ -120,8 +120,6 @@ document.addEventListener('click', (e) => {
     e.preventDefault();
     if (el.dataset.get === 'ios') open(`<h2>${icon('ios')}${t('dlTester')}</h2>${steps('ios')}${discordLink()}`);
     else download(el.dataset.get, el.href);
-  } else if (on('[data-discord]')) {
-    if (!options.discord) { e.preventDefault(); open(`<h2>${t('discordTitle')}</h2><p>${t('discordText')}</p><p class="warn">${t('discordSoon')}</p>`); }
   } else if ((el = on('[data-meet]'))) meet(el.dataset.meet);
   else if ((el = on('[data-pad]'))) { $$('[data-pad]').forEach((b) => b.classList.toggle('on', b === el)); $('.say').textContent = t('pad' + el.dataset.pad); }
   else if (on('[data-shut]')) shut();
