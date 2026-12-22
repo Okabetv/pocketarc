@@ -1,4 +1,6 @@
 // Every text of the site: [Italian, English, Spanish, French].
+import { STORY } from './story.js';
+
 export const LANGS = ['it', 'en', 'es', 'fr'];
 export const LANG_NAMES = ['Italiano', 'English', 'Español', 'Français'];
 export const STRINGS = {
@@ -21,9 +23,9 @@ export const STRINGS = {
   getFor: ['Scarica per {x}', 'Download for {x}', 'Descargar para {x}', 'Télécharger pour {x}'],
   allVersions: ['Tutte le versioni', 'All versions', 'Todas las versiones', 'Toutes les versions'],
   heroNote: ['Gratis, senza pubblicità, open source', 'Free, no ads, open source', 'Gratis, sin anuncios, código abierto', 'Gratuit, sans pub, open source'],
-  worldHint: ['Tocca il prato per camminare. Nell’erba alta c’è qualcuno.', 'Tap the meadow to walk. Someone is in the tall grass.', 'Toca el prado para caminar. Hay alguien en la hierba alta.', 'Touche la prairie pour marcher. Il y a quelqu’un dans les hautes herbes.'],
-  worldHintKeys: ['Clicca il prato per camminare, poi usa le frecce. Nell’erba alta c’è qualcuno.', 'Click the meadow to walk, then use the arrow keys. Someone is in the tall grass.', 'Haz clic en el prado para caminar y luego usa las flechas. Hay alguien en la hierba alta.', 'Clique dans la prairie pour marcher, puis utilise les flèches. Il y a quelqu’un dans les hautes herbes.'],
-  worldLabel: ['Un piccolo mondo in pixel art da esplorare con le frecce', 'A little pixel-art world to explore with the arrow keys', 'Un pequeño mundo pixel art para explorar con las flechas', 'Un petit monde en pixel art à explorer avec les flèches'],
+  worldHint: ['Tocca il mondo per esplorarlo', 'Tap the world to explore it', 'Toca el mundo para explorarlo', 'Touche le monde pour l’explorer'],
+  worldHintKeys: ['Clicca dove vuoi andare o usa le frecce, Invio per parlare. Il mondo continua a destra e a sinistra.', 'Click where you want to go or use the arrow keys, Enter to talk. The world goes on to the left and right.', 'Haz clic adonde quieras ir o usa las flechas; Intro para hablar. El mundo sigue a izquierda y derecha.', 'Clique où tu veux aller ou utilise les flèches, Entrée pour parler. Le monde continue à gauche et à droite.'],
+  worldLabel: ['Un piccolo mondo in pixel art da esplorare con le frecce, Invio per parlare', 'A little pixel-art world: arrow keys to walk, Enter to talk', 'Un pequeño mundo pixel art: flechas para caminar, Intro para hablar', 'Un petit monde en pixel art : flèches pour marcher, Entrée pour parler'],
 
   howTitle: ['Due file, un tasto', 'Two files, one button', 'Dos archivos, un botón', 'Deux fichiers, un bouton'],
   how1: ['Scegli i file', 'Pick the files', 'Elige los archivos', 'Choisis les fichiers'],
@@ -161,7 +163,7 @@ export const STRINGS = {
   lostBtn: ['Torna all’inizio', 'Back to the start', 'Volver al inicio', 'Retour au début'],
 
   dex: ['Creature trovate', 'Creatures found', 'Criaturas encontradas', 'Créatures trouvées'],
-  dexText: ['Sei creature vivono in questo sito. Tocca quelle che incontri.', 'Six creatures live on this site. Tap the ones you meet.', 'Seis criaturas viven en este sitio. Toca las que encuentres.', 'Six créatures vivent sur ce site. Touche celles que tu croises.'],
+  dexText: ['Dieci creature vivono in questo sito. Tocca quelle che incontri.', 'Ten creatures live on this site. Tap the ones you meet.', 'Diez criaturas viven en este sitio. Toca las que encuentres.', 'Dix créatures vivent sur ce site. Touche celles que tu croises.'],
   dexAll: ['Le hai trovate tutte. Il drago sulla luna ti saluta.', 'You found them all. The dragon by the moon says hello.', 'Las has encontrado todas. El dragón de la luna te saluda.', 'Tu les as toutes trouvées. Le dragon de la lune te salue.'],
   dexReset: ['Ricomincia', 'Start over', 'Empezar de nuevo', 'Recommencer'],
   meetNew: ['Hai trovato {x}!', 'You found {x}!', '¡Has encontrado a {x}!', 'Tu as trouvé {x} !'],
@@ -186,14 +188,22 @@ export const CREATURE_TEXT = {
   muschiotto: ['Fa la guardia ai download. Non ne ha mai perso uno.', 'Guards the downloads. Has never lost one.', 'Vigila las descargas. Nunca ha perdido una.', 'Garde les téléchargements. N’en a jamais perdu un.'],
   gocciolo: ['Ha letto tutta la guida. Due volte.', 'Has read the whole guide. Twice.', 'Se ha leído toda la guía. Dos veces.', 'A lu tout le guide. Deux fois.'],
   glitcho: ['Abita nelle pagine che non esistono. Paga l’affitto in pixel.', 'Lives in pages that don’t exist. Pays rent in pixels.', 'Vive en páginas que no existen. Paga el alquiler en píxeles.', 'Habite les pages qui n’existent pas. Paie son loyer en pixels.'],
+  conchillo: ['Porta sempre la casa con sé. Paga le tasse in conchiglie.', 'Carries its home everywhere. Pays taxes in shells.', 'Lleva la casa a cuestas. Paga impuestos en conchas.', 'Porte toujours sa maison. Paie ses impôts en coquillages.'],
+  fungotto: ['Se lo fissi, fa finta di essere un fungo. È un fungo.', 'Stare at it and it pretends to be a mushroom. It is a mushroom.', 'Si lo miras, finge ser una seta. Es una seta.', 'Si tu le fixes, il fait semblant d’être un champignon. C’en est un.'],
+  pietrillo: ['Sta fermo da trecento anni. Dice che è quasi pronto.', 'Hasn’t moved in three hundred years. Says it’s nearly ready.', 'Lleva trescientos años quieto. Dice que ya casi está.', 'N’a pas bougé depuis trois cents ans. Dit qu’il est presque prêt.'],
+  nevischio: ['Ha la sciarpa, ma soffre il caldo.', 'Wears a scarf, but can’t stand the heat.', 'Lleva bufanda, pero no soporta el calor.', 'Porte une écharpe, mais craint la chaleur.'],
 };
 export const CREATURE_HINT = {
-  germolo: ['Nell’erba alta, all’inizio', 'In the tall grass, on the home page', 'En la hierba alta, en el inicio', 'Dans les hautes herbes, à l’accueil'],
-  lumeo: ['Vicino a un lampione', 'Near a street lamp', 'Cerca de una farola', 'Près d’un lampadaire'],
-  tizzolo: ['Nell’erba oltre la casa', 'In the grass past the house', 'En la hierba, más allá de la casa', 'Dans l’herbe, après la maison'],
+  germolo: ['Nell’erba alta del borgo, all’inizio', 'In the village’s tall grass, on the home page', 'En la hierba alta de la villa, en el inicio', 'Dans les hautes herbes du bourg, à l’accueil'],
+  lumeo: ['Nel bosco, dove l’erba è alta', 'In the woods, where the grass is tall', 'En el bosque, donde la hierba es alta', 'Dans le bois, là où l’herbe est haute'],
+  tizzolo: ['Al caldo, vicino al cancello della grotta', 'Keeping warm in the cave, by the gate', 'Al calor, junto a la verja de la cueva', 'Au chaud, près de la grille de la grotte'],
   muschiotto: ['Dove si scarica', 'Where you download', 'Donde se descarga', 'Là où l’on télécharge'],
   gocciolo: ['In fondo alla guida', 'At the end of the guide', 'Al final de la guía', 'À la fin du guide'],
   glitcho: ['In una pagina che non esiste', 'On a page that doesn’t exist', 'En una página que no existe', 'Sur une page qui n’existe pas'],
+  conchillo: ['Sulla spiaggia, a sinistra del borgo', 'On the beach, left of the village', 'En la playa, a la izquierda de la villa', 'Sur la plage, à gauche du bourg'],
+  fungotto: ['Tra i funghi del bosco', 'Among the mushrooms in the woods', 'Entre las setas del bosque', 'Parmi les champignons du bois'],
+  pietrillo: ['Al buio, sotto le rovine', 'In the dark, under the ruins', 'En la oscuridad, bajo las ruinas', 'Dans le noir, sous les ruines'],
+  nevischio: ['Sulla neve, vicino alla luna', 'In the snow, near the moon', 'En la nieve, cerca de la luna', 'Dans la neige, près de la lune'],
 };
 
 export const NEWS = [
@@ -293,5 +303,5 @@ export const META = {
 export function textIn(lang) {
   const i = LANGS.indexOf(lang);
   const one = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v[i]]));
-  return { ...one(STRINGS), creatures: one(CREATURE_TEXT), hints: one(CREATURE_HINT) };
+  return { ...one(STRINGS), creatures: one(CREATURE_TEXT), hints: one(CREATURE_HINT), story: one(STORY) };
 }
