@@ -6,7 +6,7 @@
   const LINKS = {
     play: 'https://play.google.com/store/apps/details?id=io.github.nelloascioneweb.retrodex',
     apk: `${REPO}/releases/latest`,
-    ios: null, win: null, mac: null, discord: null,
+    win: null, mac: null, discord: null,
     privacy: `${REPO}/blob/main/docs/privacy-policy.md`,
   };
 
@@ -75,7 +75,7 @@
         <div class="intro"><div>
           <h1>${t('heroTitle')}</h1>
           <p>${t('heroText')}</p>
-          <div class="row"><button class="btn big" data-get="${device}">${t('getFor', { x: deviceName() })}</button><a class="btn quiet big" href="#scarica">${t('allVersions')}</a></div>
+          <div class="row"><button class="btn big" data-get="${device}">${device === 'ios' ? t('btnIos') : t('getFor', { x: deviceName() })}</button><a class="btn quiet big" href="#scarica">${t('allVersions')}</a></div>
           <small>${t('heroNote')}</small>
         </div></div>
         <p class="hint">${matchMedia('(pointer: coarse)').matches ? t('worldHint') : t('worldHintKeys')}</p>
@@ -203,7 +203,9 @@
   box.addEventListener('click', (e) => { if (e.target === box) shut(); });
 
   function getWindow(p) {
-    const ready = LINKS[p], page = p === 'play' || p === 'ios';
+    // iPhone and iPad are in a closed test: people ask to join on Discord.
+    if (p === 'ios') return open(`<h2>${icon(p)}${t('dlTester')}</h2>${steps(p)}<button class="btn" data-discord>${t('discordBtn')}</button>`);
+    const ready = LINKS[p], page = p === 'play';
     open(`<h2>${icon(p)}${t(page ? 'dlOpen' : 'dlTitle')}</h2>${steps(p)}
       ${ready ? `<a class="btn" href="${ready}" ${outside}>${t(page ? 'btn' + cap(p) : 'dlRetry')}</a>` : `<p class="warn">${t('dlSoon')}</p>`}`);
   }

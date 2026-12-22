@@ -8,3 +8,8 @@ Static site, no build step: open it with any web server (`python3 -m http.server
 - `preview.js`: the yellow preview bar. Remove its script tag in `index.html` before going online.
 
 Fonts (Jersey 15, Silkscreen, Inter) are under the SIL Open Font License.
+
+## At every new app version
+
+Add the version at the top of `NEWS` in `strings.js` (three or four short lines, in all four languages),
+remove `soon` from the one just released, and update `VERSION` in `app.js`.
