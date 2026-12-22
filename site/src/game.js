@@ -135,8 +135,7 @@ export class Game {
     Object.assign(this, { root: hero, text, store, onMeet, download });
     this.canvas = hero.querySelector('canvas'); this.x = this.canvas.getContext('2d');
     this.state = { ...structuredClone(NEW), ...store.get('game', {}) };
-    this.started = this.state.talked.length > 0 || this.state.coins.length > 0;
-    this.keys = new Set(); this.fires = []; this.sparks = []; this.idle = 0; this.full = false; this.sound = store.get('sound', false);
+    this.keys = new Set(); this.fires = []; this.sparks = []; this.idle = 0; this.sound = store.get('sound', false);
     this.makeUi();
     if (this.state.map !== 'world') { [this.state.c, this.state.r] = MAPS[this.state.map].back; this.state.map = 'world'; }
     this.resize();
@@ -146,7 +145,6 @@ export class Game {
     on(this.canvas, 'pointerup', (e) => this.tap(e));
     on(document, 'keydown', (e) => this.key(e, true)); on(document, 'keyup', (e) => this.key(e, false));
     on(window, 'blur', () => this.keys.clear());
-    on(window, 'popstate', () => { if (this.full) this.setFull(false, true); });
     const sizes = new ResizeObserver(() => this.resize());
     sizes.observe(this.canvas); this.undo.push(() => sizes.disconnect());
     this.stop = animate(this.canvas, (t, dt) => this.frame(t, dt));
@@ -154,7 +152,7 @@ export class Game {
     if (calm.matches) this.frame(4000, 0);
   }
 
-  destroy() { if (this.full) this.setFull(false); this.stop(); this.undo.forEach((f) => f()); this.ui.remove(); }
+  destroy() { this.leave(); this.stop(); this.undo.forEach((f) => f()); this.ui.remove(); }
 
   /* ----- the parts made of text and buttons ----- */
 
@@ -166,41 +164,23 @@ export class Game {
     ui.innerHTML = `<div class="hud"><span class="count" title="${this.text.shards}"><i class="moon"></i><b class="n-shards"></b></span><span class="count" title="${this.text.coins}"><i class="gold"></i><b class="n-coins"></b></span>
         <button class="sound"></button><button class="leave">${this.text.exit}</button></div>
       <p class="goal"></p><p class="place"></p>
-      <div class="talk" hidden><b></b><p aria-hidden="true"></p><span class="sr" aria-live="polite"></span><div class="pick"></div></div>
-      <div class="hands"><div class="cross">${['up', 'left', 'right', 'down'].map((d) => `<button data-go="${d}" aria-label="${this.text[d]}"></button>`).join('')}</div><button class="a" aria-label="${this.text.act}">A</button></div>
-      <button class="btn grow">${this.text.play}</button>`;
+      <div class="talk" hidden><b></b><p aria-hidden="true"></p><span class="sr" aria-live="polite"></span><div class="pick"></div></div>`;
     this.root.append(ui);
     const $ = (q) => ui.querySelector(q);
     this.el = { talk: $('.talk'), name: $('.talk b'), words: $('.talk p'), live: $('.talk .sr'), pick: $('.pick'), place: $('.place'), goal: $('.goal'), shards: $('.n-shards'), coins: $('.n-coins'), sound: $('.sound') };
-    $('.grow').onclick = () => { this.setFull(true); this.begin(); };
-    $('.leave').onclick = () => this.setFull(false);
+    $('.leave').onclick = () => this.leave();
     this.el.sound.onclick = () => { this.sound = !this.sound; this.store.set('sound', this.sound); this.hud(); this.beep('coin'); };
     this.el.talk.onclick = (e) => { if (!e.target.closest('.pick')) this.next(); };
-    $('.a').onpointerdown = (e) => { e.preventDefault(); this.act(); };
-    $('.a').onclick = (e) => { if (!e.detail) this.act(); };
-    for (const b of ui.querySelectorAll('[data-go]')) {
-      const d = b.dataset.go, off = () => { this.keys.delete(d); b.classList.remove('on'); };
-      b.onpointerdown = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('on'); this.press(d); };
-      b.onpointerup = b.onpointercancel = b.onlostpointercapture = off;
-      b.oncontextmenu = (e) => e.preventDefault();
-    }
   }
 
-  setFull(on, fromBack) {
-    if (on === this.full) return;
-    this.full = on;
-    this.root.classList.toggle('full', on);
-    document.documentElement.classList.toggle('playing', on);
-    // Nothing behind the game can be reached while it covers the page.
-    for (const el of [...document.querySelectorAll('header, footer, #suggest, #preview'), ...[...this.root.parentNode.children].filter((e) => e !== this.root), this.root.querySelector('.intro')]) if (el) el.inert = on;
-    if (on) { history.pushState({ ...history.state, game: 1 }, ''); this.canvas.focus({ preventScroll: true }); } else {
-      this.keys.clear();
-      if (this.fishing) { this.fishing = null; this.hush(); }
-      if (this.map !== 'world') this.load('world', ...MAPS[this.map].back);
-      if (!fromBack && history.state?.game) history.back();
-      this.root.querySelector('.grow').focus({ preventScroll: true });
-    }
-    this.resize(); this.hud();
+  /** Back to the page: the hero goes on alone. */
+  leave() {
+    if (!this.played) return;
+    this.keys.clear(); this.fishing = null; this.ending = null; this.wipe = null; this.hush();
+    this.ui.querySelector('.finish')?.remove();
+    if (this.map !== 'world') this.load('world', ...MAPS[this.map].back);
+    this.played = false; this.idle = 0; this.save();
+    this.root.classList.remove('played');
   }
 
   /** The visitor has taken the controls. */
@@ -208,8 +188,9 @@ export class Game {
     if (this.played) return;
     this.played = true; this.stop.always(); this.hero.route = [];
     this.root.classList.add('played');
-    if (!this.started) this.banner(this.zone);
-    this.hud();
+    // On a phone or a low window the game takes the height of the screen: bring all of it into view.
+    if (matchMedia('(max-width:700px), (max-height:800px)').matches) this.root.scrollIntoView({ block: 'start' });
+    this.banner(this.zone); this.hud();
   }
 
   hud() {
@@ -367,7 +348,7 @@ export class Game {
     const n = this.state.shards.length;
     if (this.state.done) return this.say('dragon', 'dragonSays');
     if (n < 5) return this.say('', 'altarNo', { n });
-    return this.say('', 'altarGo', { then: () => { this.setFull(true); this.ending = { time: 0 }; this.beep('end'); } });
+    return this.say('', 'altarGo', { then: () => { this.root.classList.add('inside'); this.ending = { time: 0 }; this.beep('end'); } });
   }
 
   endingFrame(dt) {
@@ -381,7 +362,7 @@ export class Game {
         this.say('', 'golden', { then: () => { e.leave = e.time; } });
       } });
     }
-    if (e.leave && e.time - e.leave > 3400) { this.ending = null; this.finish(); }
+    if (e.leave && e.time - e.leave > 3400) { this.ending = null; this.root.classList.remove('inside'); this.finish(); }
   }
 
   finish() {
@@ -393,7 +374,7 @@ export class Game {
     box.addEventListener('click', (e) => {
       if (!e.target.closest('button')) return;
       box.remove(); this.canvas.focus({ preventScroll: true });
-      if (e.target.closest('.get')) { this.setFull(false); setTimeout(() => document.querySelector('#cta')?.click(), 60); }
+      if (e.target.closest('.get')) { this.leave(); document.querySelector('#cta')?.click(); }
       if (e.target.closest('.again')) { this.state = structuredClone(NEW); this.fires = []; this.gate = false; this.save(); this.load('world', NEW.c, NEW.r); this.hud(); }
     });
   }
@@ -402,7 +383,7 @@ export class Game {
 
   enter(map, c, r) {
     if (this.wipe) return;
-    this.setFull(true); this.begin(); this.keys.clear(); this.hero.route = []; this.beep('door');
+    this.keys.clear(); this.hero.route = []; this.beep('door');
     this.wipe = { time: 0, go: () => this.load(map, c, r) };
   }
 
@@ -420,6 +401,7 @@ export class Game {
     this.hero = { x: c * T + 2, y: r * T - 1, dir: map === 'world' ? 'down' : 'up', moving: false, route: [] };
     this.trail = Array.from({ length: 14 }, () => [this.hero.x - (map === 'world' ? 14 : 0), this.hero.y]);
     this.slide = null; this.pending = null; this.zone = null; this.sparks = [];
+    this.root.classList.toggle('inside', map !== 'world');
     this.look(true); this.where();
   }
 
@@ -441,7 +423,7 @@ export class Game {
     const { width, height } = this.canvas.getBoundingClientRect();
     if (!width) return;
     const dpr = window.devicePixelRatio || 1, snap = (s) => Math.max(1, Math.floor(s * dpr) / dpr);
-    const scale = this.full ? snap(Math.min(6, Math.max(1.5, Math.min(width / 164, height / 204)))) : width < 700 ? 2 : width < 1700 || height < 920 ? 3 : 4;
+    const scale = Math.min(snap(height / 168), width < 700 ? 2 : width < 1700 || height < 920 ? 3 : 4);
     const w = Math.ceil(width / scale), h = Math.ceil(height / scale);
     if (w === this.w && h === this.h) return;
     Object.assign(this, { w, h, scale });
@@ -505,6 +487,7 @@ export class Game {
     if (o && !way.length && !near) { this.pending = null; this.face(o); o.act(); }
   }
 
+  /** An arrow key goes down. */
   press(d) {
     this.begin();
     if (this.talk || this.ending || this.wipe) return;
@@ -513,7 +496,7 @@ export class Game {
 
   key(e, down) {
     const active = document.activeElement;
-    if (!this.full && active !== this.canvas && !this.ui.contains(active)) return;
+    if (active !== this.canvas && !this.ui.contains(active)) return;
     if (document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey) return;
     const dir = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
     if (this.el.pick.childElementCount && dir) {
@@ -522,7 +505,7 @@ export class Game {
     }
     if (dir) { e.preventDefault(); if (!down) this.keys.delete(dir); else if (!e.repeat) this.press(dir); return; }
     if (!down) return;
-    if (e.key === 'Escape' && this.full) { e.preventDefault(); this.setFull(false); return; }
+    if (e.key === 'Escape') { this.leave(); return; }
     if ((e.key === 'Enter' || e.key === ' ') && active.tagName !== 'BUTTON') { e.preventDefault(); if (!e.repeat) this.act(); }
   }
 
@@ -553,7 +536,7 @@ export class Game {
   }
 
   move(dt) {
-    const h = this.hero, speed = dt * (this.full ? .078 : .066);
+    const h = this.hero, speed = dt * .074;
     h.moving = false;
     if (this.slide) {
       const s = this.slide, k = dt * .15, go = (v, to) => (Math.abs(to - v) <= k ? to : v + Math.sign(to - v) * k);
@@ -588,6 +571,7 @@ export class Game {
 
   /** Nobody at the controls: the hero shows the way around. */
   stroll(dt) {
+    if (calm.matches) return;
     this.idle += dt;
     if (this.idle < 1600) return;
     this.idle = 0; this.heading ??= 1;

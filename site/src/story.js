@@ -1,13 +1,10 @@
 // Every word of the little game: [Italian, English, Spanish, French]. A | starts a new box of text.
 export const STORY = {
-  play: ['Gioca a tutto schermo', 'Play full screen', 'Jugar a pantalla completa', 'Jouer en plein écran'],
   exit: ['Esci', 'Exit', 'Salir', 'Quitter'],
   soundOn: ['Attiva i suoni', 'Turn sound on', 'Activar sonido', 'Activer le son'],
   soundOff: ['Disattiva i suoni', 'Turn sound off', 'Quitar sonido', 'Couper le son'],
   shards: ['Frammenti di luna', 'Moon shards', 'Fragmentos de luna', 'Fragments de lune'],
   coins: ['Monete', 'Coins', 'Monedas', 'Pièces'],
-  act: ['Parla o apri', 'Talk or open', 'Hablar o abrir', 'Parler ou ouvrir'],
-  up: ['Su', 'Up', 'Arriba', 'Haut'], down: ['Giù', 'Down', 'Abajo', 'Bas'], left: ['Sinistra', 'Left', 'Izquierda', 'Gauche'], right: ['Destra', 'Right', 'Derecha', 'Droite'],
 
   beach: ['Baia del Salvataggio', 'Save Point Bay', 'Bahía del Guardado', 'Baie de la Sauvegarde'],
   village: ['Borgo Pixel', 'Pixel Village', 'Villa Píxel', 'Bourg Pixel'],
