@@ -1,7 +1,7 @@
 // What moves and answers on a page that is already complete without it.
 import { icon, PLAY } from './pages-shared.js';
 import { CREATURES, sprite } from './sprites.js';
-import { calm, mountScene, World } from './world.js';
+import { calm, mountScene } from './world.js';
 
 const $ = (q, root = document) => root.querySelector(q);
 const $$ = (q, root = document) => [...root.querySelectorAll(q)];
@@ -109,7 +109,12 @@ export function mount(words, opts) {
   undo.forEach((f) => f()); undo = [];
   shut(); showCount(); paintSprites(document); suit(opts.device ?? guessDevice());
   $$('canvas[data-scene]').forEach((c) => undo.push(mountScene(c)));
-  if ($('#world')) { const w = new World($('#world'), { onMeet: meet, onPlay: () => { $('.hint').hidden = true; } }); undo.push(() => w.destroy()); }
+  const hero = $('.hero');
+  if (hero) {
+    let game, gone = false;
+    undo.push(() => { gone = true; game?.destroy(); });
+    import('./game.js').then(({ Game }) => { if (!gone) game = new Game(hero, { text: text.story, store, onMeet: meet, download: t('getApp') }); });
+  }
 }
 
 box.addEventListener('click', (e) => { if (e.target === box) shut(); });
