@@ -154,3 +154,5 @@ body:has(.hero.played) #suggest{display:none}.played #world:focus-visible{outlin
 @media(max-height:500px){.goal{top:18px;right:auto;left:16px}.place{top:76px;font-size:24px}.talk{min-height:80px;font-size:16px;padding:12px 16px}}
 @media(max-width:700px){.hero .hint{left:16px;right:16px;bottom:16px;width:max-content;max-width:calc(100% - 32px);margin-inline:auto;text-align:center;padding:4px 12px}.hud{top:10px;right:10px;left:10px}.hud .leave{order:9}.hud .sound{margin-left:auto}.goal{top:64px;left:13px;right:13px;max-width:none;text-align:center;font-size:14px;padding:5px 10px}.place{font-size:27px;padding:10px 22px 12px;top:124px;right:50%;transform:translateX(50%)}.talk{font-size:16px;padding:14px 16px;bottom:14px}}
 .hero:not(.played) .place{display:none}
+.online{display:table;font-weight:700;color:var(--mint)}.online[hidden]{display:none}.online::before{content:"";display:inline-block;width:10px;height:10px;margin-right:10px;background:var(--mint);animation:alive 1.6s steps(2,jump-none) infinite}@keyframes alive{to{opacity:.35}}
+.intro .online{margin:10px 0 0;background:var(--ink);padding:5px 10px 6px;font-size:15px}footer .online{margin-top:12px}
