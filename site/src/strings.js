@@ -147,6 +147,12 @@ export const STRINGS = {
   cred5: ['Musica MIDI', 'MIDI music', 'Música MIDI', 'Musique MIDI'],
   cred6: ['Copertine', 'Covers', 'Portadas', 'Jaquettes'],
   cred7: ['Codice scritto insieme a', 'Code written together with', 'Código escrito junto con', 'Code écrit avec'],
+  credHelp: ['Con l’aiuto di', 'With help from', 'Con la ayuda de', 'Avec l’aide de'],
+  credParts: ['Componenti e licenze', 'Components and licences', 'Componentes y licencias', 'Composants et licences'],
+  credPartsText: ['Tutto il software libero dentro le app di Retrodex e questo sito.', 'All the free software inside the Retrodex apps and this site.', 'Todo el software libre que hay en las apps de Retrodex y en este sitio.', 'Tous les logiciels libres présents dans les apps Retrodex et sur ce site.'],
+  credFiles: ['Archivi e patch', 'Archives and patches', 'Archivos y parches', 'Archives et patchs'],
+  credApp: ['App e caratteri', 'App and fonts', 'App y fuentes', 'App et polices'],
+  credSite: ['Caratteri del sito', 'Fonts on this site', 'Fuentes del sitio', 'Polices du site'],
   credEnd: ['E grazie a te che giochi', 'And thank you for playing', 'Y gracias a ti por jugar', 'Et merci à toi qui joues'],
   credOpen: ['Il codice è aperto, licenza GPL v3', 'The code is open, GPL v3 licence', 'El código es abierto, licencia GPL v3', 'Le code est ouvert, licence GPL v3'],
 
@@ -276,10 +282,10 @@ export const META = {
     ['Privacidad de Retrodex: qué datos usa y cuáles no', 'Sin anuncios ni rastreo. Qué se queda en tu dispositivo, qué envía Retrodex, durante cuánto tiempo y cómo borrarlo todo.'],
     ['Confidentialité de Retrodex : quelles données, et pourquoi', 'Ni pub ni pistage. Ce qui reste sur ton appareil, ce que Retrodex envoie, pendant combien de temps et comment tout supprimer.']],
   crediti: [
-    ['Crediti: chi ha creato Retrodex', 'Le persone e i progetti open source dietro Retrodex: niohammer, itsDEEZ, mkxp-z, mGBA, melonDS DS, FluidSynth e SteamGridDB.'],
-    ['Credits: who made Retrodex', 'The people and open-source projects behind Retrodex: niohammer, itsDEEZ, mkxp-z, mGBA, melonDS DS, FluidSynth and SteamGridDB.'],
-    ['Créditos: quién ha creado Retrodex', 'Las personas y los proyectos de código abierto detrás de Retrodex: niohammer, itsDEEZ, mkxp-z, mGBA, melonDS DS, FluidSynth y SteamGridDB.'],
-    ['Crédits : qui a créé Retrodex', 'Les personnes et les projets open source derrière Retrodex : niohammer, itsDEEZ, mkxp-z, mGBA, melonDS DS, FluidSynth et SteamGridDB.']],
+    ['Crediti: chi ha creato Retrodex', 'Le persone e i progetti open source dietro Retrodex: niohammer, itsDEEZ, mkxp-z, mGBA, melonDS, FluidSynth e SteamGridDB.'],
+    ['Credits: who made Retrodex', 'The people and open-source projects behind Retrodex: niohammer, itsDEEZ, mkxp-z, mGBA, melonDS, FluidSynth and SteamGridDB.'],
+    ['Créditos: quién ha creado Retrodex', 'Las personas y los proyectos de código abierto detrás de Retrodex: niohammer, itsDEEZ, mkxp-z, mGBA, melonDS, FluidSynth y SteamGridDB.'],
+    ['Crédits : qui a créé Retrodex', 'Les personnes et les projets open source derrière Retrodex : niohammer, itsDEEZ, mkxp-z, mGBA, melonDS, FluidSynth et SteamGridDB.']],
   persi: [['Pagina non trovata | Retrodex', ''], ['Page not found | Retrodex', ''], ['Página no encontrada | Retrodex', ''], ['Page introuvable | Retrodex', '']],
 };
 
