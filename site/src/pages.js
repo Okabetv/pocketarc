@@ -1,5 +1,6 @@
 // Every page as text. The build uses it to write the site, the preview to draw it in the browser.
 import { icon, PLAY, POLICY, REPO } from './pages-shared.js';
+import { COMPONENTS, CREDITS } from './credits.js';
 import { CREATURES } from './sprites.js';
 import { FAQ, LANGS, LANG_NAMES, NEWS, SLUGS, textIn } from './strings.js';
 
@@ -133,8 +134,12 @@ export function site({ lang, release, link, asset }) {
     crediti: () => `
       <section class="band night first"><div class="wrap narrow credits">
         <h1>${t('credTitle')}</h1>
-        <dl>${[['cred1', 'niohammer'], ['cred2', 'itsDEEZ'], ['cred3', 'mkxp-z', 'Ancurio, Struma, warmwinter'], ['cred4', 'mGBA', 'melonDS DS'], ['cred5', 'FluidSynth', 'GeneralUser GS, S. Christian Collins'], ['cred6', 'SteamGridDB'], ['cred7', 'Claude']].map(([k, a, b]) => `<div><dt>${t(k)}</dt><dd>${a}${b ? `<small>${b}</small>` : ''}</dd></div>`).join('')}</dl>
+        <dl>${CREDITS.map(([role, ...who]) => `<div><dt>${t(role)}</dt>${who.map(([name, by]) => `<dd>${name}${by ? `<small>${by}</small>` : ''}</dd>`).join('')}</div>`).join('')}</dl>
         <p class="lead">${t('credEnd')}</p><a class="more" href="${REPO}" ${outside}>${t('credOpen')}</a>
+      </div></section>
+      <section class="band pale"><div class="wrap">
+        <h2>${t('credParts')}</h2><p class="lead">${t('credPartsText')}</p>
+        <div class="parts">${COMPONENTS.map((g) => `<div><h3>${t(g.group)}</h3><ul>${g.items.map((c) => `<li><a href="${c.url}" ${outside}>${c.name}</a><span>${c.by}</span><span>${c.license}</span></li>`).join('')}</ul></div>`).join('')}</div>
       </div></section>`,
 
     persi: () => `
