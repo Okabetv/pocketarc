@@ -1,0 +1,55 @@
+# Copies the encrypted games for the iOS check from this repository to the
+# private one, then compares every file. It deletes nothing. Started by
+# changing this file; it can run again safely, copied files are skipped.
+name: Copy test files
+
+on:
+  push:
+    paths:
+      - ".github/workflows/copy-test-files.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copy-test-files
+
+env:
+  TO: nelloascioneweb/retrodex-test-files
+  TAG: ios-test-games
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Prepare the private release
+        env:
+          GH_TOKEN: ${{ secrets.TEST_FILES_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::The secret TEST_FILES_TOKEN is missing"; exit 1; }
+          [ "$(gh api "repos/$TO" --jq .private)" = true ] || { echo "::error::$TO is not private"; exit 1; }
+          # A release needs at least one commit.
+          gh api "repos/$TO/contents/README.md" --silent 2>/dev/null || \
+            gh api -X PUT "repos/$TO/contents/README.md" -f message="Start" \
+              -f content="$(printf 'Private files for the automatic tests of Retrodex.\n' | base64 -w0)" --silent
+          gh release view "$TAG" -R "$TO" >/dev/null 2>&1 || \
+            gh release create "$TAG" -R "$TO" --prerelease --title "iOS test games" --notes "Encrypted files, only for the iOS check."
+      - name: Copy
+        env:
+          FROM_TOKEN: ${{ github.token }}
+          TO_TOKEN: ${{ secrets.TEST_FILES_TOKEN }}
+        run: |
+          list() { GH_TOKEN=$1 gh api "repos/$2/releases/tags/$TAG" --jq '.assets[] | "\(.name) \(.size) \(.digest)"' | sort; }
+          list "$FROM_TOKEN" "$GITHUB_REPOSITORY" > from.txt
+          list "$TO_TOKEN" "$TO" > to.txt
+          comm -23 from.txt to.txt | while read -r name _; do
+            echo "copying $name"
+            GH_TOKEN=$FROM_TOKEN gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$name" < /dev/null
+            GH_TOKEN=$TO_TOKEN gh release upload "$TAG" -R "$TO" --clobber "$name" < /dev/null
+            rm "$name"
+          done
+          list "$TO_TOKEN" "$TO" > to.txt
+          missing=$(comm -23 from.txt to.txt)
+          [ -z "$missing" ] || { echo "::error::Not identical yet:"; echo "$missing"; exit 1; }
+          echo "All $(wc -l < from.txt) files are identical (name, size, SHA-256)."
