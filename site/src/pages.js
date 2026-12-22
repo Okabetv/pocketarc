@@ -131,7 +131,7 @@ export function site({ lang, release, link, asset }) {
     privacy: () => `
       <section class="band pale first"><div class="wrap narrow">${crumbs(t('footPrivacy'))}
         <h1>${t('privTitle')}</h1><p class="lead">${t('privText')}</p>
-        <div class="facts">${[1, 2, 3, 4].map((n) => `<div><h2>${t('priv' + n)}</h2><p>${t(`priv${n}t`)}</p></div>`).join('')}</div>
+        <div class="facts">${[1, 2, 3, 4].map((n) => `<div>${n === 3 ? soonTag : ''}<h2>${t('priv' + n)}</h2><p>${t(`priv${n}t`)}</p></div>`).join('')}</div>
         <p>${t('privSite')}</p><a class="more" href="${POLICY}" ${outside}>${t('privFull')}</a>
       </div></section>`,
 
