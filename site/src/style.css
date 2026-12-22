@@ -156,3 +156,5 @@ body:has(.hero.played) #suggest{display:none}.played #world:focus-visible{outlin
 .hero:not(.played) .place{display:none}
 .online{display:table;font-weight:700;color:var(--mint)}.online[hidden]{display:none}.online::before{content:"";display:inline-block;width:10px;height:10px;margin-right:10px;background:var(--mint);animation:alive 1.6s steps(2,jump-none) infinite}@keyframes alive{to{opacity:.35}}
 .intro .online{margin:10px 0 0;background:var(--ink);padding:5px 10px 6px;font-size:15px}footer .online{margin-top:12px}
+.online mark{background:var(--mint);color:var(--ink);padding:1px 6px}
+@media(max-width:350px){.intro .online{font-size:13.5px}}
