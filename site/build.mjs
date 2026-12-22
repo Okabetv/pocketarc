@@ -43,7 +43,7 @@ const url = (page, lang) => ORIGIN + (link(page, lang) === '/' ? '/' : link(page
 const attr = (s) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 const LOCALES = { it: 'it_IT', en: 'en_US', es: 'es_ES', fr: 'fr_FR' };
 // The words the browser needs for its own windows; everything else is already in the page.
-const CLIENT = /^(close|yours|getFor|btnIos|install|dl|discord|dex|meet|pad|creatures|hints)/;
+const CLIENT = /^(close|yours|getFor|btnIos|install|dl|discord|dex|meet|online|pad|creatures|hints)/;
 const GAME = /^(story|getApp)$/;
 
 function data(page, lang, s) {

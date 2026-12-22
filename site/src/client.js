@@ -1,5 +1,5 @@
 // What moves and answers on a page that is already complete without it.
-import { icon, PLAY } from './pages-shared.js';
+import { COUNTER, icon, PLAY } from './pages-shared.js';
 import { CREATURES, sprite } from './sprites.js';
 import { calm, mountScene } from './world.js';
 
@@ -78,6 +78,22 @@ function meet(name) {
   if (calm.matches) show(); else { wipe.className = 'go'; setTimeout(show, 760); }
 }
 
+/* ---------- players online ---------- */
+
+/** Writes how many people are using Retrodex now. With nobody there, or no answer, it shows nothing. */
+async function countPlayers() {
+  if (document.hidden) return;
+  let online = 0;
+  try {
+    if (options.preview) online = 3;
+    else {
+      const r = await fetch(COUNTER.url, { method: 'POST', headers: { apikey: COUNTER.key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(8000) });
+      if (r.ok) online = Number((await r.json()).online) || 0;
+    }
+  } catch { /* the counter stays hidden */ }
+  $$('.online').forEach((p) => { p.hidden = !online; p.textContent = t(online === 1 ? 'onlineOne' : 'onlineMany', { x: online }); });
+}
+
 /* ---------- the page ---------- */
 
 function paintSprites(root) {
@@ -109,6 +125,9 @@ export function mount(words, opts) {
   undo.forEach((f) => f()); undo = [];
   shut(); showCount(); paintSprites(document); suit(opts.device ?? guessDevice());
   $$('canvas[data-scene]').forEach((c) => undo.push(mountScene(c)));
+  countPlayers();
+  const every = setInterval(countPlayers, 60000);
+  undo.push(() => clearInterval(every));
   const hero = $('.hero');
   if (hero) {
     let game, gone = false;
