@@ -166,7 +166,7 @@ const STRINGS = {
   footCredits: ['Crediti', 'Credits', 'Créditos', 'Crédits'],
   footPrivacy: ['Privacy', 'Privacy', 'Privacidad', 'Confidentialité'],
   footLegal: ['Progetto amatoriale, non affiliato ai creatori dei giochi né a produttori di console. Marchi e nomi appartengono ai rispettivi proprietari.', 'A hobby project, not affiliated with the games’ creators or any console maker. Names and trademarks belong to their owners.', 'Proyecto aficionado, no afiliado a los creadores de los juegos ni a fabricantes de consolas. Las marcas pertenecen a sus dueños.', 'Projet amateur, non affilié aux créateurs des jeux ni aux fabricants de consoles. Les marques appartiennent à leurs propriétaires.'],
-  footMade: ['Fatto da niohammer, con pixel e pazienza', 'Made by niohammer, with pixels and patience', 'Hecho por niohammer, con píxeles y paciencia', 'Fait par niohammer, avec des pixels et de la patience'],
+  footMade: ['Sviluppato da niohammer con passione, pixel e pazienza', 'Developed by niohammer with passion, pixels and patience', 'Desarrollado por niohammer con pasión, píxeles y paciencia', 'Développé par niohammer avec passion, pixels et patience'],
 };
 
 const CREATURE_TEXT = {
